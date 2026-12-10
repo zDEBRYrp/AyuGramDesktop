@@ -65,3 +65,26 @@ set(desktop_app_skip_libs
 
 add_subdirectory(cmake)
 add_subdirectory(Telegram)
+
+if (WIN32 AND NOT DESKTOP_APP_USE_PACKAGED)
+    if (build_winarm)
+        set(ayugram_webp_arch ARM64)
+    elseif (build_win64)
+        set(ayugram_webp_arch x64)
+    else()
+        set(ayugram_webp_arch x86)
+    endif()
+    set(ayugram_sharpyuv_dir "${libs_loc}/libwebp/out/release-static/${ayugram_webp_arch}/lib")
+    set(ayugram_sharpyuv_release "${ayugram_sharpyuv_dir}/libsharpyuv.lib")
+    set(ayugram_sharpyuv_debug "${ayugram_sharpyuv_dir}/libsharpyuv_debug.lib")
+    if (EXISTS "${ayugram_sharpyuv_release}")
+        if (EXISTS "${ayugram_sharpyuv_debug}")
+            target_link_libraries(external_qt INTERFACE
+                "$<$<CONFIG:Debug>:${ayugram_sharpyuv_debug}>"
+                "$<$<NOT:$<CONFIG:Debug>>:${ayugram_sharpyuv_release}>"
+            )
+        else()
+            target_link_libraries(external_qt INTERFACE "${ayugram_sharpyuv_release}")
+        endif()
+    endif()
+endif()
