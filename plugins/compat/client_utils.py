@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from functools import partial
+import math
+from threading import Timer
 
 STAGE_QUEUE = "stageQueue"
 GLOBAL_QUEUE = "globalQueue"
@@ -50,20 +52,38 @@ def get_queue_by_name(queue_name):
 def run_on_queue(fn, queue_name=PLUGINS_QUEUE, delay=0):
 	if not callable(fn):
 		raise TypeError("Queue callback must be callable")
-	if delay:
-		from threading import Timer
-		future = Future()
-		def submit():
-			inner = get_queue_by_name(queue_name).submit(fn)
-			def complete(done):
-				try:
-					future.set_result(done.result())
-				except BaseException as error:
-					future.set_exception(error)
-			inner.add_done_callback(complete)
-		Timer(max(0, delay) / 1000, submit).start()
-		return future
-	return get_queue_by_name(queue_name).submit(fn)
+	if not isinstance(queue_name, str) or not queue_name:
+		raise ValueError("Queue name must be a non-empty string")
+	if isinstance(delay, bool) or not isinstance(delay, (int, float)):
+		raise TypeError("Queue delay must be a number of milliseconds")
+	if not math.isfinite(delay):
+		raise ValueError("Queue delay must be finite")
+	context = copy_context()
+	if delay <= 0:
+		return get_queue_by_name(queue_name).submit(context.run, fn)
+	future = Future()
+
+	def submit_after_delay():
+		if not future.set_running_or_notify_cancel():
+			return
+		try:
+			inner = get_queue_by_name(queue_name).submit(context.run, fn)
+		except BaseException as error:
+			future.set_exception(error)
+			return
+
+		def complete(done):
+			try:
+				future.set_result(done.result())
+			except BaseException as error:
+				future.set_exception(error)
+
+		inner.add_done_callback(complete)
+
+	timer = Timer(delay / 1000, submit_after_delay)
+	timer.daemon = True
+	timer.start()
+	return future
 
 
 def run_on_queue_async(fn, queue_name=PLUGINS_QUEUE, delay=0):
