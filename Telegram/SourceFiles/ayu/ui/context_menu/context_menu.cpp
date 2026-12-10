@@ -164,7 +164,7 @@ void AddPluginMessageActions(
 					guard->menu(), style::icon(), title, subtext, callback));
 			}
 		}
-	});
+	}, context);
 }
 
 Fn<void()> ClearDeletedMessagesHandler(not_null<Window::SessionController*> controller, not_null<PeerData*> peer, ID topicId) {

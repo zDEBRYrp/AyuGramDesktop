@@ -48,7 +48,7 @@ def dispatch(runtime, request, registry=None):
     if operation == "send_message":
         return runtime.send_message(request["account"], request["message"])
     if operation == "menu_items":
-        return runtime.menu_items(request.get("menu_type"))
+        return runtime.menu_items(request.get("menu_type"), request.get("context", {}))
     if operation == "invoke_menu_item":
         return runtime.invoke_menu_item(request["plugin_id"], request["item_id"],
             request.get("context", {}), request.get("long_press", False))

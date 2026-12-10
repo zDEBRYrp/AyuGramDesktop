@@ -58,9 +58,12 @@ bool Manager::sendMessage(int account, const QString &text, Callback callback) {
 		{"message", text}}, std::move(callback), 1000);
 }
 
-bool Manager::menuItems(const QString &menuType, Callback callback) {
+bool Manager::menuItems(const QString &menuType, Callback callback,
+		QJsonObject context) {
 	auto request = QJsonObject{{"op", "menu_items"}};
 	if (!menuType.isEmpty()) request.insert(QStringLiteral("menu_type"), menuType);
+	if (!context.isEmpty()) request.insert(QStringLiteral("context"),
+		QJsonObject(std::move(context)));
 	return _worker.request(std::move(request), std::move(callback));
 }
 

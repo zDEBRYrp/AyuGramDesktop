@@ -23,7 +23,8 @@ public:
 	bool settings(const QString &id, Callback callback);
 	bool setSetting(const QString &id, const QString &key, QJsonValue value, Callback callback);
 	bool sendMessage(int account, const QString &text, Callback callback);
-	bool menuItems(const QString &menuType, Callback callback);
+	bool menuItems(const QString &menuType, Callback callback,
+		QJsonObject context = {});
 	bool invokeMenuItem(const QString &pluginId, const QString &itemId,
 		QJsonObject context, bool longPress, Callback callback);
 	bool pluginHook(const QString &kind, const QString &eventName, int account,

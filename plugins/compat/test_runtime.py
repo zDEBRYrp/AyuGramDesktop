@@ -321,6 +321,46 @@ class Plugin(BasePlugin):
             "media_empty": False,
         }})
 
+    def test_menu_condition_filters_callbacks_safely(self):
+        path = self.plugin("conditional_menu", '''
+from base_plugin import BasePlugin, MenuItemData, MenuItemType
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.add_menu_item(MenuItemData(
+            MenuItemType.MESSAGE_CONTEXT_MENU, "Only media", self.on_click,
+            item_id="media", condition="has_media == true && message.id > 10"))
+    def on_click(self, context):
+        return "visible"
+''')
+        self.runtime.load(path)
+        self.assertEqual(self.runtime.menu_items("message_context_menu", {
+            "has_media": False, "message": {"id": 11}}), [])
+        self.assertEqual(len(self.runtime.menu_items("message_context_menu", {
+            "has_media": True, "message": {"id": 11}})), 1)
+        self.assertEqual(self.runtime.invoke_menu_item("conditional_menu", "media", {
+            "has_media": True, "message": {"id": 11}}),
+            {"invoked": True, "result": "visible"})
+        self.assertEqual(self.runtime.invoke_menu_item("conditional_menu", "media", {
+            "has_media": False, "message": {"id": 11}}),
+            {"invoked": False, "hidden": True})
+        self.assertEqual(self.runtime.invoke_menu_item("conditional_menu", "media", {
+            "has_media": True, "message": {"id": 10}}),
+            {"invoked": False, "hidden": True})
+
+    def test_unsupported_menu_condition_is_hidden(self):
+        path = self.plugin("unsupported_condition", '''
+from base_plugin import BasePlugin, MenuItemData, MenuItemType
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.add_menu_item(MenuItemData(
+            MenuItemType.MESSAGE_CONTEXT_MENU, "Unsupported", self.on_click,
+            item_id="unsupported", condition="someBean.doWork()"))
+    def on_click(self, context):
+        return "must not run"
+''')
+        self.runtime.load(path)
+        self.assertEqual(self.runtime.menu_items("message_context_menu", {}), [])
+
 
 if __name__ == "__main__":
     unittest.main()

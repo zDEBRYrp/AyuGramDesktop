@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import hashlib
 import io
+import re
 import shutil
 import stat
 import sys
@@ -70,6 +71,103 @@ class DesktopMessage:
 
     def isMediaEmpty(self):
         return not bool(self._data.get("has_media", False))
+
+
+def _menu_condition_matches(expression, context):
+    """Evaluate a deliberately small, non-executable MVEL boolean subset."""
+    if expression is None or expression == "":
+        return True
+    if not isinstance(expression, str):
+        return False
+    tokens = re.findall(
+        r"\s*(\&\&|\|\||==|!=|>=|<=|>|<|\(|\)|!|"
+        r"(?:true|false)\b|-?\d+(?:\.\d+)?|"
+        r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"|"
+        r"[A-Za-z_][A-Za-z0-9_.]*)",
+        expression,
+    )
+    if not tokens or "".join(tokens).replace(" ", "") != re.sub(r"\s+", "", expression):
+        return False
+    position = 0
+
+    def value(token):
+        lowered = token.lower()
+        if lowered == "true":
+            return True
+        if lowered == "false":
+            return False
+        if token.startswith(("'", '"')):
+            return token[1:-1]
+        try:
+            return float(token) if "." in token else int(token)
+        except ValueError:
+            pass
+        current = context
+        for part in token.split("."):
+            if not isinstance(current, dict) or part not in current:
+                return None
+            current = current[part]
+        return current
+
+    def parse_atom():
+        nonlocal position
+        if position >= len(tokens):
+            raise ValueError("Missing condition operand")
+        token = tokens[position]
+        if token == "!":
+            position += 1
+            return not bool(parse_atom())
+        if token == "(":
+            position += 1
+            result = parse_or()
+            if position >= len(tokens) or tokens[position] != ")":
+                raise ValueError("Unclosed condition group")
+            position += 1
+            return result
+        if token in {"&&", "||", ")", "==", "!=", ">", "<", ">=", "<="}:
+            raise ValueError("Expected condition value")
+        left = value(token)
+        position += 1
+        if position < len(tokens) and tokens[position] in {"==", "!=", ">", "<", ">=", "<="}:
+            operator = tokens[position]
+            position += 1
+            if position >= len(tokens):
+                raise ValueError("Missing comparison value")
+            right = value(tokens[position])
+            position += 1
+            if operator == "==":
+                return type(left) is type(right) and left == right
+            if operator == "!=":
+                return type(left) is not type(right) or left != right
+            if type(left) not in (int, float) or type(right) not in (int, float):
+                raise ValueError("Ordered comparisons require numeric values")
+            return {">": left > right, "<": left < right,
+                    ">=": left >= right, "<=": left <= right}[operator]
+        return bool(left)
+
+    def parse_and():
+        nonlocal position
+        result = parse_atom()
+        while position < len(tokens) and tokens[position] == "&&":
+            position += 1
+            right = parse_atom()
+            result = bool(result) and bool(right)
+        return bool(result)
+
+    def parse_or():
+        nonlocal position
+        result = parse_and()
+        while position < len(tokens) and tokens[position] == "||":
+            position += 1
+            right = parse_and()
+            result = bool(result) or bool(right)
+        return bool(result)
+
+    try:
+        matched = parse_or()
+        return matched and position == len(tokens)
+    except (TypeError, ValueError):
+        return False
 
 
 class PluginRuntime:
@@ -315,7 +413,11 @@ class PluginRuntime:
                 callback(value)
         return plugin.export_settings()
 
-    def menu_items(self, menu_type=None):
+    def menu_items(self, menu_type=None, context=None):
+        if context is None:
+            context = {}
+        if not isinstance(context, dict):
+            raise TypeError("Menu condition context must be a dictionary")
         if menu_type is not None:
             try:
                 menu_type = menu_type if isinstance(menu_type, MenuItemType) else MenuItemType(menu_type)
@@ -325,6 +427,8 @@ class PluginRuntime:
         for plugin_id, (plugin, _module_name) in self._plugins.items():
             for item in plugin._menu_items.values():
                 if menu_type is not None and item.menu_type is not menu_type:
+                    continue
+                if not _menu_condition_matches(item.condition, context):
                     continue
                 items.append({
                     "plugin_id": plugin_id,
@@ -352,6 +456,8 @@ class PluginRuntime:
             item = plugin._menu_items[item_id]
         except KeyError as error:
             raise KeyError(f"Menu item is not registered: {item_id}") from error
+        if not _menu_condition_matches(item.condition, context):
+            return {"invoked": False, "hidden": True}
         callback = item.on_long_click if long_press else item.on_click
         if callback is None:
             return {"invoked": False}
