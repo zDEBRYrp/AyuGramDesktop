@@ -68,6 +68,28 @@ class PluginRuntime:
         finally:
             sys.modules.pop(module_name, None)
 
+    def settings(self, plugin_id):
+        from ui.settings import describe
+        plugin = self._plugins[plugin_id][0]
+        return [describe(row) for row in plugin.create_settings()]
+
+    def set_setting(self, plugin_id, key, value):
+        plugin = self._plugins[plugin_id][0]
+        rows = plugin.create_settings()
+        row = next((row for row in rows if getattr(row, "key", None) == key), None)
+        if row is None:
+            raise KeyError(f"Unknown plugin setting: {key}")
+        default = getattr(row, "default", None)
+        if type(value) is not type(default):
+            raise TypeError(f"Invalid value type for plugin setting: {key}")
+        if hasattr(row, "items") and not 0 <= value < len(row.items):
+            raise ValueError(f"Invalid selection for plugin setting: {key}")
+        plugin.set_setting(key, value)
+        callback = getattr(row, "on_change", None)
+        if callback:
+            callback(value)
+        return plugin.export_settings()
+
     def send_message(self, account: int, text: str):
         if not isinstance(text, str):
             raise TypeError("Outgoing message must be text")
