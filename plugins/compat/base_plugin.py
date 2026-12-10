@@ -1,6 +1,7 @@
 """Desktop implementations of the portable exteraGram plugin interfaces."""
 
 import logging
+import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
@@ -174,6 +175,7 @@ class BasePlugin:
         self._settings = {}
         self._send_hook_priority = None
         self._event_hooks = {}
+        self._menu_items = {}
 
     def on_plugin_load(self):
         pass
@@ -220,6 +222,41 @@ class BasePlugin:
         self.add_hook("send_message", priority=priority)
         self._send_hook_priority = priority
 
+    def add_menu_item(self, menu_item_data):
+        if not isinstance(menu_item_data, MenuItemData):
+            raise TypeError("menu_item_data must be a MenuItemData")
+        if not isinstance(menu_item_data.menu_type, MenuItemType):
+            raise TypeError("menu_type must be a MenuItemType")
+        if not isinstance(menu_item_data.text, str) or not menu_item_data.text:
+            raise ValueError("Menu item text must be a non-empty string")
+        if not callable(menu_item_data.on_click):
+            raise TypeError("Menu item on_click must be callable")
+        if menu_item_data.on_long_click is not None and not callable(menu_item_data.on_long_click):
+            raise TypeError("Menu item on_long_click must be callable")
+        if type(menu_item_data.priority) is not int:
+            raise TypeError("Menu item priority must be an int")
+        item_id = menu_item_data.item_id or uuid.uuid4().hex
+        if not isinstance(item_id, str) or not item_id:
+            raise ValueError("Menu item ID must be a non-empty string")
+        registered = MenuItemData(
+            menu_type=menu_item_data.menu_type,
+            text=menu_item_data.text,
+            on_click=menu_item_data.on_click,
+            item_id=item_id,
+            icon=menu_item_data.icon,
+            subtext=menu_item_data.subtext,
+            condition=menu_item_data.condition,
+            priority=menu_item_data.priority,
+            on_long_click=menu_item_data.on_long_click,
+        )
+        self._menu_items[item_id] = registered
+        return item_id
+
+    def remove_menu_item(self, item_id):
+        if not isinstance(item_id, str) or not item_id:
+            return False
+        return self._menu_items.pop(item_id, None) is not None
+
     def get_setting(self, key, default=None):
         return self._settings.get(key, default)
 
@@ -249,8 +286,6 @@ class BasePlugin:
     remove_file_hook = _unsupported_android_hook
     add_intent_hook = _unsupported_android_hook
     remove_intent_hook = _unsupported_android_hook
-    add_menu_item = _unsupported_android_hook
-    remove_menu_item = _unsupported_android_hook
     hook_method = _unsupported_android_hook
     hook_all_methods = _unsupported_android_hook
     hook_all_constructors = _unsupported_android_hook

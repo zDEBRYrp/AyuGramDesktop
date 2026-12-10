@@ -245,6 +245,36 @@ class Plugin(BasePlugin):
         self.assertEqual(result["request"], {"value": 1})
         self.assertEqual(result["plugins"], ["first"])
 
+    def test_menu_registration_order_callbacks_and_removal(self):
+        path = self.plugin("menus", '''
+from base_plugin import BasePlugin, MenuItemData, MenuItemType
+from client_utils import get_selected_account
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.item_id = self.add_menu_item(MenuItemData(
+            MenuItemType.CHAT_ACTION_MENU, "Export", self.on_click,
+            item_id="export", priority=5, on_long_click=self.on_long_click))
+    def on_click(self, context):
+        self.set_setting("last_account", get_selected_account())
+        return {"dialog_id": context["dialog_id"]}
+    def on_long_click(self, context):
+        return "long"
+''')
+        self.runtime.load(path)
+        rows = self.runtime.menu_items("chat_action_menu")
+        self.assertEqual(rows[0]["item_id"], "export")
+        self.assertTrue(rows[0]["has_long_click"])
+        clicked = self.runtime.invoke_menu_item("menus", "export",
+            {"account": 4, "dialog_id": 55})
+        self.assertEqual(clicked, {"invoked": True, "result": {"dialog_id": 55}})
+        self.assertEqual(self.runtime._plugins["menus"][0].get_setting("last_account"), 4)
+        long_clicked = self.runtime.invoke_menu_item("menus", "export", {}, True)
+        self.assertEqual(long_clicked["result"], "long")
+        plugin = self.runtime._plugins["menus"][0]
+        self.assertTrue(plugin.remove_menu_item("export"))
+        self.assertFalse(plugin.remove_menu_item("export"))
+        self.assertEqual(self.runtime.menu_items(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

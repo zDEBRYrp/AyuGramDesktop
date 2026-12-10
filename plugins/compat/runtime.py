@@ -16,7 +16,7 @@ from pathlib import Path
 from contextlib import contextmanager
 from zipfile import ZipFile
 
-from base_plugin import AppEvent, BasePlugin, HookResult, HookStrategy
+from base_plugin import AppEvent, BasePlugin, HookResult, HookStrategy, MenuItemType
 from metadata import MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES, _safe_member, inspect_source
 from ui.settings import EditText, Input
 
@@ -278,6 +278,50 @@ class PluginRuntime:
             if callback:
                 callback(value)
         return plugin.export_settings()
+
+    def menu_items(self, menu_type=None):
+        if menu_type is not None:
+            try:
+                menu_type = menu_type if isinstance(menu_type, MenuItemType) else MenuItemType(menu_type)
+            except ValueError as error:
+                raise ValueError(f"Unknown plugin menu type: {menu_type}") from error
+        items = []
+        for plugin_id, (plugin, _module_name) in self._plugins.items():
+            for item in plugin._menu_items.values():
+                if menu_type is not None and item.menu_type is not menu_type:
+                    continue
+                items.append({
+                    "plugin_id": plugin_id,
+                    "item_id": item.item_id,
+                    "menu_type": item.menu_type.value,
+                    "text": item.text,
+                    "icon": item.icon,
+                    "subtext": item.subtext,
+                    "condition": item.condition,
+                    "priority": item.priority,
+                    "has_long_click": item.on_long_click is not None,
+                })
+        return sorted(items, key=lambda item: (-item["priority"], item["plugin_id"], item["item_id"]))
+
+    def invoke_menu_item(self, plugin_id, item_id, context, long_press=False):
+        if not isinstance(context, dict):
+            raise TypeError("Menu callback context must be a dictionary")
+        if type(long_press) is not bool:
+            raise TypeError("long_press must be a bool")
+        try:
+            plugin = self._plugins[plugin_id][0]
+        except KeyError as error:
+            raise KeyError(f"Plugin is not loaded: {plugin_id}") from error
+        try:
+            item = plugin._menu_items[item_id]
+        except KeyError as error:
+            raise KeyError(f"Menu item is not registered: {item_id}") from error
+        callback = item.on_long_click if long_press else item.on_click
+        if callback is None:
+            return {"invoked": False}
+        with _plugin_scope(plugin, context.get("account")):
+            result = callback(context)
+        return {"invoked": True, "result": result}
 
     def send_message(self, account: int, text: str):
         if not isinstance(text, str):

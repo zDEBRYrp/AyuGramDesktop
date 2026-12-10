@@ -81,6 +81,36 @@ class Updates(BasePlugin):
             self.assertEqual(delivered["plugins"], ["updates"])
             self.assertEqual(delivered["update"]["plugin"], "updates")
 
+    def test_plugin_menu_callback_round_trips_through_worker_protocol(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "menu.plugin"
+            path.write_text('''
+from base_plugin import BasePlugin, MenuItemData, MenuItemType
+__id__ = "menu"
+__name__ = "Menu"
+class Menu(BasePlugin):
+    def on_plugin_load(self):
+        self.add_menu_item(MenuItemData(MenuItemType.CHAT_ACTION_MENU,
+            "Inspect", self.on_click, item_id="inspect"))
+    def on_click(self, context): return {"dialog_id": context["dialog_id"]}
+''', encoding="utf-8")
+            requests = [
+                {"request_id": 1, "op": "load", "path": str(path)},
+                {"request_id": 2, "op": "menu_items", "menu_type": "chat_action_menu"},
+                {"request_id": 3, "op": "invoke_menu_item", "plugin_id": "menu",
+                 "item_id": "inspect", "context": {"dialog_id": 42}},
+                {"request_id": 4, "op": "shutdown"},
+            ]
+            worker = Path(__file__).with_name("worker.py")
+            result = subprocess.run([sys.executable, str(worker)],
+                                    input="".join(json.dumps(item) + "\n" for item in requests),
+                                    text=True, capture_output=True, timeout=10, check=True)
+            responses = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertTrue(responses[0]["ok"])
+            self.assertEqual(responses[1]["result"][0]["text"], "Inspect")
+            self.assertEqual(responses[2]["result"], {
+                "invoked": True, "result": {"dialog_id": 42}})
+
 
 if __name__ == "__main__":
     unittest.main()

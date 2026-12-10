@@ -38,15 +38,18 @@ public:
 		auto enable = new QPushButton(QStringLiteral("Включить"), this);
 		auto disable = new QPushButton(QStringLiteral("Выключить"), this);
 		auto settings = new QPushButton(QStringLiteral("Настройки"), this);
+		auto actions = new QPushButton(QStringLiteral("Действия"), this);
 		buttons->addWidget(add);
 		buttons->addWidget(enable);
 		buttons->addWidget(disable);
 		buttons->addWidget(settings);
+		buttons->addWidget(actions);
 		layout->addLayout(buttons);
 		connect(add, &QPushButton::clicked, this, [this] { addPlugin(); });
 		connect(enable, &QPushButton::clicked, this, [this] { setEnabled(true); });
 		connect(disable, &QPushButton::clicked, this, [this] { setEnabled(false); });
 		connect(settings, &QPushButton::clicked, this, [this] { showSettings(); });
+		connect(actions, &QPushButton::clicked, this, [this] { showActions(); });
 	}
 
 	void refresh() {
@@ -186,6 +189,64 @@ private:
 			layout->addStretch(1);
 			scroll->setWidget(content);
 			outer->addWidget(scroll);
+			window->show();
+		})) {
+			showError(QStringLiteral("Процесс плагинов не запущен."));
+		}
+	}
+
+	void showActions() {
+		auto guard = QPointer<Dialog>(this);
+		if (!_manager->menuItems({}, [guard](QJsonObject response) {
+			if (!guard || !guard->check(response)) return;
+			auto window = new QDialog(guard);
+			window->setAttribute(Qt::WA_DeleteOnClose);
+			window->setWindowTitle(QStringLiteral("Действия плагинов"));
+			window->resize(480, 360);
+			auto layout = new QVBoxLayout(window);
+			layout->addWidget(new QLabel(QStringLiteral("Действия главного меню и панели плагинов"), window));
+			auto list = new QListWidget(window);
+			layout->addWidget(list);
+			auto run = new QPushButton(QStringLiteral("Выполнить"), window);
+			layout->addWidget(run);
+			for (const auto &value : response.value(QStringLiteral("result")).toArray()) {
+				const auto itemData = value.toObject();
+				const auto type = itemData.value(QStringLiteral("menu_type")).toString();
+				if (type != QStringLiteral("main_menu")
+					&& type != QStringLiteral("drawer_menu")) continue;
+				auto item = new QListWidgetItem(
+					itemData.value(QStringLiteral("text")).toString()
+						+ QStringLiteral(" — ")
+						+ itemData.value(QStringLiteral("plugin_id")).toString(), list);
+				item->setData(Qt::UserRole, itemData.value(QStringLiteral("plugin_id")).toString());
+				item->setData(Qt::UserRole + 1, itemData.value(QStringLiteral("item_id")).toString());
+			}
+			if (!list->count()) {
+				list->addItem(QStringLiteral("Нет действий главного меню или панели плагинов"));
+				run->setEnabled(false);
+			}
+			connect(run, &QPushButton::clicked, window, [guard, window, list] {
+				const auto item = list->currentItem();
+				if (!guard || !item || !item->data(Qt::UserRole).isValid()) return;
+				auto actionGuard = QPointer<QDialog>(window);
+				if (!guard->_manager->invokeMenuItem(
+					item->data(Qt::UserRole).toString(),
+					item->data(Qt::UserRole + 1).toString(),
+					QJsonObject(), false, [actionGuard](QJsonObject result) {
+						if (!actionGuard) return;
+						if (!result.value(QStringLiteral("ok")).toBool()) {
+							QMessageBox::warning(actionGuard, QStringLiteral("Действие плагина"),
+								result.value(QStringLiteral("error")).toString());
+						} else if (!result.value(QStringLiteral("result")).toObject()
+							.value(QStringLiteral("invoked")).toBool()) {
+							QMessageBox::information(actionGuard, QStringLiteral("Действие плагина"),
+								QStringLiteral("Для этого пункта не задан обработчик нажатия."));
+						}
+					})) {
+					QMessageBox::warning(window, QStringLiteral("Действие плагина"),
+						QStringLiteral("Процесс плагинов не запущен."));
+				}
+			});
 			window->show();
 		})) {
 			showError(QStringLiteral("Процесс плагинов не запущен."));

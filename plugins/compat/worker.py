@@ -47,6 +47,11 @@ def dispatch(runtime, request, registry=None):
         return runtime.set_setting(request["id"], request["key"], request["value"])
     if operation == "send_message":
         return runtime.send_message(request["account"], request["message"])
+    if operation == "menu_items":
+        return runtime.menu_items(request.get("menu_type"))
+    if operation == "invoke_menu_item":
+        return runtime.invoke_menu_item(request["plugin_id"], request["item_id"],
+            request.get("context", {}), request.get("long_press", False))
     if operation == "plugin_hook":
         return runtime.dispatch_event_hook(
             request["kind"], request["event_name"], request["account"],
@@ -80,7 +85,9 @@ def main():
                 # Plugins may print; keep protocol output separate from their output.
                 with contextlib.redirect_stdout(sys.stderr):
                     result = dispatch(runtime, request, registry)
-                    if registry is not None and request.get("op") == "send_message":
+                    if registry is not None and request.get("op") in {
+                        "send_message", "plugin_hook", "invoke_menu_item", "app_event",
+                    }:
                         registry.sync_runtime_settings(runtime)
                 response = {"request_id": request_id, "ok": True, "result": result}
                 encoded = json.dumps(response, ensure_ascii=True)

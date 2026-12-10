@@ -58,6 +58,19 @@ bool Manager::sendMessage(int account, const QString &text, Callback callback) {
 		{"message", text}}, std::move(callback), 1000);
 }
 
+bool Manager::menuItems(const QString &menuType, Callback callback) {
+	auto request = QJsonObject{{"op", "menu_items"}};
+	if (!menuType.isEmpty()) request.insert(QStringLiteral("menu_type"), menuType);
+	return _worker.request(std::move(request), std::move(callback));
+}
+
+bool Manager::invokeMenuItem(const QString &pluginId, const QString &itemId,
+		QJsonObject context, bool longPress, Callback callback) {
+	return _worker.request({{"op", "invoke_menu_item"}, {"plugin_id", pluginId},
+		{"item_id", itemId}, {"context", std::move(context)},
+		{"long_press", longPress}}, std::move(callback), 5000);
+}
+
 bool Manager::pluginHook(const QString &kind, const QString &eventName, int account,
 		QJsonValue payload, QJsonValue error, Callback callback) {
 	if (kind != QStringLiteral("pre_request")

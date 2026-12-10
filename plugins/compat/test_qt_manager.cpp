@@ -37,19 +37,27 @@ int main(int argc, char **argv) {
 						app.exit(8);
 						return;
 					}
-					if (!manager.disable("qt_test", [&](QJsonObject disabled) {
-						app.exit(disabled.value("ok").toBool() ? 0 : 9);
+					if (!manager.menuItems("main_menu", [&](QJsonObject menus) {
+						if (!menus.value("ok").toBool() || !menus.value("result").isArray()) {
+							app.exit(9);
+							return;
+						}
+						if (!manager.disable("qt_test", [&](QJsonObject disabled) {
+							app.exit(disabled.value("ok").toBool() ? 0 : 10);
+						})) {
+							app.exit(11);
+						}
 					})) {
-						app.exit(10);
+						app.exit(12);
 					}
 				})) {
-					app.exit(11);
+					app.exit(13);
 				}
 			})) {
-				app.exit(12);
+				app.exit(14);
 			}
 		})) {
-			app.exit(13);
+			app.exit(15);
 		}
 	});
 	return registerOk ? app.exec() : 12;

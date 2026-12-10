@@ -44,8 +44,9 @@ Status below is tied to current source evidence, not metadata inspection alone.
 | Python 3.11 lifecycle, settings, outgoing text hook | Implemented in worker | Unit tests cover callback semantics and JSON worker transport; no real public plugin has been run end to end. |
 | Elyx Python archive | Implemented for Python-only archives | Archive safety, relative imports, lifecycle and hook tests pass. Java, DEX and native payloads remain unsupported. |
 | Request/update callback API | Runtime dispatch implemented | Explicit worker protocol and manager entry point exist. They are not yet connected to Telegram Desktop's MTP request/update pipeline. |
+| `MenuItemData` registration and callbacks | Partially implemented | Global main/drawer actions can be listed and invoked from AyuGram's plugin manager dialog. Desktop-native chat/message/profile context menu placement and context objects are not wired. |
 | Java/Xposed reflection and method/constructor hooks | Unsupported | Requires Android Java objects and bytecode interception; the Desktop client exposes neither contract. |
-| Android UI, Telegram Java controllers, menu callbacks | Unsupported | The current dialog only manages plugins/settings; plugin menu and Android UI APIs are not bridged to Desktop widgets. |
+| Android UI and Telegram Java controllers | Unsupported | Android dialogs, bulletins, fragments, and Telegram Java controllers are not bridged to Desktop widgets/data. |
 | DEX and Android native libraries | Unsupported | No Android VM or compatible native ABI is loaded by the Desktop client. |
 
 ### SDK and real-plugin probes
