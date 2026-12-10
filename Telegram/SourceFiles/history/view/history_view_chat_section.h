@@ -389,7 +389,8 @@ private:
 		bool useCurrentWebPageDraft,
 		Api::SendOptions options,
 		Fn<void()> done,
-		bool fromField = false);
+		bool fromField = false,
+		bool pluginProcessed = false);
 	void sendReplyToForward(Api::SendOptions options);
 	void sendRichDraft(
 		std::shared_ptr<const Iv::RichPage> page,
@@ -640,6 +641,7 @@ private:
 
 	bool _choosingAttach = false;
 	bool _justMarkingAsRead = false;
+	bool _pluginSendPending = false;
 
 	bool _loaded = false;
 	bool _maybeSendStart = false;

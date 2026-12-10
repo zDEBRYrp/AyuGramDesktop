@@ -27,6 +27,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/message_field.h"
 #include "chat_helpers/tabbed_selector.h"
 #include "core/application.h"
+#include "ayu/plugins/plugin_manager.h"
+#include "ayu/plugins/plugin_service.h"
 #include "core/click_handler_types.h"
 #include "core/mime_type.h"
 #include "core/shortcuts.h"
@@ -97,6 +99,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_instance.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "main/main_account.h"
+#include "main/main_domain.h"
 #include "main/main_session_settings.h"
 #include "media/player/media_player_instance.h"
 #include "menu/menu_timecode_action.h"
@@ -2767,7 +2771,76 @@ void ChatWidget::sendTextWithTags(
 		bool useCurrentWebPageDraft,
 		Api::SendOptions options,
 		Fn<void()> done,
-		bool fromField) {
+		bool fromField,
+		bool pluginProcessed) {
+	if (fromField && !pluginProcessed && Ayu::Plugins::HasEnabledPlugins(cWorkingDir())) {
+		if (_pluginSendPending) return;
+		const auto manager = Ayu::Plugins::Instance();
+		auto accountIndex = -1;
+		for (const auto &entry : session().account().domain().accounts()) {
+			if (entry.account.get() == &session().account()) {
+				accountIndex = entry.index;
+				break;
+			}
+		}
+		const auto field = _composeControls->fieldForMention();
+		if (!manager->active() || accountIndex < 0 || !field) {
+			controller()->showToast(u"Плагины недоступны. Текст сохранён в поле."_q);
+			return;
+		}
+		const auto draft = field->getTextWithTags();
+		const auto reply = replyTo();
+		const auto suggest = suggestOptions();
+		const auto sendAs = _composeControls->sendAsPeer();
+		const auto forward = _composeControls->forwardItems();
+		const auto preview = useCurrentWebPageDraft
+			? std::make_optional(_composeControls->webPageDraft())
+			: std::optional<Data::WebPageDraft>();
+		const auto currentMode = mode();
+		const auto topic = resolvedTopicRootId();
+		const auto composeOpen = Iv::Editor::IsComposeBoxOpen(
+			&session(), _peer->id, _repliesRootId, _monoforumPeerId);
+		_pluginSendPending = true;
+		const auto accepted = manager->sendMessage(accountIndex, textWithTags.text,
+			crl::guard(this, [=](QJsonObject response) mutable {
+				_pluginSendPending = false;
+				if (!response.value(QStringLiteral("ok")).toBool()) {
+					controller()->showToast(u"Ошибка плагина. Текст сохранён в поле."_q);
+					return;
+				}
+				const auto result = response.value(QStringLiteral("result")).toObject();
+				if (!result.value(QStringLiteral("cancelled")).isBool()
+					|| !result.value(QStringLiteral("message")).isString()) {
+					controller()->showToast(u"Неверный ответ плагина. Текст сохранён в поле."_q);
+					return;
+				}
+				if (result.value(QStringLiteral("cancelled")).toBool()) return;
+				const auto currentField = _composeControls->fieldForMention();
+				const auto currentPreview = useCurrentWebPageDraft
+					? std::make_optional(_composeControls->webPageDraft())
+					: std::optional<Data::WebPageDraft>();
+				if (!currentField || currentField != field || currentField->getTextWithTags() != draft
+					|| replyTo() != reply || suggestOptions() != suggest
+					|| _composeControls->sendAsPeer() != sendAs || _composeControls->forwardItems() != forward
+					|| mode() != currentMode || resolvedTopicRootId() != topic || currentPreview != preview
+					|| Iv::Editor::IsComposeBoxOpen(&session(), _peer->id, _repliesRootId, _monoforumPeerId) != composeOpen) {
+					controller()->showToast(u"Черновик изменился. Нажмите отправку ещё раз."_q);
+					return;
+				}
+				const auto resultText = result.value(QStringLiteral("message")).toString();
+				if (resultText != textWithTags.text && !textWithTags.tags.empty()) {
+					controller()->showToast(u"Плагин изменил текст с форматированием. Текст сохранён в поле."_q);
+					return;
+				}
+				textWithTags.text = resultText;
+				sendTextWithTags(textWithTags, useCurrentWebPageDraft, options, done, true, true);
+			}));
+		if (!accepted) {
+			_pluginSendPending = false;
+			controller()->showToast(u"Не удалось связаться с плагинами. Текст сохранён в поле."_q);
+		}
+		return;
+	}
 	if (!options.scheduled) {
 		_cornerButtons.clearReplyReturns();
 	}
@@ -2806,7 +2879,9 @@ void ChatWidget::sendTextWithTags(
 					textWithTags,
 					useCurrentWebPageDraft,
 					copy,
-					done);
+					done,
+					fromField,
+					pluginProcessed);
 			};
 			const auto checked = checkSendPayment(
 				request.messagesCount,
