@@ -1,16 +1,34 @@
 """Line-oriented JSON worker for AyuGram's plugin host."""
 
 import contextlib
+import argparse
 import json
 import sys
 from pathlib import Path
 
 from metadata import inspect_source
 from runtime import PluginRuntime
+from registry import PluginRegistry
 
 
-def dispatch(runtime, request):
+def dispatch(runtime, request, registry=None):
     operation = request["op"]
+    if operation in {"register", "enable", "disable", "list", "restore", "save_setting"}:
+        if registry is None:
+            raise RuntimeError("Plugin registry was not configured")
+        if operation == "register":
+            return registry.register(request["path"])
+        if operation == "enable":
+            registry.enable(request["id"], runtime)
+            return None
+        if operation == "disable":
+            registry.disable(request["id"], runtime)
+            return None
+        if operation == "list":
+            return registry.entries
+        if operation == "restore":
+            return registry.restore(runtime)
+        return registry.set_setting(request["id"], request["key"], request["value"], runtime)
     if operation == "inspect":
         return inspect_source(Path(request["path"])).as_dict()
     if operation == "load":
@@ -33,7 +51,11 @@ def dispatch(runtime, request):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--registry", help="Path to persistent plugin state")
+    args = parser.parse_args()
     runtime = PluginRuntime()
+    registry = PluginRegistry(args.registry) if args.registry else None
     output = sys.stdout
     try:
         for line in sys.stdin:
@@ -46,7 +68,7 @@ def main():
                 request_id = request.get("request_id")
                 # Plugins may print; keep protocol output separate from their output.
                 with contextlib.redirect_stdout(sys.stderr):
-                    result = dispatch(runtime, request)
+                    result = dispatch(runtime, request, registry)
                 response = {"request_id": request_id, "ok": True, "result": result}
                 encoded = json.dumps(response, ensure_ascii=True)
             except Exception as error:

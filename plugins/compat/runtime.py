@@ -22,8 +22,10 @@ class PluginRuntime:
     def __init__(self):
         self._plugins = {}
 
-    def load(self, path: Path, settings=None):
+    def load(self, path: Path, settings=None, expected_sha256=None):
         inspection = inspect_source(path)
+        if expected_sha256 is not None and inspection.sha256 != expected_sha256:
+            raise ValueError("Plugin file changed; review and register it again")
         plugin_id = inspection.metadata.get("id")
         name = inspection.metadata.get("name")
         if not isinstance(plugin_id, str) or not plugin_id or not isinstance(name, str) or not name:
@@ -67,6 +69,9 @@ class PluginRuntime:
             plugin.on_plugin_unload()
         finally:
             sys.modules.pop(module_name, None)
+
+    def is_loaded(self, plugin_id):
+        return plugin_id in self._plugins
 
     def settings(self, plugin_id):
         from ui.settings import describe

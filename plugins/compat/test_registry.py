@@ -1,0 +1,71 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from registry import PluginRegistry
+from runtime import PluginRuntime
+
+
+class RegistryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.path = self.root / "hello.plugin"
+        self.path.write_text('''
+from base_plugin import BasePlugin, HookResult, HookStrategy
+from ui.settings import Input
+__id__ = "hello"
+__name__ = "Hello"
+class Hello(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def create_settings(self): return [Input(key="prefix", text="Prefix", default="a")]
+    def on_send_message_hook(self, account, params):
+        params.message = self.get_setting("prefix", "a") + params.message
+        return HookResult(strategy=HookStrategy.MODIFY, params=params)
+''', encoding="utf-8")
+        self.state = self.root / "state" / "plugins.json"
+        self.registry = PluginRegistry(self.state)
+        self.runtime = PluginRuntime()
+
+    def tearDown(self):
+        self.runtime.close()
+        self.temp.cleanup()
+
+    def test_persistence_restore_and_disable(self):
+        self.assertTrue(self.registry.register(self.path)["changed"])
+        self.assertFalse(self.registry.entries["hello"]["enabled"])
+        self.registry.enable("hello", self.runtime)
+        self.registry.set_setting("hello", "prefix", "b", self.runtime)
+        self.runtime.close()
+        restarted = PluginRegistry(self.state)
+        self.assertEqual(restarted.restore(self.runtime), {})
+        self.assertEqual(self.runtime.send_message(0, "x")["message"], "bx")
+        restarted.disable("hello", self.runtime)
+        self.assertFalse(PluginRegistry(self.state).entries["hello"]["enabled"])
+        self.assertFalse(self.runtime.is_loaded("hello"))
+
+    def test_changed_file_is_disabled_without_execution(self):
+        self.registry.register(self.path)
+        self.registry.enable("hello", self.runtime)
+        self.runtime.close()
+        marker = self.root / "executed"
+        with self.path.open("a", encoding="utf-8") as file:
+            file.write(f'\nopen({str(marker)!r}, "w").close()\n')
+        restarted = PluginRegistry(self.state)
+        errors = restarted.restore(self.runtime)
+        self.assertIn("hello", errors)
+        self.assertFalse(marker.exists())
+        self.assertFalse(PluginRegistry(self.state).entries["hello"]["enabled"])
+        self.assertTrue(restarted.register(self.path)["changed"])
+        self.assertFalse(restarted.entries["hello"]["enabled"])
+
+    def test_duplicate_id_cannot_replace_existing_file(self):
+        self.registry.register(self.path)
+        other = self.root / "other.plugin"
+        other.write_bytes(self.path.read_bytes())
+        with self.assertRaises(ValueError):
+            self.registry.register(other)
+
+
+if __name__ == "__main__":
+    unittest.main()
