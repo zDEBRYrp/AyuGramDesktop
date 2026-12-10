@@ -17,6 +17,9 @@ def dispatch(runtime, request, registry=None):
         if registry is None:
             raise RuntimeError("Plugin registry was not configured")
         if operation == "register":
+            plugin_id = inspect_source(Path(request["path"])).metadata.get("id")
+            if runtime.is_loaded(plugin_id):
+                raise ValueError("Disable the running plugin before registering it again")
             return registry.register(request["path"])
         if operation == "enable":
             registry.enable(request["id"], runtime)

@@ -9,6 +9,7 @@
 #include "settings/sections/settings_main.h"
 #include "lang_auto.h"
 #include "ayu/ayu_settings.h"
+#include "ayu/plugins/plugin_dialog.h"
 #include "ayu/ui/ayu_logo.h"
 #include "ayu/ui/settings/settings_appearance.h"
 #include "ayu/ui/settings/settings_ayu.h"
@@ -17,6 +18,7 @@
 #include "ayu/ui/settings/settings_general.h"
 #include "ayu/ui/settings/settings_other.h"
 #include "core/version.h"
+#include "core/application.h"
 #include "settings/settings_builder.h"
 #include "settings/settings_common.h"
 #include "styles/style_ayu_settings.h"
@@ -129,6 +131,12 @@ void BuildCategories(SectionBuilder &builder) {
 		.title = tr::ayu_CategoryOther(),
 		.targetSection = AyuOther::Id(),
 		.icon = { &st::menuIconFave },
+	});
+	builder.addButton({
+		.id = u"ayu/plugins"_q,
+		.title = rpl::single(QStringLiteral("Плагины")),
+		.icon = { &st::menuIconFave },
+		.onClick = [] { Ayu::Plugins::ShowManager(cWorkingDir()); },
 	});
 }
 

@@ -11,6 +11,7 @@ public:
 	explicit Manager(QObject *parent = nullptr);
 
 	bool start(const QString &python, const QString &workerScript, const QString &registryPath);
+	[[nodiscard]] bool active() const;
 	bool inspect(const QString &filePath, Callback callback);
 	bool registerPlugin(const QString &filePath, Callback callback);
 	bool enable(const QString &id, Callback callback);

@@ -9,6 +9,10 @@ namespace Ayu::Plugins {
 Manager::Manager(QObject *parent) : QObject(parent) {
 }
 
+bool Manager::active() const {
+	return _worker.active();
+}
+
 bool Manager::start(const QString &python, const QString &workerScript, const QString &registryPath) {
 	if (!QFileInfo::exists(python) || !QFileInfo::exists(workerScript)) {
 		return false;

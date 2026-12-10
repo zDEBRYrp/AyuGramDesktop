@@ -165,6 +165,8 @@ if (WIN32)
 endif()
 
 set(ayugram_files
+        ayu/plugins/plugin_dialog.cpp
+        ayu/plugins/plugin_dialog.h
         ayu/plugins/plugin_manager.cpp
         ayu/plugins/plugin_manager.h
         ayu/plugins/plugin_worker.cpp

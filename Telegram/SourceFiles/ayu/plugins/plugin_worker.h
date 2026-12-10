@@ -23,6 +23,7 @@ public:
 	bool request(QJsonObject message, Callback callback, int timeoutMs = 10000);
 	void stop();
 	[[nodiscard]] bool running() const;
+	[[nodiscard]] bool active() const;
 
 private:
 	void readOutput();

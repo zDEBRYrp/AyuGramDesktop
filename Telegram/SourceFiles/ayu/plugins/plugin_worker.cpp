@@ -58,6 +58,10 @@ bool Worker::running() const {
 	return _process.state() == QProcess::Running;
 }
 
+bool Worker::active() const {
+	return _process.state() != QProcess::NotRunning;
+}
+
 bool Worker::request(QJsonObject message, Callback callback, int timeoutMs) {
 	if (_process.state() == QProcess::NotRunning || !callback || timeoutMs <= 0
 		|| _pending.size() >= kMaxPendingRequests || _nextRequest == INT_MAX) {

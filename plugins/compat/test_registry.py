@@ -4,6 +4,7 @@ from pathlib import Path
 
 from registry import PluginRegistry
 from runtime import PluginRuntime
+from worker import dispatch
 
 
 class RegistryTests(unittest.TestCase):
@@ -65,6 +66,13 @@ class Hello(BasePlugin):
         other.write_bytes(self.path.read_bytes())
         with self.assertRaises(ValueError):
             self.registry.register(other)
+
+    def test_running_plugin_cannot_be_reregistered(self):
+        self.registry.register(self.path)
+        self.registry.enable("hello", self.runtime)
+        with self.assertRaisesRegex(ValueError, "Disable the running plugin"):
+            dispatch(self.runtime, {"op": "register", "path": str(self.path)}, self.registry)
+        self.assertTrue(self.registry.entries["hello"]["enabled"])
 
 
 if __name__ == "__main__":
