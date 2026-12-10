@@ -70,8 +70,8 @@ def inspect_source(path: Path) -> Inspection:
         metadata["app_version"] = ">=" + str(metadata["min_version"])
     if not metadata.get("id"):
         warnings.append("Plugin ID is missing")
-    if not metadata.get("version"):
-        warnings.append("Plugin version is missing")
+    if not metadata.get("name"):
+        warnings.append("Plugin name is missing")
     return Inspection(
         path=str(path), sha256=hashlib.sha256(raw).hexdigest(),
         metadata=metadata, imports=sorted(imports), warnings=warnings,

@@ -15,6 +15,7 @@ class MetadataTests(unittest.TestCase):
                 'from base_plugin import BasePlugin\n'
                 'import android.widget\n'
                 '__id__ = "example"\n'
+                '__name__ = "Example"\n'
                 '__version__ = "1.0"\n'
                 '__description__ = ("first " "second")\n'
                 '__requirements__ = ["requests", "pillow"]\n'
@@ -39,6 +40,12 @@ class MetadataTests(unittest.TestCase):
             self.assertNotIn("id", result.metadata)
             self.assertIn("Metadata __id__ is not a literal", result.warnings)
             self.assertIn("Plugin ID is missing", result.warnings)
+
+    def test_version_is_optional(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "minimal.plugin"
+            path.write_text('__id__ = "minimal"\n__name__ = "Minimal"\n', encoding="utf-8")
+            self.assertEqual(inspect_source(path).warnings, [])
 
     def test_syntax_error_and_unsupported_format(self):
         with tempfile.TemporaryDirectory() as directory:
