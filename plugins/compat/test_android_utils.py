@@ -1,7 +1,7 @@
 import threading
 import unittest
 
-from android_utils import run_on_ui_thread
+from android_utils import copy_to_clipboard, run_on_ui_thread
 
 
 class AndroidUtilsTests(unittest.TestCase):
@@ -26,6 +26,12 @@ class AndroidUtilsTests(unittest.TestCase):
             run_on_ui_thread(lambda: None, delay=True)
         with self.assertRaises(ValueError):
             run_on_ui_thread(lambda: None, delay=float("inf"))
+
+    def test_clipboard_helper_validates_text_and_requires_host_dispatch(self):
+        with self.assertRaises(TypeError):
+            copy_to_clipboard(123)
+        with self.assertRaisesRegex(RuntimeError, "outside a host callback"):
+            copy_to_clipboard("text")
 
 
 if __name__ == "__main__":

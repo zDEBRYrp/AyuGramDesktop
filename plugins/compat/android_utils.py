@@ -12,6 +12,13 @@ def log(*values):
 	_logger.info(" ".join(map(str, values)))
 
 
+def copy_to_clipboard(text):
+	if not isinstance(text, str):
+		raise TypeError("Clipboard text must be a string")
+	from desktop_effects import emit_effect
+	emit_effect({"type": "clipboard", "text": text})
+
+
 def run_on_ui_thread(callback, delay=0):
 	"""Run now or schedule after an SDK-compatible delay in milliseconds.
 
@@ -53,7 +60,7 @@ class R:
 def __getattr__(name):
 	if name.startswith("__"):
 		raise AttributeError(name)
-	if name in {"run_on_ui_thread", "run_on_ui_thread_async", "log", "R"}:
+	if name in {"run_on_ui_thread", "run_on_ui_thread_async", "log", "copy_to_clipboard", "R"}:
 		return globals()[name]
 	raise NotImplementedError(
 		f"android_utils.{name} requires Android and is unavailable in AyuGram Desktop"

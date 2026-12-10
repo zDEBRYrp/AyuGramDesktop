@@ -1,9 +1,12 @@
 #include "ayu/plugins/plugin_worker.h"
 
 #include <QtCore/QJsonDocument>
+#include <QtCore/QJsonArray>
 #include <QtCore/QJsonParseError>
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
+#include <QtGui/QClipboard>
+#include <QtGui/QGuiApplication>
 
 #include <climits>
 #include <utility>
@@ -116,6 +119,16 @@ void Worker::readOutput() {
 		}
 		auto callback = std::move(found->second);
 		_pending.erase(found);
+		const auto effects = response.value(QStringLiteral("effects")).toArray();
+		for (const auto &effectValue : effects) {
+			const auto effect = effectValue.toObject();
+			if (effect.value(QStringLiteral("type")).toString() == QStringLiteral("clipboard")
+				&& effect.value(QStringLiteral("text")).isString()) {
+				if (const auto clipboard = QGuiApplication::clipboard()) {
+					clipboard->setText(effect.value(QStringLiteral("text")).toString());
+				}
+			}
+		}
 		const auto guard = QPointer<Worker>(this);
 		callback(response);
 		if (!guard) {

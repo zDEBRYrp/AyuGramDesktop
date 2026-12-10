@@ -85,7 +85,8 @@ def main():
                     raise TypeError("Request must be an object")
                 request_id = request.get("request_id")
                 # Plugins may print; keep protocol output separate from their output.
-                with contextlib.redirect_stdout(sys.stderr):
+                from desktop_effects import collect_effects
+                with collect_effects() as effects, contextlib.redirect_stdout(sys.stderr):
                     result = dispatch(runtime, request, registry)
                     if registry is not None and request.get("op") in {
                         "send_message", "plugin_hook", "invoke_menu_item",
@@ -93,6 +94,8 @@ def main():
                     }:
                         registry.sync_runtime_settings(runtime)
                 response = {"request_id": request_id, "ok": True, "result": result}
+                if effects:
+                    response["effects"] = effects
                 encoded = json.dumps(response, ensure_ascii=True)
             except Exception as error:
                 encoded = json.dumps({"request_id": request_id, "ok": False,

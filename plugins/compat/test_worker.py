@@ -7,6 +7,35 @@ from pathlib import Path
 
 
 class WorkerTests(unittest.TestCase):
+    def test_clipboard_helper_becomes_native_host_effect(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "clipboard.plugin"
+            path.write_text('''
+from android_utils import copy_to_clipboard
+from base_plugin import BasePlugin, HookResult
+__id__ = "clipboard"
+__name__ = "Clipboard"
+class Clipboard(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        copy_to_clipboard(params.message)
+        return HookResult()
+''', encoding="utf-8")
+            requests = [
+                {"request_id": 1, "op": "load", "path": str(path)},
+                {"request_id": 2, "op": "send_message", "account": 0, "message": "copied"},
+                {"request_id": 3, "op": "shutdown"},
+            ]
+            worker = Path(__file__).with_name("worker.py")
+            result = subprocess.run([sys.executable, str(worker)],
+                                    input="".join(json.dumps(item) + "\n" for item in requests),
+                                    text=True, capture_output=True, timeout=10, check=True)
+            responses = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertTrue(responses[0]["ok"])
+            self.assertTrue(responses[1]["ok"], responses[1])
+            self.assertEqual(responses[1]["effects"], [
+                {"type": "clipboard", "text": "copied"}])
+
     def test_text_setting_action_round_trips_through_worker_protocol(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "action.plugin"
