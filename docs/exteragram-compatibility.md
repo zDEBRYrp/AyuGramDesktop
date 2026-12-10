@@ -70,15 +70,28 @@ Status below is tied to current source evidence, not metadata inspection alone.
   `com.exteragram`, `java.util`, Telegram `TLRPC`, plugin UI controllers,
   Android utilities, and client utilities. Runtime was not run because these
   contracts are not available in AyuGram Desktop.
+- `py-sato/Privacy-Cleaner/privacy_cleaner.plugin` (version `0.3.0`, SHA-256
+  `f24b67cf2ec04690256ae08ab9e1b8110b6b855adea176c738240e6d17de55fe`):
+  metadata and import inventory passed; runtime load was attempted on
+  `2026-12-11` using Python 3.11 and failed explicitly with
+  `RuntimeError: Plugin requires Android/JVM API 'java', which AyuGram Desktop
+  does not provide`. The module eagerly resolves Android `BitmapFactory`,
+  `Bitmap`, `Matrix`, `ExifInterface`, `FileOutputStream`, and Telegram's
+  `ApplicationLoader`, so its pure Python portions cannot yet be exercised
+  through the unmodified plugin lifecycle.
 
-These probes establish package/metadata compatibility only. They do not prove
-that either public plugin works in the Desktop client.
+The two `makarworld` probes establish package/metadata compatibility only;
+they were not run. The `Privacy Cleaner` probe exercised the actual runtime
+load boundary and confirms its Android dependency is currently unsupported.
+No public plugin has passed an end-to-end behavioral run in AyuGram Desktop.
 
 ## References
 
 - exteraGram SDK introduction: https://plugins.exteragram.app/docs
 - Plugin lifecycle and hooks: https://plugins.exteragram.app/docs/plugin-class
 - Plugin examples: https://plugins.exteragram.app/docs/first-plugin
+- SDK source: https://github.com/exteraSquad/exteraGram/tree/main/plugins-pysdk/src
+- Privacy Cleaner probe: https://github.com/py-sato/Privacy-Cleaner/blob/main/privacy_cleaner.plugin
 - exteraless compatibility and package formats: https://github.com/exteraless/exteraless
 - exteria compatibility observations: https://github.com/sqmrak/exteria/blob/main/docs/plugins.md
 
