@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import logging
+import hashlib
+import io
+import shutil
+import stat
 import sys
+import tempfile
 import types
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from contextlib import contextmanager
+from zipfile import ZipFile
 
-from base_plugin import BasePlugin, HookResult, HookStrategy
-from metadata import inspect_source
+from base_plugin import AppEvent, BasePlugin, HookResult, HookStrategy
+from metadata import MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES, _safe_member, inspect_source
 from ui.settings import EditText, Input
 
 
@@ -33,8 +39,12 @@ class PluginRuntime:
     def __init__(self):
         self._plugins = {}
         self._managed_import_paths = set()
+        self._app_started = False
+        self._extracts = {}
+        self._plugin_packages = {}
+        self._plugin_local_modules = {}
 
-    def load(self, path: Path, settings=None, expected_sha256=None):
+    def load(self, path: Path, settings=None, expected_sha256=None, notify_start=True):
         inspection = inspect_source(path)
         if expected_sha256 is not None and inspection.sha256 != expected_sha256:
             raise ValueError("Plugin file changed; review and register it again")
@@ -44,22 +54,34 @@ class PluginRuntime:
             raise ValueError("Plugin needs literal __id__ and __name__")
         if plugin_id in self._plugins:
             raise ValueError(f"Plugin {plugin_id!r} is already loaded")
-        module_name = "_ayugram_plugin_" + uuid.uuid4().hex
+        extraction = None
+        plugin_source = path
+        if Path(path).suffix.lower() == ".elyx":
+            extraction = self._extract_elyx(Path(path), inspection.sha256)
+            plugin_source = extraction / (inspection.main_file or "main.py")
+        package_name = "_ayugram_plugin_" + uuid.uuid4().hex
+        module_name = package_name + ".main"
+        package = types.ModuleType(package_name)
+        package.__path__ = [str(plugin_source.resolve().parent)]
+        package.__package__ = package_name
+        sys.modules[package_name] = package
         module = types.ModuleType(module_name)
-        module.__file__ = str(path)
+        module.__file__ = str(plugin_source)
+        module.__package__ = package_name
         sys.modules[module_name] = module
-        plugin_directory = str(path.resolve().parent)
+        modules_before_load = set(sys.modules)
+        plugin_directory = str(plugin_source.resolve().parent)
         if plugin_directory not in sys.path:
             sys.path.insert(0, plugin_directory)
             self._managed_import_paths.add(plugin_directory)
         try:
-            with open(path, "rb") as source_file:
+            with open(plugin_source, "rb") as source_file:
                 source = source_file.read()
             # Fail if the inspected file changed before execution.
-            import hashlib
-            if hashlib.sha256(source).hexdigest() != inspection.sha256:
+            source_digest = hashlib.sha256(source).hexdigest()
+            if Path(path).suffix.lower() != ".elyx" and source_digest != inspection.sha256:
                 raise ValueError("Plugin changed during loading")
-            exec(compile(source, str(path), "exec"), module.__dict__)
+            exec(compile(source, str(plugin_source), "exec"), module.__dict__)
             classes = [obj for obj in module.__dict__.values()
                        if isinstance(obj, type) and obj is not BasePlugin
                        and issubclass(obj, BasePlugin) and obj.__module__ == module.__name__]
@@ -75,10 +97,25 @@ class PluginRuntime:
             with _plugin_scope(plugin):
                 plugin.on_plugin_load()
             self._plugins[plugin_id] = (plugin, module_name)
+            self._plugin_packages[plugin_id] = package_name
+            self._plugin_local_modules[plugin_id] = self._local_modules_since(
+                modules_before_load, plugin_directory)
+            if extraction is not None:
+                self._extracts[plugin_id] = extraction
+            if self._app_started and notify_start:
+                try:
+                    self._notify_plugin(plugin, AppEvent.START)
+                except Exception:
+                    plugin.logger.exception("Plugin failed during app START event")
             return inspection
         except BaseException:
             sys.modules.pop(module_name, None)
+            sys.modules.pop(package_name, None)
+            for name in self._local_modules_since(modules_before_load, plugin_directory):
+                sys.modules.pop(name, None)
             self._prune_import_path(plugin_directory)
+            if extraction is not None:
+                shutil.rmtree(extraction, ignore_errors=True)
             raise
 
     def unload(self, plugin_id):
@@ -91,8 +128,81 @@ class PluginRuntime:
                 plugin.on_plugin_unload()
         finally:
             sys.modules.pop(module_name, None)
+            package_name = self._plugin_packages.pop(plugin_id, None)
+            if package_name:
+                for name in tuple(sys.modules):
+                    if name.startswith(package_name + "."):
+                        sys.modules.pop(name, None)
+                sys.modules.pop(package_name, None)
+            local_modules = self._plugin_local_modules.pop(plugin_id, set())
+            other_roots = {
+                str(Path(sys.modules[name].__file__).resolve().parent)
+                for _active, name in self._plugins.values()
+                if name in sys.modules and getattr(sys.modules[name], "__file__", None)
+            }
+            if plugin_directory not in other_roots:
+                for name in local_modules:
+                    sys.modules.pop(name, None)
             if plugin_directory:
                 self._prune_import_path(plugin_directory)
+            extraction = self._extracts.pop(plugin_id, None)
+            if extraction is not None:
+                shutil.rmtree(extraction, ignore_errors=True)
+
+    @staticmethod
+    def _local_modules_since(previous, directory):
+        result = set()
+        for name in set(sys.modules) - previous:
+            module = sys.modules.get(name)
+            filename = getattr(module, "__file__", None) if module else None
+            if filename:
+                try:
+                    if Path(filename).resolve().is_relative_to(Path(directory).resolve()):
+                        result.add(name)
+                except (OSError, ValueError):
+                    pass
+        return result
+
+    @staticmethod
+    def _extract_elyx(path, expected_sha256):
+        raw_archive = path.read_bytes()
+        if hashlib.sha256(raw_archive).hexdigest() != expected_sha256:
+            raise ValueError("Elyx file changed during loading")
+        if len(raw_archive) > MAX_ARCHIVE_BYTES:
+            raise ValueError("Elyx archive exceeds 512 MiB")
+        with ZipFile(io.BytesIO(raw_archive)) as archive:
+            entries = archive.infolist()
+            if not entries or len(entries) > MAX_ARCHIVE_ENTRIES:
+                raise ValueError("Elyx archive is empty or has too many entries")
+            total_size = 0
+            for entry in entries:
+                _safe_member(entry.filename)
+                total_size += entry.file_size
+                if total_size > MAX_ARCHIVE_BYTES:
+                    raise ValueError("Elyx archive expands beyond 512 MiB")
+                mode = entry.external_attr >> 16
+                if stat.S_ISLNK(mode):
+                    raise ValueError(f"Elyx archive contains a symbolic link: {entry.filename}")
+            root = Path(tempfile.mkdtemp(prefix="ayugram-elyx-"))
+            try:
+                for entry in entries:
+                    member = _safe_member(entry.filename)
+                    if not member:
+                        continue
+                    destination = root.joinpath(*member.split("/"))
+                    resolved = destination.resolve()
+                    if not resolved.is_relative_to(root.resolve()):
+                        raise ValueError(f"Elyx archive path escapes extraction directory: {entry.filename}")
+                    if entry.is_dir():
+                        destination.mkdir(parents=True, exist_ok=True)
+                        continue
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.open(entry) as source, destination.open("xb") as target:
+                        shutil.copyfileobj(source, target, length=1024 * 1024)
+                return root
+            except BaseException:
+                shutil.rmtree(root, ignore_errors=True)
+                raise
 
     def _prune_import_path(self, path):
         if path not in self._managed_import_paths:
@@ -109,6 +219,23 @@ class PluginRuntime:
 
     def is_loaded(self, plugin_id):
         return plugin_id in self._plugins
+
+    def app_event(self, event_type):
+        """Deliver exteraGram application lifecycle events to loaded plugins."""
+        event = event_type if isinstance(event_type, AppEvent) else AppEvent(event_type)
+        self._app_started = event is AppEvent.START
+        errors = {}
+        for plugin_id, (plugin, _module_name) in list(self._plugins.items()):
+            try:
+                self._notify_plugin(plugin, event)
+            except Exception as error:
+                errors[plugin_id] = f"{type(error).__name__}: {error}"
+        return errors
+
+    @staticmethod
+    def _notify_plugin(plugin, event):
+        with _plugin_scope(plugin):
+            plugin.on_app_event(event)
 
     def settings(self, plugin_id):
         from ui.settings import describe
@@ -173,6 +300,8 @@ class PluginRuntime:
 
     def close(self):
         errors = []
+        if self._app_started:
+            errors.extend(self.app_event(AppEvent.STOP).items())
         for plugin_id in list(self._plugins):
             try:
                 self.unload(plugin_id)

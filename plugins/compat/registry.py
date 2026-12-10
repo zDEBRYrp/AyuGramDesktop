@@ -79,7 +79,7 @@ class PluginRegistry:
         entry = self.entries[plugin_id]
         temporary = not runtime.is_loaded(plugin_id)
         if temporary:
-            self._load_entry(plugin_id, entry, runtime)
+            self._load_entry(plugin_id, entry, runtime, notify_start=False)
         try:
             settings = runtime.set_setting(plugin_id, key, value)
             entry["settings"] = settings
@@ -94,7 +94,7 @@ class PluginRegistry:
         entry = self.entries[plugin_id]
         temporary = not runtime.is_loaded(plugin_id)
         if temporary:
-            self._load_entry(plugin_id, entry, runtime)
+            self._load_entry(plugin_id, entry, runtime, notify_start=False)
         try:
             return runtime.settings(plugin_id)
         finally:
@@ -102,11 +102,12 @@ class PluginRegistry:
                 runtime.unload(plugin_id)
 
     @staticmethod
-    def _load_entry(plugin_id, entry, runtime):
+    def _load_entry(plugin_id, entry, runtime, notify_start=False):
         inspection = inspect_source(Path(entry["path"]))
         if inspection.sha256 != entry["sha256"]:
             raise ValueError("Plugin file changed; review and register it again")
-        runtime.load(Path(entry["path"]), entry.get("settings", {}), expected_sha256=entry["sha256"])
+        runtime.load(Path(entry["path"]), entry.get("settings", {}),
+            expected_sha256=entry["sha256"], notify_start=notify_start)
 
     def sync_runtime_settings(self, runtime):
         """Persist changes made through the SDK's plugin_settings facade."""

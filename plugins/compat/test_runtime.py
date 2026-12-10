@@ -123,8 +123,26 @@ class Plugin(BasePlugin):
         self.assertNotIn(directory, __import__("sys").path)
         self.runtime.load(path)
         self.assertEqual(self.runtime._plugins["with_sibling"][0].get_setting("value"), "loaded")
+        self.assertIn("sibling", __import__("sys").modules)
         self.runtime.unload("with_sibling")
         self.assertNotIn(directory, __import__("sys").path)
+        self.assertNotIn("sibling", __import__("sys").modules)
+
+    def test_application_lifecycle_events_and_late_enable(self):
+        path = self.plugin("lifecycle", '''
+from base_plugin import AppEvent, BasePlugin
+class Plugin(BasePlugin):
+    def on_app_event(self, event):
+        current = self.get_setting("events", [])
+        current.append(event.value)
+        self.set_setting("events", current)
+''')
+        self.runtime.app_event("start")
+        self.runtime.load(path)
+        plugin = self.runtime._plugins["lifecycle"][0]
+        self.assertEqual(plugin.get_setting("events"), ["start"])
+        self.assertEqual(self.runtime.app_event("stop"), {})
+        self.assertEqual(plugin.get_setting("events"), ["start", "stop"])
 
 
 if __name__ == "__main__":

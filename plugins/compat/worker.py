@@ -47,6 +47,8 @@ def dispatch(runtime, request, registry=None):
         return runtime.set_setting(request["id"], request["key"], request["value"])
     if operation == "send_message":
         return runtime.send_message(request["account"], request["message"])
+    if operation == "app_event":
+        return runtime.app_event(request["event"])
     if operation == "shutdown":
         errors = runtime.close()
         if errors:

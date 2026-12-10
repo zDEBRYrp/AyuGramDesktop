@@ -5,12 +5,16 @@ from __future__ import annotations
 import ast
 import hashlib
 import io
+import json
 import tokenize
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+from zipfile import BadZipFile, ZipFile
 
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
+MAX_ARCHIVE_ENTRIES = 10000
+MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 FIELDS = frozenset({
     "id", "name", "description", "author", "version", "icon",
     "min_version", "requirements", "app_version", "sdk_version", "category",
@@ -27,14 +31,17 @@ class Inspection:
     metadata: dict[str, Any]
     imports: list[str]
     warnings: list[str]
+    main_file: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
 def inspect_source(path: Path) -> Inspection:
-    """Inspect a single Python plugin; never execute or import the plugin."""
+    """Inspect a Python or Elyx plugin; never execute or import its code."""
     path = Path(path)
+    if path.suffix.lower() == ".elyx":
+        return inspect_elyx(path)
     if path.suffix.lower() not in {".plugin", ".py"}:
         raise ValueError(f"Unsupported plugin format: {path.suffix}")
     with path.open("rb") as source_file:
@@ -79,3 +86,158 @@ def inspect_source(path: Path) -> Inspection:
         path=str(path), sha256=hashlib.sha256(raw).hexdigest(),
         metadata=metadata, imports=sorted(imports), warnings=warnings,
     )
+
+
+def _safe_member(name: str) -> str:
+	if not name or "\\" in name or "\0" in name:
+		raise ValueError(f"Unsafe Elyx archive path: {name!r}")
+	clean = name.rstrip("/")
+	path = Path(clean)
+	if (not clean or path.is_absolute() or path.drive
+		or any(part in {"..", ""} or ":" in part for part in clean.split("/"))):
+		raise ValueError(f"Unsafe Elyx archive path: {name!r}")
+	return clean
+
+
+def _parse_elyx_data(raw: bytes, name: str) -> dict:
+	if len(raw) > 1024 * 1024:
+		raise ValueError(f"Elyx metadata file is too large: {name}")
+	text = raw.decode("utf-8-sig")
+	try:
+		value = json.loads(text)
+		if isinstance(value, dict):
+			return value
+	except json.JSONDecodeError:
+		pass
+	try:
+		import yaml
+		value = yaml.safe_load(text)
+		if isinstance(value, dict):
+			return value
+	except ImportError:
+		pass
+	except Exception as error:
+		raise ValueError(f"Invalid Elyx metadata {name}: {error}") from error
+
+	# Keep basic mapping/list metadata usable on the standard-library runtime
+	# when PyYAML is absent. Nested YAML structures are intentionally rejected.
+	result = {}
+	current_list = None
+	for line_number, line in enumerate(text.splitlines(), 1):
+		stripped = line.strip()
+		if not stripped or stripped.startswith("#") or stripped in {"---", "..."}:
+			continue
+		if stripped.startswith("- ") and current_list is not None:
+			current_list.append(_yaml_scalar(stripped[2:].strip()))
+			continue
+		if line[:1].isspace():
+			raise ValueError(f"Nested Elyx metadata needs PyYAML ({name}:{line_number})")
+		if ":" not in stripped:
+			raise ValueError(f"Invalid Elyx metadata mapping ({name}:{line_number})")
+		key, raw_value = stripped.split(":", 1)
+		key = key.strip().strip("'\"")
+		if not key:
+			raise ValueError(f"Empty Elyx metadata key ({name}:{line_number})")
+		if not raw_value.strip():
+			result[key] = []
+			current_list = result[key]
+		else:
+			result[key] = _yaml_scalar(raw_value.strip())
+			current_list = None
+	return result
+
+
+def _yaml_scalar(value: str):
+	if value in {"null", "Null", "NULL", "~"}:
+		return None
+	if value.lower() in {"true", "false"}:
+		return value.lower() == "true"
+	try:
+		return json.loads(value)
+	except json.JSONDecodeError:
+		if value.startswith("'") and value.endswith("'"):
+			return value[1:-1].replace("''", "'")
+		return value.split(" #", 1)[0].strip()
+
+
+def inspect_elyx(path: Path) -> Inspection:
+	"""Read Elyx metadata and main-module imports without running plugin code."""
+	path = Path(path)
+	with path.open("rb") as archive_file:
+		raw_archive = archive_file.read(MAX_ARCHIVE_BYTES + 1)
+	if len(raw_archive) > MAX_ARCHIVE_BYTES:
+		raise ValueError("Elyx archive exceeds 512 MiB")
+	sha256 = hashlib.sha256(raw_archive).hexdigest()
+	try:
+		with ZipFile(io.BytesIO(raw_archive)) as archive:
+			entries = archive.infolist()
+			if not entries or len(entries) > MAX_ARCHIVE_ENTRIES:
+				raise ValueError("Elyx archive is empty or has too many entries")
+			members = {}
+			total_size = 0
+			for entry in entries:
+				member = _safe_member(entry.filename)
+				if member in members:
+					raise ValueError(f"Duplicate Elyx archive path: {member}")
+				members[member] = entry
+				total_size += entry.file_size
+				if total_size > MAX_ARCHIVE_BYTES:
+					raise ValueError("Elyx archive expands beyond 512 MiB")
+			if not members:
+				raise ValueError("Elyx archive is empty")
+
+			def read_data(name):
+				member = members.get(name)
+				if member is None:
+					return None
+				return _parse_elyx_data(archive.read(member), name)
+
+			refmap = {}
+			for candidate in ("refmap.yaml", "refmap.yml", "refmap.json"):
+				if candidate in members:
+					refmap = read_data(candidate)
+					break
+			metadata_file = refmap.get("metainfo")
+			metadata = read_data(_safe_member(metadata_file)) if isinstance(metadata_file, str) else None
+			if metadata is None:
+				for candidate in ("metainfo.yaml", "metainfo.yml", "metainfo.json"):
+					if candidate in members:
+						metadata = read_data(candidate)
+						break
+			metadata = metadata or {}
+			main_file = refmap.get("main", "main.py")
+			main_file = _safe_member(main_file) if isinstance(main_file, str) else "main.py"
+			if main_file not in members or members[main_file].is_dir():
+				raise ValueError(f"Elyx main file not found: {main_file}")
+			if members[main_file].file_size > MAX_SOURCE_BYTES:
+				raise ValueError("Elyx main module exceeds 64 MiB")
+			main_source = archive.read(members[main_file])
+	except BadZipFile as error:
+		raise ValueError("Invalid Elyx ZIP archive") from error
+
+	canonical = {}
+	for key, value in metadata.items():
+		name = key.strip("_")
+		if name in FIELDS:
+			canonical[name] = value
+	if "min_version" in canonical and "app_version" not in canonical:
+		canonical["app_version"] = ">=" + str(canonical["min_version"])
+	try:
+		tree = ast.parse(main_source.decode("utf-8-sig"), filename=f"{path}!/{main_file}")
+	except (UnicodeError, SyntaxError) as error:
+		raise ValueError(f"Invalid Elyx main module: {error}") from error
+	imports = set()
+	for node in ast.walk(tree):
+		if isinstance(node, ast.Import):
+			imports.update(alias.name for alias in node.names)
+		elif isinstance(node, ast.ImportFrom) and node.module:
+			imports.add(node.module)
+	warnings = []
+	if not canonical.get("id"):
+		warnings.append("Plugin ID is missing")
+	if not canonical.get("name"):
+		warnings.append("Plugin name is missing")
+	return Inspection(
+		path=str(path), sha256=sha256, metadata=canonical,
+		imports=sorted(imports), warnings=warnings, main_file=main_file,
+	)

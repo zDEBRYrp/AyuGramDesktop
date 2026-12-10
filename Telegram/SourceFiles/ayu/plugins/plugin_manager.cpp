@@ -58,6 +58,11 @@ bool Manager::sendMessage(int account, const QString &text, Callback callback) {
 		{"message", text}}, std::move(callback), 1000);
 }
 
+bool Manager::appEvent(const QString &event, Callback callback) {
+	return _worker.request({{"op", "app_event"}, {"event", event}},
+		std::move(callback), 5000);
+}
+
 void Manager::stop() {
 	_worker.stop();
 }

@@ -21,6 +21,7 @@ public:
 	bool settings(const QString &id, Callback callback);
 	bool setSetting(const QString &id, const QString &key, QJsonValue value, Callback callback);
 	bool sendMessage(int account, const QString &text, Callback callback);
+	bool appEvent(const QString &event, Callback callback);
 	void stop();
 
 private:

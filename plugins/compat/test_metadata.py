@@ -54,7 +54,7 @@ class MetadataTests(unittest.TestCase):
             with self.assertRaises(SyntaxError):
                 inspect_source(path)
             with self.assertRaises(ValueError):
-                inspect_source(path.with_suffix(".elyx"))
+                inspect_source(path.with_suffix(".zip"))
 
 
 if __name__ == "__main__":

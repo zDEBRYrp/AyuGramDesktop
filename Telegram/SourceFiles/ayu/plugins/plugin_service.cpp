@@ -76,6 +76,15 @@ void RestoreAtStartup(const QString &workingDirectory) {
 		} else if (!response.value(QStringLiteral("result")).toObject().isEmpty()) {
 			qWarning() << "Some plugins failed to restore:" << response.value(QStringLiteral("result")).toObject();
 		}
+		if (!Instance()->appEvent(QStringLiteral("start"), [](QJsonObject eventResponse) {
+			if (!eventResponse.value(QStringLiteral("ok")).toBool()) {
+				qWarning() << "Plugin START event failed:" << eventResponse.value(QStringLiteral("error")).toString();
+			} else if (!eventResponse.value(QStringLiteral("result")).toObject().isEmpty()) {
+				qWarning() << "Some plugins failed during START:" << eventResponse.value(QStringLiteral("result")).toObject();
+			}
+		})) {
+			qWarning() << "Could not queue plugin START event";
+		}
 	})) {
 		qWarning() << "Could not queue plugin restore";
 	}

@@ -83,7 +83,7 @@ private:
 
 	void addPlugin() {
 		const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("Выберите плагин"), {},
-			QStringLiteral("Плагины (*.plugin *.py)"));
+			QStringLiteral("Плагины exteraGram (*.plugin *.py *.elyx)"));
 		if (path.isEmpty()) return;
 		auto guard = QPointer<Dialog>(this);
 		if (!_manager->registerPlugin(path, [guard](QJsonObject response) {
@@ -227,6 +227,13 @@ void ShowManager(const QString &workingDirectory) {
 					QMessageBox::warning(guard, QStringLiteral("Не удалось загрузить плагины"),
 						details.join('\n'));
 				}
+			}
+			if (!Instance()->appEvent(QStringLiteral("start"), [](QJsonObject eventResponse) {
+				if (!eventResponse.value(QStringLiteral("ok")).toBool()) {
+					qWarning() << "Plugin START event failed:" << eventResponse.value(QStringLiteral("error")).toString();
+				}
+			})) {
+				qWarning() << "Could not queue plugin START event";
 			}
 			guard->refresh();
 		})) {

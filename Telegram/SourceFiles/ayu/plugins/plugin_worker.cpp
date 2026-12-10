@@ -141,7 +141,28 @@ void Worker::abort(const QString &error) {
 }
 
 void Worker::stop() {
-	abort(QStringLiteral("Plugin worker stopped"));
+	if (_process.state() == QProcess::NotRunning) {
+		failAll(QStringLiteral("Plugin worker stopped"));
+		return;
+	}
+	if (_process.state() == QProcess::Starting && !_process.waitForStarted(1000)) {
+		abort(QStringLiteral("Plugin worker did not start before shutdown"));
+		return;
+	}
+	auto bytes = QJsonDocument(QJsonObject{{QStringLiteral("op"), QStringLiteral("shutdown")}})
+		.toJson(QJsonDocument::Compact);
+	bytes.append('\n');
+	if (_process.write(bytes) != bytes.size()) {
+		abort(QStringLiteral("Could not request plugin shutdown"));
+		return;
+	}
+	_process.closeWriteChannel();
+	if (!_process.waitForFinished(3000)) {
+		_process.kill();
+		_process.waitForFinished(1000);
+	}
+	_buffer.clear();
+	failAll(QStringLiteral("Plugin worker stopped"));
 }
 
 } // namespace Ayu::Plugins
