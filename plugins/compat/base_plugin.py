@@ -173,6 +173,7 @@ class BasePlugin:
         self.logger = logging.getLogger("ayugram.plugin")
         self._settings = {}
         self._send_hook_priority = None
+        self._event_hooks = {}
 
     def on_plugin_load(self):
         pass
@@ -189,8 +190,35 @@ class BasePlugin:
     def on_send_message_hook(self, account, params):
         return HookResult()
 
+    def pre_request_hook(self, request_name, account, request):
+        return HookResult()
+
+    def post_request_hook(self, request_name, account, response, error):
+        return HookResult()
+
+    def on_update_hook(self, update_name, account, update):
+        return HookResult()
+
+    def on_updates_hook(self, container_name, account, updates):
+        return HookResult()
+
+    def add_hook(self, name, match_substring=False, priority=0):
+        if not isinstance(name, str) or not name:
+            raise ValueError("Hook name must be a non-empty string")
+        if type(match_substring) is not bool:
+            raise TypeError("match_substring must be a bool")
+        if type(priority) is not int:
+            raise TypeError("Hook priority must be an int")
+        self._event_hooks[name] = (match_substring, priority)
+
+    def remove_hook(self, name):
+        self._event_hooks.pop(name, None)
+        if name == "send_message":
+            self._send_hook_priority = None
+
     def add_on_send_message_hook(self, priority=0):
-        self._send_hook_priority = int(priority)
+        self.add_hook("send_message", priority=priority)
+        self._send_hook_priority = priority
 
     def get_setting(self, key, default=None):
         return self._settings.get(key, default)
@@ -217,8 +245,6 @@ class BasePlugin:
             "This plugin uses an Android/Xposed hook that AyuGram Desktop cannot run"
         )
 
-    add_hook = _unsupported_android_hook
-    remove_hook = _unsupported_android_hook
     add_file_hook = _unsupported_android_hook
     remove_file_hook = _unsupported_android_hook
     add_intent_hook = _unsupported_android_hook

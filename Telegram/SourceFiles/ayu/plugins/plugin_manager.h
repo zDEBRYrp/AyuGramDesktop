@@ -2,6 +2,8 @@
 
 #include "ayu/plugins/plugin_worker.h"
 
+#include <QtCore/QJsonValue>
+
 namespace Ayu::Plugins {
 
 // Owns the worker and exposes the operations needed by the settings screen.
@@ -21,6 +23,8 @@ public:
 	bool settings(const QString &id, Callback callback);
 	bool setSetting(const QString &id, const QString &key, QJsonValue value, Callback callback);
 	bool sendMessage(int account, const QString &text, Callback callback);
+	bool pluginHook(const QString &kind, const QString &eventName, int account,
+		QJsonValue payload, QJsonValue error, Callback callback);
 	bool appEvent(const QString &event, Callback callback);
 	void stop();
 

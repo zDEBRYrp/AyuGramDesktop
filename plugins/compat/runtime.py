@@ -312,6 +312,65 @@ class PluginRuntime:
                 params = proposed
         return {"cancelled": False, "message": params.message}
 
+    def dispatch_event_hook(self, kind, event_name, account, payload, error=None):
+        """Deliver a named SDK hook from a desktop event bridge.
+
+        Payloads are intentionally opaque: desktop adapters may pass JSON-safe
+        snapshots, while a future native bridge can supply richer wrappers.
+        """
+        callbacks = {
+            "pre_request": "pre_request_hook",
+            "post_request": "post_request_hook",
+            "update": "on_update_hook",
+            "updates": "on_updates_hook",
+        }
+        callback_name = callbacks.get(kind)
+        if callback_name is None:
+            raise ValueError(f"Unknown plugin event hook: {kind}")
+        result_field = {
+            "pre_request": "request",
+            "post_request": "response",
+            "update": "update",
+            "updates": "updates",
+        }[kind]
+        if not isinstance(event_name, str) or not event_name:
+            raise ValueError("Plugin event name must be a non-empty string")
+        matches = []
+        for plugin, _module_name in self._plugins.values():
+            for registered, (substring, priority) in plugin._event_hooks.items():
+                if registered == event_name or (substring and registered in event_name):
+                    matches.append((priority, plugin))
+                    break
+        matches.sort(key=lambda item: item[0], reverse=True)
+        delivered = []
+        cancelled = False
+        stopped = False
+        current = payload
+        for _priority, plugin in matches:
+            if stopped:
+                break
+            with _plugin_scope(plugin, account):
+                callback = getattr(plugin, callback_name)
+                if kind == "pre_request":
+                    result = callback(event_name, account, current)
+                elif kind == "post_request":
+                    result = callback(event_name, account, current, error)
+                else:
+                    result = callback(event_name, account, current)
+            if not isinstance(result, HookResult) or not isinstance(result.strategy, HookStrategy):
+                raise TypeError(f"Plugin {plugin.id!r} returned an invalid hook result")
+            delivered.append(plugin.id)
+            if result.strategy is HookStrategy.CANCEL:
+                cancelled = True
+                stopped = True
+            elif result.strategy in (HookStrategy.MODIFY, HookStrategy.MODIFY_FINAL):
+                replacement = getattr(result, result_field)
+                if replacement is not None:
+                    current = replacement
+                if result.strategy is HookStrategy.MODIFY_FINAL:
+                    stopped = True
+        return {result_field: current, "cancelled": cancelled, "plugins": delivered}
+
     def close(self):
         errors = []
         if self._app_started:

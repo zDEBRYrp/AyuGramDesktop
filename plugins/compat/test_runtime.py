@@ -194,6 +194,57 @@ class Plugin(BasePlugin): pass
         with self.assertRaisesRegex(RuntimeError, "Android/JVM API 'java'"):
             self.runtime.load(path)
 
+    def test_registered_update_and_request_hooks_are_dispatched_in_priority_order(self):
+        path = self.plugin("event_hooks", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import get_selected_account
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.add_hook("TL_update", match_substring=True, priority=4)
+        self.add_hook("TL_messages_sendMessage", priority=2)
+    def on_update_hook(self, update_name, account, update):
+        assert get_selected_account() == account
+        update["seen"] = update_name
+        return HookResult(update=update)
+    def pre_request_hook(self, request_name, account, request):
+        request["account"] = get_selected_account()
+        return HookResult(request=request)
+''')
+        self.runtime.load(path)
+        updates = self.runtime.dispatch_event_hook(
+            "update", "TL_updateNewMessage", 3, {"message": "hello"})
+        self.assertEqual(updates["plugins"], ["event_hooks"])
+        self.assertEqual(updates["update"]["seen"], "TL_updateNewMessage")
+        request = self.runtime.dispatch_event_hook(
+            "pre_request", "TL_messages_sendMessage", 6, {})
+        self.assertEqual(request["request"]["account"], 6)
+        with self.assertRaises(ValueError):
+            self.runtime.dispatch_event_hook("unknown", "x", 0, {})
+
+    def test_event_hook_cancel_and_modify_final_stop_chain(self):
+        first = self.plugin("first", '''
+from base_plugin import BasePlugin, HookResult, HookStrategy
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_hook("TL_messages_sendMessage", priority=10)
+    def pre_request_hook(self, name, account, request):
+        request["value"] = 1
+        return HookResult(strategy=HookStrategy.MODIFY_FINAL, request=request)
+''')
+        second = self.plugin("second", '''
+from base_plugin import BasePlugin, HookResult
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_hook("TL_messages_sendMessage")
+    def pre_request_hook(self, name, account, request):
+        request["value"] = 2
+        return HookResult(request=request)
+''')
+        self.runtime.load(first)
+        self.runtime.load(second)
+        result = self.runtime.dispatch_event_hook(
+            "pre_request", "TL_messages_sendMessage", 0, {})
+        self.assertEqual(result["request"], {"value": 1})
+        self.assertEqual(result["plugins"], ["first"])
+
 
 if __name__ == "__main__":
     unittest.main()

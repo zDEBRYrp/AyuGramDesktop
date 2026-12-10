@@ -50,6 +50,37 @@ class Hello(BasePlugin):
             self.assertTrue(responses[5]["ok"])
             self.assertIn("plugin output", result.stderr)
 
+    def test_registered_update_hook_round_trips_through_worker_protocol(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "updates.plugin"
+            path.write_text('''
+from base_plugin import BasePlugin, HookResult, HookStrategy
+__id__ = "updates"
+__name__ = "Updates"
+class Updates(BasePlugin):
+    def on_plugin_load(self): self.add_hook("TL_update", match_substring=True)
+    def on_update_hook(self, update_name, account, update):
+        update["plugin"] = self.id
+        return HookResult(strategy=HookStrategy.MODIFY, update=update)
+''', encoding="utf-8")
+            requests = [
+                {"request_id": 1, "op": "load", "path": str(path)},
+                {"request_id": 2, "op": "plugin_hook", "kind": "update",
+                 "event_name": "TL_updateNewMessage", "account": 2,
+                 "payload": {"message": "hello"}},
+                {"request_id": 3, "op": "shutdown"},
+            ]
+            worker = Path(__file__).with_name("worker.py")
+            result = subprocess.run([sys.executable, str(worker)],
+                                    input="".join(json.dumps(item) + "\n" for item in requests),
+                                    text=True, capture_output=True, timeout=10, check=True)
+            responses = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertTrue(responses[0]["ok"])
+            self.assertTrue(responses[1]["ok"], responses[1])
+            delivered = responses[1]["result"]
+            self.assertEqual(delivered["plugins"], ["updates"])
+            self.assertEqual(delivered["update"]["plugin"], "updates")
+
 
 if __name__ == "__main__":
     unittest.main()

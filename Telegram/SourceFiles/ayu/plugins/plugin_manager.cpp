@@ -58,6 +58,20 @@ bool Manager::sendMessage(int account, const QString &text, Callback callback) {
 		{"message", text}}, std::move(callback), 1000);
 }
 
+bool Manager::pluginHook(const QString &kind, const QString &eventName, int account,
+		QJsonValue payload, QJsonValue error, Callback callback) {
+	if (kind != QStringLiteral("pre_request")
+		&& kind != QStringLiteral("post_request")
+		&& kind != QStringLiteral("update")
+		&& kind != QStringLiteral("updates")) {
+		return false;
+	}
+	return _worker.request({{"op", "plugin_hook"}, {"kind", kind},
+		{"event_name", eventName}, {"account", account},
+		{"payload", std::move(payload)}, {"error", std::move(error)}},
+		std::move(callback), 5000);
+}
+
 bool Manager::appEvent(const QString &event, Callback callback) {
 	return _worker.request({{"op", "app_event"}, {"event", event}},
 		std::move(callback), 5000);

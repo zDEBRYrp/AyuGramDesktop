@@ -31,16 +31,25 @@ int main(int argc, char **argv) {
 					app.exit(7);
 					return;
 				}
-				if (!manager.disable("qt_test", [&](QJsonObject disabled) {
-					app.exit(disabled.value("ok").toBool() ? 0 : 8);
+				if (!manager.pluginHook("update", "TL_updateNewMessage", 0,
+					QJsonObject{{"id", 1}}, QJsonValue(), [&](QJsonObject hook) {
+					if (!hook.value("ok").toBool() || !hook.value("result").isObject()) {
+						app.exit(8);
+						return;
+					}
+					if (!manager.disable("qt_test", [&](QJsonObject disabled) {
+						app.exit(disabled.value("ok").toBool() ? 0 : 9);
+					})) {
+						app.exit(10);
+					}
 				})) {
-					app.exit(9);
+					app.exit(11);
 				}
 			})) {
-				app.exit(10);
+				app.exit(12);
 			}
 		})) {
-			app.exit(11);
+			app.exit(13);
 		}
 	});
 	return registerOk ? app.exec() : 12;

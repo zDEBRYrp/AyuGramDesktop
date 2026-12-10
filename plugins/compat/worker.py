@@ -47,6 +47,10 @@ def dispatch(runtime, request, registry=None):
         return runtime.set_setting(request["id"], request["key"], request["value"])
     if operation == "send_message":
         return runtime.send_message(request["account"], request["message"])
+    if operation == "plugin_hook":
+        return runtime.dispatch_event_hook(
+            request["kind"], request["event_name"], request["account"],
+            request.get("payload"), error=request.get("error"))
     if operation == "app_event":
         return runtime.app_event(request["event"])
     if operation == "shutdown":
