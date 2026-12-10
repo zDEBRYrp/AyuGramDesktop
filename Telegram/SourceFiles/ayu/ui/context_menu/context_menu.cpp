@@ -139,9 +139,10 @@ void AddPluginMessageActions(
 		guard->addSeparator();
 		for (const auto &data : items) {
 			const auto title = data.value(QStringLiteral("text")).toString();
+			const auto subtext = data.value(QStringLiteral("subtext")).toString();
 			const auto pluginId = data.value(QStringLiteral("plugin_id")).toString();
 			const auto pluginItemId = data.value(QStringLiteral("item_id")).toString();
-			guard->addAction(title, [pluginId, pluginItemId, context] {
+			const auto callback = [pluginId, pluginItemId, context] {
 				const auto manager = Ayu::Plugins::Instance();
 				if (!manager->active()) {
 					return;
@@ -155,7 +156,13 @@ void AddPluginMessageActions(
 					})) {
 					qWarning() << "Could not queue message context plugin action:" << pluginId;
 				}
-			});
+			};
+			if (subtext.isEmpty()) {
+				guard->addAction(title, callback);
+			} else {
+				guard->addAction(Ui::ContextActionWithSubText(
+					guard->menu(), style::icon(), title, subtext, callback));
+			}
 		}
 	});
 }
