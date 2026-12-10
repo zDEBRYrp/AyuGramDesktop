@@ -19,7 +19,8 @@ class SendText(BasePlugin):
     def on_plugin_load(self): self.add_on_send_message_hook()
     def on_send_message_hook(self, account, params):
         if params.message == ".send":
-            send_text(-42, "hello")
+            send_text(-42, "**hello**", account=account,
+                parse_mode="Markdown", replyToMsg=99)
         return HookResult()
 ''', encoding="utf-8")
             requests = [
@@ -35,7 +36,11 @@ class SendText(BasePlugin):
             self.assertTrue(responses[0]["ok"])
             self.assertTrue(responses[1]["ok"], responses[1])
             self.assertEqual(responses[1]["effects"], [{
-                "type": "send_text", "account": 4, "peer": -42, "text": "hello"}])
+                "type": "send_text", "account": 4, "peer": -42,
+                "text": "hello", "entities": [
+                    {"type": "tag_set", "offset": 0, "length": 5,
+                        "tags": [{"type": "bold"}]}],
+                "replyToMsg": 99, "notify": True}])
 
     def test_clipboard_helper_becomes_native_host_effect(self):
         with tempfile.TemporaryDirectory() as directory:

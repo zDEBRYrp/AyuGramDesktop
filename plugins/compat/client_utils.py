@@ -119,30 +119,56 @@ class AccountClient:
 
 def get_client(account=None):
 	if account is None:
-		account = get_selected_account()
+		account = get_hook_account()
 	return AccountClient(account)
 
 
 def send_text(peer, text, *, account=None, parse_mode=None, **kwargs):
-	"""Queue a plain text message through AyuGram's native Telegram session."""
-	if isinstance(peer, bool) or not isinstance(peer, int) or peer == 0:
+	"""Queue a text message through AyuGram's native Telegram session."""
+	if (isinstance(peer, bool) or not isinstance(peer, int) or peer == 0
+		or abs(peer) > 9007199254740991):
 		raise TypeError("peer must be a non-zero integer dialog id")
 	if not isinstance(text, str):
 		raise TypeError("Message text must be a string")
 	if not text:
 		raise ValueError("Message text must not be empty")
-	if account is None:
-		account = get_hook_account()
-	if account is not None and (isinstance(account, bool) or not isinstance(account, int) or account < 0):
+	if account is not None and (isinstance(account, bool) or not isinstance(account, int)
+		or account < 0 or account > 9007199254740991):
 		raise TypeError("account must be a non-negative integer")
-	if parse_mode is not None:
-		raise NotImplementedError("Desktop send_text currently supports plain text only")
-	if kwargs:
-		option = next(iter(kwargs))
+	if parse_mode not in (None, "") and not isinstance(parse_mode, str):
+		raise TypeError("parse_mode must be a string or None")
+	if parse_mode:
+		from text_formatting import parse_text
+		formatted = parse_text(text, parse_mode)
+	else:
+		formatted = {"message": text, "entities": []}
+	allowed = {"replyToMsg", "replyToTopMsg", "notify", "scheduleDate",
+		"scheduleRepeatPeriod", "effect_id"}
+	unsupported = set(kwargs) - allowed
+	if unsupported:
+		option = sorted(unsupported)[0]
 		raise NotImplementedError(f"client_utils.send_text option {option!r} is not supported yet")
+	effect = {"type": "send_text", "account": account,
+		"peer": peer, "text": formatted["message"], "entities": formatted["entities"]}
+	for key in ("replyToMsg", "replyToTopMsg", "scheduleDate", "scheduleRepeatPeriod", "effect_id"):
+		value = kwargs.get(key)
+		if value is not None:
+			if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > 9007199254740991:
+				raise TypeError(f"{key} must be a non-negative integer")
+			if key in {"replyToMsg", "replyToTopMsg"} and value == 0:
+				raise ValueError(f"{key} must be a positive message id")
+			effect[key] = value
+	if type(kwargs.get("notify", True)) is not bool:
+		raise TypeError("notify must be a boolean")
+	effect["notify"] = kwargs.get("notify", True)
+	if "replyToTopMsg" in effect and "replyToMsg" not in effect:
+		raise ValueError("replyToTopMsg requires replyToMsg")
+	if "scheduleRepeatPeriod" in effect and not effect.get("scheduleDate"):
+		raise ValueError("scheduleRepeatPeriod requires a non-zero scheduleDate")
+	if "ttl" in kwargs:
+		raise NotImplementedError("client_utils.send_text does not support media TTL")
 	from desktop_effects import emit_effect
-	emit_effect({"type": "send_text", "account": account,
-		"peer": peer, "text": text})
+	emit_effect(effect)
 	return None
 
 

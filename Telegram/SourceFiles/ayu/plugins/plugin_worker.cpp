@@ -9,6 +9,7 @@
 #include "main/main_account.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
+#include "ui/widgets/fields/input_field.h"
 
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonArray>
@@ -99,7 +100,104 @@ void ApplySendTextEffect(const QJsonObject &effect) {
 	const auto thread = not_null<Data::Thread*>(
 		static_cast<Data::Thread*>(history.operator->()));
 	auto message = Api::MessageToSend(Api::SendAction(thread));
-	message.textWithTags = { textValue.toString(), TextWithTags::Tags() };
+	message.textWithTags.text = textValue.toString();
+	const auto entities = effect.value(QStringLiteral("entities")).toArray();
+	for (const auto &entityValue : entities) {
+		const auto entity = entityValue.toObject();
+		const auto offset = SafeJsonInteger(entity.value(QStringLiteral("offset")));
+		const auto length = SafeJsonInteger(entity.value(QStringLiteral("length")));
+		if (!offset || !length || *offset < 0 || *length <= 0
+			|| *offset > message.textWithTags.text.size()
+			|| *length > message.textWithTags.text.size() - *offset) {
+			return;
+		}
+		const auto type = entity.value(QStringLiteral("type")).toString();
+		const auto tagFor = [](const QJsonObject &part) {
+			const auto partType = part.value(QStringLiteral("type")).toString();
+			if (partType == QStringLiteral("bold")) {
+				return Ui::InputField::kTagBold;
+			} else if (partType == QStringLiteral("italic")) {
+				return Ui::InputField::kTagItalic;
+			} else if (partType == QStringLiteral("underline")) {
+				return Ui::InputField::kTagUnderline;
+			} else if (partType == QStringLiteral("strike")) {
+				return Ui::InputField::kTagStrikeOut;
+			} else if (partType == QStringLiteral("code")) {
+				return Ui::InputField::kTagCode;
+			} else if (partType == QStringLiteral("pre")) {
+				return Ui::InputField::kTagPre
+					+ part.value(QStringLiteral("language")).toString();
+			} else if (partType == QStringLiteral("spoiler")) {
+				return Ui::InputField::kTagSpoiler;
+			} else if (partType == QStringLiteral("blockquote")) {
+				return part.value(QStringLiteral("collapsed")).toBool()
+					? Ui::InputField::kTagBlockquoteCollapsed
+					: Ui::InputField::kTagBlockquote;
+			} else if (partType == QStringLiteral("text_link")) {
+				return part.value(QStringLiteral("url")).toString();
+			} else if (partType == QStringLiteral("custom_emoji")) {
+				const auto documentId = SafeJsonInteger(
+					part.value(QStringLiteral("document_id")));
+				return documentId && *documentId > 0
+					? Ui::InputField::kCustomEmojiTagStart
+						+ QString::number(*documentId)
+					: QString();
+			}
+			return QString();
+		};
+		auto tag = QString();
+		if (type == QStringLiteral("tag_set")) {
+			const auto parts = entity.value(QStringLiteral("tags")).toArray();
+			for (const auto &partValue : parts) {
+				const auto partTag = tagFor(partValue.toObject());
+				if (partTag.isEmpty()) return;
+				if (!tag.isEmpty()) tag += QChar('\\');
+				tag += partTag;
+			}
+		} else {
+			tag = tagFor(entity);
+		}
+		if (tag.isEmpty()) return;
+		message.textWithTags.tags.push_back({
+			int(*offset), int(*length), std::move(tag) });
+	}
+
+	const auto replyTo = effect.value(QStringLiteral("replyToMsg"));
+	if (!replyTo.isUndefined() && !replyTo.isNull()) {
+		const auto id = SafeJsonInteger(replyTo);
+		if (!id || *id <= 0 || *id > INT_MAX) return;
+		message.action.replyTo.messageId = FullMsgId(peer, MsgId(*id));
+	}
+	const auto replyToTop = effect.value(QStringLiteral("replyToTopMsg"));
+	if (!replyToTop.isUndefined() && !replyToTop.isNull()) {
+		const auto id = SafeJsonInteger(replyToTop);
+		if (!id || *id <= 0 || *id > INT_MAX || !message.action.replyTo.messageId) return;
+		message.action.replyTo.topicRootId = MsgId(*id);
+	}
+	const auto notify = effect.value(QStringLiteral("notify"));
+	if (!notify.isUndefined()) {
+		if (!notify.isBool()) return;
+		message.action.options.silent = !notify.toBool();
+	}
+	const auto scheduled = effect.value(QStringLiteral("scheduleDate"));
+	if (!scheduled.isUndefined() && !scheduled.isNull()) {
+		const auto date = SafeJsonInteger(scheduled);
+		if (!date || *date < 0 || *date > INT_MAX) return;
+		message.action.options.scheduled = TimeId(*date);
+	}
+	const auto repeat = effect.value(QStringLiteral("scheduleRepeatPeriod"));
+	if (!repeat.isUndefined() && !repeat.isNull()) {
+		const auto period = SafeJsonInteger(repeat);
+		if (!period || *period < 0 || *period > INT_MAX
+			|| !message.action.options.scheduled) return;
+		message.action.options.scheduleRepeatPeriod = crl::time(*period);
+	}
+	const auto effectId = effect.value(QStringLiteral("effect_id"));
+	if (!effectId.isUndefined() && !effectId.isNull()) {
+		const auto id = SafeJsonInteger(effectId);
+		if (!id || *id < 0) return;
+		message.action.options.effectId = EffectId(*id);
+	}
 	session->api().sendMessage(std::move(message));
 }
 

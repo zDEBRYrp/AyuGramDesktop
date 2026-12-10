@@ -3,6 +3,7 @@ from concurrent.futures import CancelledError
 
 from client_utils import account_scope, get_client, get_hook_account, run_on_queue, send_text
 from desktop_effects import collect_effects
+from text_formatting import parse_text
 
 
 class ClientUtilsTests(unittest.TestCase):
@@ -10,7 +11,8 @@ class ClientUtilsTests(unittest.TestCase):
         with collect_effects() as effects, account_scope(7):
             self.assertIsNone(send_text(-42, "hello"))
         self.assertEqual(effects, [{
-            "type": "send_text", "account": 7, "peer": -42, "text": "hello"}])
+            "type": "send_text", "account": None, "peer": -42,
+            "text": "hello", "entities": [], "notify": True}])
 
     def test_account_client_uses_its_bound_account(self):
         with collect_effects() as effects:
@@ -25,10 +27,51 @@ class ClientUtilsTests(unittest.TestCase):
                 send_text(1, 123)
             with self.assertRaises(ValueError):
                 send_text(1, "")
-            with self.assertRaises(NotImplementedError):
-                send_text(1, "hello", parse_mode="html")
+            with self.assertRaises(ValueError):
+                send_text(1, "hello", parse_mode="invalid")
             with self.assertRaises(NotImplementedError):
                 send_text(1, "hello", disable_web_page_preview=True)
+
+    def test_send_text_markdown_and_reply_options_are_translated(self):
+        with collect_effects() as effects, account_scope(7):
+            send_text(-42, "**Hi** _you_", parse_mode="Markdown",
+                account=7, replyToMsg=99, notify=False)
+        self.assertEqual(effects[0], {
+            "type": "send_text", "account": 7, "peer": -42,
+            "text": "Hi you",
+            "entities": [
+                {"type": "tag_set", "offset": 0, "length": 2,
+                    "tags": [{"type": "bold"}]},
+                {"type": "tag_set", "offset": 3, "length": 3,
+                    "tags": [{"type": "italic"}]}],
+            "replyToMsg": 99, "notify": False})
+
+    def test_html_formatter_uses_telegram_utf16_offsets(self):
+        self.assertEqual(parse_text("<b>A &amp; 😀</b>", "HTML"), {
+            "message": "A & 😀",
+            "entities": [{"type": "tag_set", "offset": 0, "length": 6,
+                "tags": [{"type": "bold"}]}]})
+
+    def test_nested_html_styles_are_segmented_without_losing_outer_format(self):
+        self.assertEqual(parse_text("<b>ab<i>cd</i>e</b>", "HTML"), {
+            "message": "abcde",
+            "entities": [
+                {"type": "tag_set", "offset": 0, "length": 2,
+                    "tags": [{"type": "bold"}]},
+                {"type": "tag_set", "offset": 2, "length": 2,
+                    "tags": [{"type": "bold"}, {"type": "italic"}]},
+                {"type": "tag_set", "offset": 4, "length": 1,
+                    "tags": [{"type": "bold"}]}]})
+
+    def test_markdown_links_and_custom_emoji_keep_their_payloads(self):
+        self.assertEqual(parse_text(
+            "[site](https://example.test) ![x](tg://emoji?id=42)", "Markdown"), {
+                "message": "site x",
+                "entities": [
+                    {"type": "tag_set", "offset": 0, "length": 4,
+                        "tags": [{"type": "text_link", "url": "https://example.test"}]},
+                    {"type": "custom_emoji", "offset": 5, "length": 1,
+                        "document_id": 42}]})
 
     def test_queue_captures_plugin_account_context(self):
         with account_scope(7):
