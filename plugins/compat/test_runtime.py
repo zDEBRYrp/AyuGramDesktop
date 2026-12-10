@@ -225,6 +225,18 @@ class Plugin(BasePlugin):
         with self.assertRaises(ValueError):
             self.runtime.set_setting("multiline", "body", "too long text")
 
+    def test_edit_text_mask_is_preserved_in_settings_description(self):
+        path = self.plugin("masked", '''
+from base_plugin import BasePlugin
+from ui.settings import EditText
+class Plugin(BasePlugin):
+    def create_settings(self):
+        return [EditText(key="code", hint="Code", default="AB", mask=r"[A-Z]{0,4}")]
+''')
+        self.runtime.load(path)
+        row = self.runtime.settings("masked")[0]
+        self.assertEqual(row["mask"], "[A-Z]{0,4}")
+
     def test_real_android_namespace_failure_is_explained(self):
         path = self.plugin("android_api", '''
 from base_plugin import BasePlugin, MethodHook

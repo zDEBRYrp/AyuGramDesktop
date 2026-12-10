@@ -5,6 +5,7 @@
 
 #include <QtCore/QJsonObject>
 #include <QtCore/QJsonArray>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QPointer>
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QCheckBox>
@@ -18,6 +19,7 @@
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QPlainTextEdit>
+#include <QtGui/QRegularExpressionValidator>
 #include <QtWidgets/QScrollArea>
 #include <QtWidgets/QVBoxLayout>
 
@@ -183,6 +185,17 @@ private:
 						auto control = new QLineEdit(content);
 						control->setMaxLength(row.value(QStringLiteral("max_length")).toInt(4096));
 						control->setPlaceholderText(row.value(QStringLiteral("hint")).toString());
+						const auto mask = row.value(QStringLiteral("mask")).toString();
+						if (type == QStringLiteral("edit_text") && !mask.isEmpty()) {
+							const auto expression = QRegularExpression(mask);
+						if (!expression.isValid()) {
+							layout->addWidget(new QLabel(
+								QStringLiteral("Некорректная маска поля: ") + expression.errorString(),
+								content));
+							continue;
+						}
+						control->setValidator(new QRegularExpressionValidator(expression, control));
+						}
 						control->setText(initial);
 						layout->addWidget(control);
 						connect(control, &QLineEdit::editingFinished, window, [guard, id, key, control] {
