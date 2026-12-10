@@ -7,6 +7,8 @@
 #include <QtCore/QJsonArray>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QPointer>
+#include <QtCore/QSignalBlocker>
+#include <QtGui/QRegularExpressionValidator>
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
@@ -19,9 +21,10 @@
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QPlainTextEdit>
-#include <QtGui/QRegularExpressionValidator>
 #include <QtWidgets/QScrollArea>
 #include <QtWidgets/QVBoxLayout>
+
+#include <memory>
 
 namespace Ayu::Plugins {
 namespace {
@@ -157,21 +160,57 @@ private:
 				} else if (type == QStringLiteral("input") || type == QStringLiteral("edit_text")) {
 					layout->addWidget(new QLabel(title + (subtext.isEmpty() ? QString() : "\n" + subtext), content));
 					const auto key = row.value(QStringLiteral("key")).toString();
-					const auto initial = row.value(QStringLiteral("value")).toString(
+					auto initial = row.value(QStringLiteral("value")).toString(
 						row.value(QStringLiteral("default")).toString());
+					const auto mask = row.value(QStringLiteral("mask")).toString();
+					const auto expression = QRegularExpression(mask);
+					if (type == QStringLiteral("edit_text") && !mask.isEmpty()
+						&& !expression.isValid()) {
+						layout->addWidget(new QLabel(
+							QStringLiteral("Некорректная маска поля: ") + expression.errorString(),
+							content));
+						continue;
+					}
 					if (type == QStringLiteral("edit_text")
 						&& row.value(QStringLiteral("multiline")).toBool()) {
 						auto control = new QPlainTextEdit(content);
 						control->setPlaceholderText(row.value(QStringLiteral("hint")).toString());
-						control->setPlainText(initial);
 						const auto maxLength = row.value(QStringLiteral("max_length")).toInt(256);
-						connect(control, &QPlainTextEdit::textChanged, control, [control, maxLength] {
-							if (maxLength < 0) return;
-							const auto codepoints = control->toPlainText().toUcs4();
-						if (codepoints.size() > maxLength) {
-							control->setPlainText(QString::fromUcs4(codepoints.constData(), maxLength));
+						if (maxLength >= 0) {
+							const auto codepoints = initial.toUcs4();
+							if (codepoints.size() > maxLength) {
+								initial = QString::fromUcs4(codepoints.constData(), maxLength);
+							}
 						}
-						});
+						const auto validator = mask.isEmpty()
+							? nullptr
+							: new QRegularExpressionValidator(expression, control);
+						const auto accepted = std::make_shared<QString>(initial);
+						control->setPlainText(initial);
+						connect(control, &QPlainTextEdit::textChanged, control,
+							[control, maxLength, validator, accepted] {
+								const auto original = control->toPlainText();
+								auto candidate = original;
+								if (maxLength >= 0) {
+									const auto codepoints = candidate.toUcs4();
+									if (codepoints.size() > maxLength) {
+										candidate = QString::fromUcs4(
+											codepoints.constData(), maxLength);
+									}
+								}
+								if (validator) {
+									auto checked = candidate;
+									auto position = int(checked.size());
+									if (validator->validate(checked, position) == QValidator::Invalid) {
+										candidate = *accepted;
+									}
+								}
+								if (candidate != original) {
+									const auto blocker = QSignalBlocker(control);
+									control->setPlainText(candidate);
+								}
+								*accepted = candidate;
+							});
 						layout->addWidget(control);
 						auto save = new QPushButton(QStringLiteral("Сохранить"), content);
 						layout->addWidget(save);
@@ -185,16 +224,8 @@ private:
 						auto control = new QLineEdit(content);
 						control->setMaxLength(row.value(QStringLiteral("max_length")).toInt(4096));
 						control->setPlaceholderText(row.value(QStringLiteral("hint")).toString());
-						const auto mask = row.value(QStringLiteral("mask")).toString();
 						if (type == QStringLiteral("edit_text") && !mask.isEmpty()) {
-							const auto expression = QRegularExpression(mask);
-						if (!expression.isValid()) {
-							layout->addWidget(new QLabel(
-								QStringLiteral("Некорректная маска поля: ") + expression.errorString(),
-								content));
-							continue;
-						}
-						control->setValidator(new QRegularExpressionValidator(expression, control));
+							control->setValidator(new QRegularExpressionValidator(expression, control));
 						}
 						control->setText(initial);
 						layout->addWidget(control);
