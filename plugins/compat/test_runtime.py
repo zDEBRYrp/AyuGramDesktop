@@ -166,6 +166,34 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime.app_event("stop"), {})
         self.assertEqual(plugin.get_setting("events"), ["start", "stop"])
 
+    def test_upstream_sdk_import_surface_and_account_queue(self):
+        path = self.plugin("portable_sdk", '''
+from base_plugin import (BasePlugin, HookResult, HookStrategy, MenuItemData,
+    MenuItemType, AppEvent, MethodHook, HookFilter, hook_filters)
+from client_utils import run_on_queue, get_selected_account
+from ui.bulletin import BulletinHelper
+from ui.alert import AlertDialogBuilder
+from ui.settings import Header, Switch, Input, Divider
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        assert get_selected_account() == account
+        return HookResult()
+''')
+        self.runtime.load(path)
+        self.assertEqual(self.runtime.send_message(7, "test")["message"], "test")
+        result = __import__("client_utils").run_on_queue(lambda: 42).result(timeout=2)
+        self.assertEqual(result, 42)
+
+    def test_real_android_namespace_failure_is_explained(self):
+        path = self.plugin("android_api", '''
+from base_plugin import BasePlugin, MethodHook
+from java.util import ArrayList
+class Plugin(BasePlugin): pass
+''')
+        with self.assertRaisesRegex(RuntimeError, "Android/JVM API 'java'"):
+            self.runtime.load(path)
+
 
 if __name__ == "__main__":
     unittest.main()

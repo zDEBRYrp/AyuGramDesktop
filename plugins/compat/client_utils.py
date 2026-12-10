@@ -1,0 +1,121 @@
+"""Desktop equivalents for exteraGram's portable client utility surface."""
+
+from __future__ import annotations
+
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import partial
+
+STAGE_QUEUE = "stageQueue"
+GLOBAL_QUEUE = "globalQueue"
+CACHE_CLEAR_QUEUE = "cacheClearQueue"
+SEARCH_QUEUE = "searchQueue"
+PHONE_BOOK_QUEUE = "phoneBookQueue"
+THEME_QUEUE = "themeQueue"
+EXTERNAL_NETWORK_QUEUE = "externalNetworkQueue"
+PLUGINS_QUEUE = "pluginsQueue"
+
+_account = ContextVar("ayugram_plugin_account", default=None)
+_queues: dict[str, ThreadPoolExecutor] = {}
+
+
+@contextmanager
+def account_scope(account):
+	token = _account.set(account)
+	try:
+		yield
+	finally:
+		_account.reset(token)
+
+
+def get_hook_account():
+	return _account.get()
+
+
+def get_selected_account():
+	account = get_hook_account()
+	if account is None:
+		raise RuntimeError("No Telegram account is available in this plugin callback")
+	return account
+
+
+def get_queue_by_name(queue_name):
+	if not isinstance(queue_name, str) or not queue_name:
+		raise ValueError("Queue name must be a non-empty string")
+	return _queues.setdefault(queue_name, ThreadPoolExecutor(
+		max_workers=1, thread_name_prefix="AyuPlugin-" + queue_name))
+
+
+def run_on_queue(fn, queue_name=PLUGINS_QUEUE, delay=0):
+	if not callable(fn):
+		raise TypeError("Queue callback must be callable")
+	if delay:
+		from threading import Timer
+		future = Future()
+		def submit():
+			inner = get_queue_by_name(queue_name).submit(fn)
+			def complete(done):
+				try:
+					future.set_result(done.result())
+				except BaseException as error:
+					future.set_exception(error)
+			inner.add_done_callback(complete)
+		Timer(max(0, delay) / 1000, submit).start()
+		return future
+	return get_queue_by_name(queue_name).submit(fn)
+
+
+def run_on_queue_async(fn, queue_name=PLUGINS_QUEUE, delay=0):
+	return run_on_queue(fn, queue_name, delay)
+
+
+def shutdown_queues():
+	queues = list(_queues.values())
+	_queues.clear()
+	for queue in queues:
+		queue.shutdown(wait=False, cancel_futures=True)
+
+
+class RequestCallback:
+	def __init__(self, callback):
+		if not callable(callback):
+			raise TypeError("Request callback must be callable")
+		self.callback = callback
+
+
+class AccountClient:
+	"""Account-bound facade; Telegram operations need the desktop API bridge."""
+	def __init__(self, account):
+		self.account = account
+
+	def __getattr__(self, name):
+		return _unsupported(name)
+
+
+def get_client(account=None):
+	if account is None:
+		account = get_selected_account()
+	return AccountClient(account)
+
+
+def _unsupported(name):
+	def operation(*args, **kwargs):
+		raise NotImplementedError(
+			f"client_utils.{name} needs a Telegram object/API bridge that AyuGram Desktop has not implemented"
+		)
+	return operation
+
+
+def __getattr__(name):
+	if name.startswith("__"):
+		raise AttributeError(name)
+	if name in {"send_request", "send_message", "send_text", "send_photo", "send_document",
+		"send_video", "send_audio", "edit_message", "get_last_fragment", "get_account_instance",
+		"get_messages_controller", "get_contacts_controller", "get_media_data_controller",
+		"get_connections_manager", "get_location_controller", "get_notifications_controller",
+		"get_messages_storage", "get_send_messages_helper", "get_file_loader", "get_secret_chat_helper",
+		"get_download_controller", "get_notifications_settings", "get_notification_center", "get_media_controller",
+		"get_user_config"}:
+		return _unsupported(name)
+	raise AttributeError(f"module 'client_utils' has no attribute {name!r}")

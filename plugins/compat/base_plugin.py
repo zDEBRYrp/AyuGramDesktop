@@ -1,6 +1,7 @@
 """Desktop implementations of the portable exteraGram plugin interfaces."""
 
 import logging
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Optional, List
@@ -48,6 +49,120 @@ class AppEvent(Enum):
 class IntentHookType(Enum):
 	BEFORE = 0
 	AFTER = 1
+
+
+class XposedHook(ABC):
+	"""Marker type matching exteraGram's Android method-hook API."""
+
+
+class MethodHook(XposedHook):
+	def before_hooked_method(self, param):
+		pass
+
+	def after_hooked_method(self, param):
+		pass
+
+
+class MethodReplacement(XposedHook, ABC):
+	@abstractmethod
+	def replace_hooked_method(self, param):
+		pass
+
+
+class BaseHook(MethodHook):
+	def __init__(self, plugin=None, *, before=None, after=None,
+			before_filters=None, after_filters=None):
+		self.plugin = plugin
+		self.before = before
+		self.after = after
+		self.before_filters = before_filters
+		self.after_filters = after_filters
+
+	def before_hooked_method(self, param):
+		if self.before:
+			self.before(param)
+
+	def after_hooked_method(self, param):
+		if self.after:
+			self.after(param)
+
+
+@dataclass
+class HookFilterData:
+	filter_type: str
+	arg_index: Optional[int] = None
+	or_filters: Any = None
+	mvel_expression: Optional[str] = None
+	instance_of: Any = None
+	object: Any = None
+
+
+class HookFilter(Enum):
+	RESULT_IS_NULL = "result_is_null"
+	RESULT_IS_TRUE = "result_is_true"
+	RESULT_IS_FALSE = "result_is_false"
+	RESULT_NOT_NULL = "result_not_null"
+
+	@property
+	def filter_data(self):
+		return HookFilterData(self.value)
+
+	@staticmethod
+	def ResultIsInstanceOf(clazz): return HookFilterData("result_is_instance_of", instance_of=clazz)
+	@staticmethod
+	def ResultEqual(value): return HookFilterData("result_equal", object=value)
+	@staticmethod
+	def ResultNotEqual(value): return HookFilterData("result_not_equal", object=value)
+	@staticmethod
+	def ArgumentIsNull(index): return HookFilterData("argument_is_null", arg_index=index)
+	@staticmethod
+	def ArgumentIsTrue(index): return HookFilterData("argument_is_true", arg_index=index)
+	@staticmethod
+	def ArgumentIsFalse(index): return HookFilterData("argument_is_false", arg_index=index)
+	@staticmethod
+	def ArgumentNotNull(index): return HookFilterData("argument_not_null", arg_index=index)
+	@staticmethod
+	def ArgumentIsInstanceOf(index, clazz): return HookFilterData("argument_is_instance_of", arg_index=index, instance_of=clazz)
+	@staticmethod
+	def ArgumentEqual(index, value): return HookFilterData("argument_equal", arg_index=index, object=value)
+	@staticmethod
+	def ArgumentNotEqual(index, value): return HookFilterData("argument_not_equal", arg_index=index, object=value)
+	@staticmethod
+	def Condition(condition, object=None): return HookFilterData("condition", mvel_expression=condition, object=object)
+	@staticmethod
+	def Or(*filters): return HookFilterData("or", or_filters=list(filters)) if filters else None
+
+
+def hook_filters(*filters):
+	def decorate(function):
+		selected = filters[0] if len(filters) == 1 and isinstance(filters[0], list) else filters
+		function.__hook_filters__ = [
+			item if isinstance(item, HookFilterData) else item.filter_data
+			for item in selected
+		]
+		return function
+	return decorate
+
+
+class MenuItemType(Enum):
+	MESSAGE_CONTEXT_MENU = "message_context_menu"
+	DRAWER_MENU = "drawer_menu"
+	MAIN_MENU = "main_menu"
+	CHAT_ACTION_MENU = "chat_action_menu"
+	PROFILE_ACTION_MENU = "profile_action_menu"
+
+
+@dataclass
+class MenuItemData:
+	menu_type: MenuItemType
+	text: str
+	on_click: Any
+	item_id: Optional[str] = None
+	icon: Optional[str] = None
+	subtext: Optional[str] = None
+	condition: Optional[str] = None
+	priority: int = 0
+	on_long_click: Any = None
 
 
 class BasePlugin:
@@ -108,6 +223,8 @@ class BasePlugin:
     remove_file_hook = _unsupported_android_hook
     add_intent_hook = _unsupported_android_hook
     remove_intent_hook = _unsupported_android_hook
+    add_menu_item = _unsupported_android_hook
+    remove_menu_item = _unsupported_android_hook
     hook_method = _unsupported_android_hook
     hook_all_methods = _unsupported_android_hook
     hook_all_constructors = _unsupported_android_hook
@@ -116,3 +233,6 @@ class BasePlugin:
     hook_field_write = _unsupported_android_hook
     hook_string_constant = _unsupported_android_hook
     hook_return_value = _unsupported_android_hook
+
+    def client(self, account=None):
+        return self._unsupported_android_hook("client", account=account)

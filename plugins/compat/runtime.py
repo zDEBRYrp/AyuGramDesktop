@@ -22,11 +22,12 @@ from ui.settings import EditText, Input
 
 
 @contextmanager
-def _plugin_scope(plugin):
+def _plugin_scope(plugin, account=None):
     # SDK plugins sometimes use plugin_settings directly instead of BasePlugin
     # helpers. Bind those calls to the plugin currently being invoked.
+    from client_utils import account_scope
     from plugin_settings import bind_plugin
-    with bind_plugin(plugin):
+    with bind_plugin(plugin), account_scope(account):
         yield
 
 
@@ -81,7 +82,14 @@ class PluginRuntime:
             source_digest = hashlib.sha256(source).hexdigest()
             if Path(path).suffix.lower() != ".elyx" and source_digest != inspection.sha256:
                 raise ValueError("Plugin changed during loading")
-            exec(compile(source, str(plugin_source), "exec"), module.__dict__)
+            try:
+                exec(compile(source, str(plugin_source), "exec"), module.__dict__)
+            except ModuleNotFoundError as error:
+                if error.name in {"java", "android", "androidx", "org", "com"}:
+                    raise RuntimeError(
+                        f"Plugin requires Android/JVM API '{error.name}', which AyuGram Desktop does not provide"
+                    ) from error
+                raise
             classes = [obj for obj in module.__dict__.values()
                        if isinstance(obj, type) and obj is not BasePlugin
                        and issubclass(obj, BasePlugin) and obj.__module__ == module.__name__]
@@ -285,7 +293,7 @@ class PluginRuntime:
             # exteraGram passes the current params object directly to each hook;
             # in-place mutations therefore remain visible for DEFAULT too.
             proposed = MessageParams(params.message)
-            with _plugin_scope(plugin):
+            with _plugin_scope(plugin, account):
                 result = plugin.on_send_message_hook(account, proposed)
             if not isinstance(result, HookResult) or not isinstance(result.strategy, HookStrategy):
                 raise TypeError(f"Plugin {plugin.id!r} returned an invalid hook result")
@@ -313,4 +321,6 @@ class PluginRuntime:
                 self.unload(plugin_id)
             except Exception as error:
                 errors.append((plugin_id, error))
+        from client_utils import shutdown_queues
+        shutdown_queues()
         return errors
