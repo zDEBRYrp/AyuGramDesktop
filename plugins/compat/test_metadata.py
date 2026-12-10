@@ -1,0 +1,54 @@
+import hashlib
+import tempfile
+import unittest
+from pathlib import Path
+
+from metadata import inspect_source
+
+
+class MetadataTests(unittest.TestCase):
+    def test_metadata_without_execution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.plugin"
+            marker = Path(directory) / "executed"
+            source = (
+                'from base_plugin import BasePlugin\n'
+                'import android.widget\n'
+                '__id__ = "example"\n'
+                '__version__ = "1.0"\n'
+                '__description__ = ("first " "second")\n'
+                '__requirements__ = ["requests", "pillow"]\n'
+                '__min_version__ = "12.0"\n'
+                f'open({str(marker)!r}, "w").close()\n'
+            ).encode()
+            path.write_bytes(source)
+            result = inspect_source(path)
+            self.assertFalse(marker.exists())
+            self.assertEqual(result.sha256, hashlib.sha256(source).hexdigest())
+            self.assertEqual(result.metadata["description"], "first second")
+            self.assertEqual(result.metadata["requirements"], ["requests", "pillow"])
+            self.assertEqual(result.metadata["app_version"], ">=12.0")
+            self.assertEqual(result.imports, ["android.widget", "base_plugin"])
+            self.assertEqual(result.warnings, [])
+
+    def test_dynamic_metadata_is_not_executed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "dynamic.py"
+            path.write_text('__id__ = str("hello")\n__version__ = "1"\n', encoding="utf-8")
+            result = inspect_source(path)
+            self.assertNotIn("id", result.metadata)
+            self.assertIn("Metadata __id__ is not a literal", result.warnings)
+            self.assertIn("Plugin ID is missing", result.warnings)
+
+    def test_syntax_error_and_unsupported_format(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bad.plugin"
+            path.write_text("class Broken(:\n", encoding="utf-8")
+            with self.assertRaises(SyntaxError):
+                inspect_source(path)
+            with self.assertRaises(ValueError):
+                inspect_source(path.with_suffix(".elyx"))
+
+
+if __name__ == "__main__":
+    unittest.main()
