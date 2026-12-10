@@ -1,14 +1,10 @@
 #include "ayu/plugins/plugin_dialog.h"
 
 #include "ayu/plugins/plugin_manager.h"
+#include "ayu/plugins/plugin_service.h"
 
-#include <QtCore/QCoreApplication>
-#include <QtCore/QDir>
-#include <QtCore/QFileInfo>
 #include <QtCore/QJsonObject>
 #include <QtCore/QPointer>
-#include <QtCore/QSettings>
-#include <QtCore/QStandardPaths>
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QFileDialog>
 #include <QtWidgets/QHBoxLayout>
@@ -20,35 +16,6 @@
 
 namespace Ayu::Plugins {
 namespace {
-
-QString Python311() {
-	const auto bundled = QCoreApplication::applicationDirPath()
-		+ QStringLiteral("/modules/plugins/python/python.exe");
-	if (QFileInfo::exists(bundled)) {
-		return bundled;
-	}
-#ifdef Q_OS_WIN
-	for (const auto &root : {QStringLiteral("HKEY_CURRENT_USER"), QStringLiteral("HKEY_LOCAL_MACHINE")}) {
-		QSettings registry(root + QStringLiteral("\\Software\\Python\\PythonCore\\3.11\\InstallPath"),
-			QSettings::NativeFormat);
-		const auto executable = registry.value(QStringLiteral("ExecutablePath")).toString();
-		if (QFileInfo::exists(executable)) {
-			return executable;
-		}
-		const auto path = registry.value(QStringLiteral(".")).toString();
-		const auto candidate = QDir(path).filePath(QStringLiteral("python.exe"));
-		if (!path.isEmpty() && QFileInfo::exists(candidate)) {
-			return candidate;
-		}
-	}
-#else
-	const auto python = QStandardPaths::findExecutable(QStringLiteral("python3.11"));
-	if (!python.isEmpty()) {
-		return python;
-	}
-#endif
-	return {};
-}
 
 class Dialog final : public QDialog {
 public:
@@ -134,23 +101,16 @@ private:
 } // namespace
 
 void ShowManager(const QString &workingDirectory) {
-	static auto manager = QPointer<Manager>();
-	if (!manager) manager = new Manager(QCoreApplication::instance());
-	const auto alreadyActive = manager->active();
-	if (!alreadyActive) {
-		const auto python = Python311();
-		const auto script = QCoreApplication::applicationDirPath()
-			+ QStringLiteral("/modules/plugins/compat/worker.py");
-		const auto registry = QDir(workingDirectory).filePath(QStringLiteral("tdata/ayu/plugins/registry.json"));
-		if (python.isEmpty() || !manager->start(python, script, registry)) {
-			QMessageBox::warning(nullptr, QStringLiteral("Плагины"),
-				QStringLiteral("Не найден Python 3.11 или файлы системы плагинов."));
-			return;
-		}
+	bool started = false;
+	if (!EnsureStarted(workingDirectory, &started)) {
+		QMessageBox::warning(nullptr, QStringLiteral("Плагины"),
+			QStringLiteral("Не найден Python 3.11 или файлы системы плагинов."));
+		return;
 	}
+	const auto manager = Instance();
 	auto dialog = new Dialog(manager);
 	dialog->show();
-	if (alreadyActive) {
+	if (!started) {
 		dialog->refresh();
 	} else {
 		auto guard = QPointer<Dialog>(dialog);

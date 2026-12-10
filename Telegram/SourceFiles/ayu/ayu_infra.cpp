@@ -10,10 +10,12 @@
 #include "ayu/ayu_settings.h"
 #include "ayu/ayu_ui_settings.h"
 #include "ayu/ayu_worker.h"
+#include "ayu/plugins/plugin_service.h"
 #include "ayu/data/ayu_database.h"
 #include "ayu/ui/ayu_logo.h"
 #include "features/translator/ayu_translator.h"
 #include "lang/lang_instance.h"
+#include "core/application.h"
 #include "ui/chat/chat_style_radius.h"
 #include "utils/rc_manager.h"
 
@@ -68,6 +70,7 @@ void initIcon() {
 }
 
 void init() {
+	Ayu::Plugins::RestoreAtStartup(cWorkingDir());
 	initLang();
 	initDatabase();
 	initUiSettings();
