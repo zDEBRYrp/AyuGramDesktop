@@ -12,15 +12,15 @@ class WorkerTests(unittest.TestCase):
             path = Path(directory) / "send_text.plugin"
             path.write_text('''
 from base_plugin import BasePlugin, HookResult
-from client_utils import send_text
+from client_utils import send_message
 __id__ = "send_text"
 __name__ = "Send text"
 class SendText(BasePlugin):
     def on_plugin_load(self): self.add_on_send_message_hook()
     def on_send_message_hook(self, account, params):
         if params.message == ".send":
-            send_text(-42, "**hello**", account=account,
-                parse_mode="Markdown", replyToMsg=99)
+            send_message({"peer": -42, "message": "**hello**",
+                "replyToMsg": 99}, parse_mode="Markdown", account=account)
         return HookResult()
 ''', encoding="utf-8")
             requests = [
@@ -36,7 +36,7 @@ class SendText(BasePlugin):
             self.assertTrue(responses[0]["ok"])
             self.assertTrue(responses[1]["ok"], responses[1])
             self.assertEqual(responses[1]["effects"], [{
-                "type": "send_text", "account": 4, "peer": -42,
+                "type": "send_message", "account": 4, "peer": -42,
                 "text": "hello", "entities": [
                     {"type": "tag_set", "offset": 0, "length": 5,
                         "tags": [{"type": "bold"}]}],

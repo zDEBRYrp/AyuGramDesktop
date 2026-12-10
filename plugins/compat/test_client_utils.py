@@ -1,7 +1,7 @@
 import unittest
 from concurrent.futures import CancelledError
 
-from client_utils import account_scope, get_client, get_hook_account, run_on_queue, send_text
+from client_utils import account_scope, get_client, get_hook_account, run_on_queue, send_message, send_text
 from desktop_effects import collect_effects
 from text_formatting import parse_text
 
@@ -11,13 +11,27 @@ class ClientUtilsTests(unittest.TestCase):
         with collect_effects() as effects, account_scope(7):
             self.assertIsNone(send_text(-42, "hello"))
         self.assertEqual(effects, [{
-            "type": "send_text", "account": None, "peer": -42,
+            "type": "send_message", "account": None, "peer": -42,
             "text": "hello", "entities": [], "notify": True}])
 
     def test_account_client_uses_its_bound_account(self):
         with collect_effects() as effects:
             get_client(3).send_text(12, "hello")
         self.assertEqual(effects[0]["account"], 3)
+
+    def test_send_message_dictionary_maps_text_and_options(self):
+        with collect_effects() as effects:
+            send_message({"peer": -42, "message": "hello", "replyToMsg": 9,
+                "notify": False, "scheduleDate": 1800000000}, account=2)
+        self.assertEqual(effects, [{
+            "type": "send_message", "account": 2, "peer": -42,
+            "text": "hello", "entities": [], "replyToMsg": 9,
+            "notify": False, "scheduleDate": 1800000000}])
+
+    def test_send_message_rejects_media_and_unknown_desktop_params(self):
+        with collect_effects():
+            with self.assertRaises(NotImplementedError):
+                send_message({"peer": -42, "message": "hello", "photo": object()})
 
     def test_send_text_rejects_unsupported_or_invalid_arguments(self):
         with collect_effects():
@@ -37,7 +51,7 @@ class ClientUtilsTests(unittest.TestCase):
             send_text(-42, "**Hi** _you_", parse_mode="Markdown",
                 account=7, replyToMsg=99, notify=False)
         self.assertEqual(effects[0], {
-            "type": "send_text", "account": 7, "peer": -42,
+            "type": "send_message", "account": 7, "peer": -42,
             "text": "Hi you",
             "entities": [
                 {"type": "tag_set", "offset": 0, "length": 2,

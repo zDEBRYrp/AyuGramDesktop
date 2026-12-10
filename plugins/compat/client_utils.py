@@ -113,6 +113,9 @@ class AccountClient:
 		return send_text(peer, text, account=self.account,
 			parse_mode=parse_mode, **kwargs)
 
+	def send_message(self, params, parse_mode=None):
+		return send_message(params, parse_mode, account=self.account)
+
 	def __getattr__(self, name):
 		return _unsupported(name)
 
@@ -124,12 +127,32 @@ def get_client(account=None):
 
 
 def send_text(peer, text, *, account=None, parse_mode=None, **kwargs):
-	"""Queue a text message through AyuGram's native Telegram session."""
+	"""Send text using the same parameter contract as exteraGram's helper."""
+	params = {"peer": peer, "message": text}
+	params.update(kwargs)
+	return send_message(params, parse_mode, account=account)
+
+
+def send_message(params, parse_mode=None, *, account=None):
+	"""Queue a supported text SendMessageParams dictionary in the Qt host."""
+	if not isinstance(params, dict):
+		raise TypeError("params must be a dictionary")
+	allowed = {"peer", "message", "caption", "entities", "replyToMsg",
+		"replyToTopMsg", "notify", "scheduleDate", "scheduleRepeatPeriod",
+		"effect_id", "searchLinks"}
+	unsupported = set(params) - allowed
+	if unsupported:
+		option = sorted(unsupported)[0]
+		raise NotImplementedError(f"client_utils.send_message option {option!r} is not supported yet")
+	peer = params.get("peer")
 	if (isinstance(peer, bool) or not isinstance(peer, int) or peer == 0
 		or abs(peer) > 9007199254740991):
 		raise TypeError("peer must be a non-zero integer dialog id")
+	text = params.get("message")
+	if not text:
+		text = params.get("caption", text)
 	if not isinstance(text, str):
-		raise TypeError("Message text must be a string")
+		raise TypeError("message or caption must be a string")
 	if not text:
 		raise ValueError("Message text must not be empty")
 	if account is not None and (isinstance(account, bool) or not isinstance(account, int)
@@ -142,31 +165,32 @@ def send_text(peer, text, *, account=None, parse_mode=None, **kwargs):
 		formatted = parse_text(text, parse_mode)
 	else:
 		formatted = {"message": text, "entities": []}
-	allowed = {"replyToMsg", "replyToTopMsg", "notify", "scheduleDate",
-		"scheduleRepeatPeriod", "effect_id"}
-	unsupported = set(kwargs) - allowed
-	if unsupported:
-		option = sorted(unsupported)[0]
-		raise NotImplementedError(f"client_utils.send_text option {option!r} is not supported yet")
-	effect = {"type": "send_text", "account": account,
+	entities = params.get("entities")
+	if entities is not None:
+		if not isinstance(entities, list) or any(not isinstance(item, dict) for item in entities):
+			raise TypeError("entities must be a list of entity dictionaries")
+		if not parse_mode:
+			from text_formatting import normalize_entities
+			formatted = {"message": text, "entities": normalize_entities(entities)}
+	effect = {"type": "send_message", "account": account,
 		"peer": peer, "text": formatted["message"], "entities": formatted["entities"]}
 	for key in ("replyToMsg", "replyToTopMsg", "scheduleDate", "scheduleRepeatPeriod", "effect_id"):
-		value = kwargs.get(key)
+		value = params.get(key)
 		if value is not None:
 			if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > 9007199254740991:
 				raise TypeError(f"{key} must be a non-negative integer")
 			if key in {"replyToMsg", "replyToTopMsg"} and value == 0:
 				raise ValueError(f"{key} must be a positive message id")
 			effect[key] = value
-	if type(kwargs.get("notify", True)) is not bool:
+	if type(params.get("notify", True)) is not bool:
 		raise TypeError("notify must be a boolean")
-	effect["notify"] = kwargs.get("notify", True)
+	effect["notify"] = params.get("notify", True)
 	if "replyToTopMsg" in effect and "replyToMsg" not in effect:
 		raise ValueError("replyToTopMsg requires replyToMsg")
 	if "scheduleRepeatPeriod" in effect and not effect.get("scheduleDate"):
 		raise ValueError("scheduleRepeatPeriod requires a non-zero scheduleDate")
-	if "ttl" in kwargs:
-		raise NotImplementedError("client_utils.send_text does not support media TTL")
+	if params.get("searchLinks", True) is not True:
+		raise NotImplementedError("client_utils.send_message searchLinks=False is not supported yet")
 	from desktop_effects import emit_effect
 	emit_effect(effect)
 	return None
@@ -183,9 +207,7 @@ def _unsupported(name):
 def __getattr__(name):
 	if name.startswith("__"):
 		raise AttributeError(name)
-	if name == "send_text":
-		return send_text
-	if name in {"send_request", "send_message", "send_photo", "send_document",
+	if name in {"send_request", "send_photo", "send_document",
 		"send_video", "send_audio", "edit_message", "get_last_fragment", "get_account_instance",
 		"get_messages_controller", "get_contacts_controller", "get_media_data_controller",
 		"get_connections_manager", "get_location_controller", "get_notifications_controller",

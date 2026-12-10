@@ -48,7 +48,7 @@ std::optional<qint64> SafeJsonInteger(const QJsonValue &value) {
 	return static_cast<qint64>(number);
 }
 
-void ApplySendTextEffect(const QJsonObject &effect) {
+void ApplySendMessageEffect(const QJsonObject &effect) {
 	const auto peerValue = SafeJsonInteger(effect.value(QStringLiteral("peer")));
 	const auto textValue = effect.value(QStringLiteral("text"));
 	if (!peerValue || !*peerValue || !textValue.isString()
@@ -308,8 +308,9 @@ void Worker::readOutput() {
 				if (const auto clipboard = QGuiApplication::clipboard()) {
 					clipboard->setText(effect.value(QStringLiteral("text")).toString());
 				}
-			} else if (type == QStringLiteral("send_text")) {
-				ApplySendTextEffect(effect);
+			} else if (type == QStringLiteral("send_text")
+				|| type == QStringLiteral("send_message")) {
+				ApplySendMessageEffect(effect);
 			}
 		}
 		const auto guard = QPointer<Worker>(this);

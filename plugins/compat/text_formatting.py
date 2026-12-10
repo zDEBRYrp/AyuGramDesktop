@@ -10,7 +10,7 @@ def _units(value):
 	return len(value.encode("utf-16-le", "surrogatepass")) // 2
 
 
-def _normalize_entities(entities):
+def normalize_entities(entities):
 	ordered = sorted(entities, key=lambda item: (item["offset"], -item["length"]))
 	custom = [entity for entity in ordered if entity["type"] == "custom_emoji"]
 	spans = [entity for entity in ordered if entity["type"] != "custom_emoji"]
@@ -103,7 +103,7 @@ class _HtmlToEntities(HTMLParser):
 	def result(self):
 		self.close()
 		return {"message": "".join(self.parts),
-			"entities": _normalize_entities(self.entities)}
+			"entities": normalize_entities(self.entities)}
 
 
 _MARKUP = re.compile(r"(?<!\\)(!?)\[([^\]]+)]\(([^)]+)\)|(?<!\\)(```|\|\||__|\*\*|\*|_|~|`)")
@@ -166,7 +166,7 @@ def _parse_markdown(source):
 		offset += _units(before)
 		position = len(source)
 	return {"message": "".join(parts),
-		"entities": _normalize_entities(entities)}
+		"entities": normalize_entities(entities)}
 
 
 def parse_text(text, parse_mode):
