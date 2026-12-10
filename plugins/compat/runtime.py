@@ -36,6 +36,42 @@ class MessageParams:
     message: str
 
 
+class DesktopMessage:
+    """Read-only subset of Android MessageObject used by portable menu plugins."""
+
+    def __init__(self, data):
+        if not isinstance(data, dict):
+            raise TypeError("Menu message context must be an object")
+        self._data = dict(data)
+        self.messageText = self._data.get("text", "")
+        self.messageOwner = types.SimpleNamespace(
+            id=self.getId(),
+            message=self.messageText,
+            date=self._data.get("date", 0),
+            out=self._data.get("out", False),
+            from_id=self._data.get("from_id", 0),
+            dialog_id=self._data.get("dialog_id", 0),
+        )
+
+    def getId(self):
+        return self._data["id"]
+
+    def getDialogId(self):
+        return self._data.get("dialog_id", 0)
+
+    def getFromId(self):
+        return self._data.get("from_id", 0)
+
+    def isOutOwner(self):
+        return bool(self._data.get("out", False))
+
+    def isService(self):
+        return bool(self._data.get("service", False))
+
+    def isMediaEmpty(self):
+        return not bool(self._data.get("has_media", False))
+
+
 class PluginRuntime:
     def __init__(self):
         self._plugins = {}
@@ -319,6 +355,9 @@ class PluginRuntime:
         callback = item.on_long_click if long_press else item.on_click
         if callback is None:
             return {"invoked": False}
+        context = dict(context)
+        if "message" in context and isinstance(context["message"], dict):
+            context["message"] = DesktopMessage(context["message"])
         with _plugin_scope(plugin, context.get("account")):
             result = callback(context)
         return {"invoked": True, "result": result}

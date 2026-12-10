@@ -275,6 +275,52 @@ class Plugin(BasePlugin):
         self.assertFalse(plugin.remove_menu_item("export"))
         self.assertEqual(self.runtime.menu_items(), [])
 
+    def test_message_menu_receives_desktop_message_proxy(self):
+        path = self.plugin("message_menu", '''
+from base_plugin import BasePlugin, MenuItemData, MenuItemType
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.add_menu_item(MenuItemData(
+            MenuItemType.MESSAGE_CONTEXT_MENU, "Inspect", self.on_click,
+            item_id="inspect"))
+    def on_click(self, context):
+        message = context["message"]
+        return {
+            "id": message.getId(),
+            "text": message.messageText,
+            "owner_text": message.messageOwner.message,
+            "dialog_id": message.getDialogId(),
+            "sender_id": message.getFromId(),
+            "outgoing": message.isOutOwner(),
+            "service": message.isService(),
+            "media_empty": message.isMediaEmpty(),
+        }
+''')
+        self.runtime.load(path)
+        result = self.runtime.invoke_menu_item("message_menu", "inspect", {
+            "account": 2,
+            "message": {
+                "id": 88,
+                "text": "hello",
+                "dialog_id": -123,
+                "from_id": 9,
+                "date": 1_800_000_000,
+                "out": True,
+                "service": False,
+                "has_media": True,
+            },
+        })
+        self.assertEqual(result, {"invoked": True, "result": {
+            "id": 88,
+            "text": "hello",
+            "owner_text": "hello",
+            "dialog_id": -123,
+            "sender_id": 9,
+            "outgoing": True,
+            "service": False,
+            "media_empty": False,
+        }})
+
 
 if __name__ == "__main__":
     unittest.main()

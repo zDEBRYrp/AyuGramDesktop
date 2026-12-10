@@ -85,16 +85,33 @@ void AddPluginMessageActions(
 		return;
 	}
 	const auto peer = history->peer;
+	const auto dialogId = getDialogIdFromPeer(peer);
+	const auto sender = item->from();
+	const auto senderId = sender ? getDialogIdFromPeer(sender) : ID(0);
+	const auto messageText = item->originalText().text;
+	const auto messageId = qint64(item->id.bare);
+	const auto messageDate = qint64(item->date());
 	const auto context = QJsonObject{
 		{ QStringLiteral("account"), accountIndex },
 		{ QStringLiteral("peer_id"), qint64(peer->id.value) },
-		{ QStringLiteral("message_id"), qint64(item->id.bare) },
-		{ QStringLiteral("sender_id"), qint64(item->from() ? item->from()->id.value : 0) },
-		{ QStringLiteral("text"), item->originalText().text },
+		{ QStringLiteral("dialog_id"), qint64(dialogId) },
+		{ QStringLiteral("message_id"), messageId },
+		{ QStringLiteral("sender_id"), qint64(senderId) },
+		{ QStringLiteral("text"), messageText },
 		{ QStringLiteral("is_outgoing"), item->out() },
 		{ QStringLiteral("is_service"), item->isService() },
 		{ QStringLiteral("is_channel"), peer->isChannel() },
 		{ QStringLiteral("has_media"), item->media() != nullptr },
+		{ QStringLiteral("message"), QJsonObject{
+			{ QStringLiteral("id"), messageId },
+			{ QStringLiteral("text"), messageText },
+			{ QStringLiteral("dialog_id"), qint64(dialogId) },
+			{ QStringLiteral("from_id"), qint64(senderId) },
+			{ QStringLiteral("date"), messageDate },
+			{ QStringLiteral("out"), item->out() },
+			{ QStringLiteral("service"), item->isService() },
+			{ QStringLiteral("has_media"), item->media() != nullptr },
+		}},
 	};
 	const auto guard = QPointer<Ui::PopupMenu>(menu);
 	manager->menuItems(QStringLiteral("message_context_menu"), [guard, context](QJsonObject response) {
