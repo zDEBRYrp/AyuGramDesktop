@@ -17,6 +17,7 @@
 #include <QtWidgets/QListWidget>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QScrollArea>
 #include <QtWidgets/QVBoxLayout>
 
@@ -153,18 +154,44 @@ private:
 					});
 				} else if (type == QStringLiteral("input") || type == QStringLiteral("edit_text")) {
 					layout->addWidget(new QLabel(title + (subtext.isEmpty() ? QString() : "\n" + subtext), content));
-					auto control = new QLineEdit(content);
-					control->setMaxLength(row.value(QStringLiteral("max_length")).toInt(4096));
-					control->setText(row.value(QStringLiteral("value")).toString(
-						row.value(QStringLiteral("default")).toString()));
-					layout->addWidget(control);
 					const auto key = row.value(QStringLiteral("key")).toString();
-					connect(control, &QLineEdit::editingFinished, window, [guard, id, key, control] {
-						if (!guard) return;
-						Instance()->setSetting(id, key, control->text(), [guard](QJsonObject result) {
-							if (guard) guard->check(result);
+					const auto initial = row.value(QStringLiteral("value")).toString(
+						row.value(QStringLiteral("default")).toString());
+					if (type == QStringLiteral("edit_text")
+						&& row.value(QStringLiteral("multiline")).toBool()) {
+						auto control = new QPlainTextEdit(content);
+						control->setPlaceholderText(row.value(QStringLiteral("hint")).toString());
+						control->setPlainText(initial);
+						const auto maxLength = row.value(QStringLiteral("max_length")).toInt(256);
+						connect(control, &QPlainTextEdit::textChanged, control, [control, maxLength] {
+							if (maxLength < 0) return;
+							const auto codepoints = control->toPlainText().toUcs4();
+						if (codepoints.size() > maxLength) {
+							control->setPlainText(QString::fromUcs4(codepoints.constData(), maxLength));
+						}
 						});
-					});
+						layout->addWidget(control);
+						auto save = new QPushButton(QStringLiteral("Сохранить"), content);
+						layout->addWidget(save);
+						connect(save, &QPushButton::clicked, window, [guard, id, key, control] {
+							if (!guard) return;
+							Instance()->setSetting(id, key, control->toPlainText(), [guard](QJsonObject result) {
+								if (guard) guard->check(result);
+							});
+						});
+					} else {
+						auto control = new QLineEdit(content);
+						control->setMaxLength(row.value(QStringLiteral("max_length")).toInt(4096));
+						control->setPlaceholderText(row.value(QStringLiteral("hint")).toString());
+						control->setText(initial);
+						layout->addWidget(control);
+						connect(control, &QLineEdit::editingFinished, window, [guard, id, key, control] {
+							if (!guard) return;
+							Instance()->setSetting(id, key, control->text(), [guard](QJsonObject result) {
+								if (guard) guard->check(result);
+							});
+						});
+					}
 				} else if (type == QStringLiteral("selector")) {
 					layout->addWidget(new QLabel(title, content));
 					auto control = new QComboBox(content);

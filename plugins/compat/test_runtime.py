@@ -208,6 +208,23 @@ class Plugin(BasePlugin):
         with self.assertRaises(ValueError):
             self.runtime.invoke_setting_action("text_action", True)
 
+    def test_edit_text_multiline_setting_and_max_length(self):
+        path = self.plugin("multiline", '''
+from base_plugin import BasePlugin
+from ui.settings import EditText
+class Plugin(BasePlugin):
+    def create_settings(self):
+        return [EditText(key="body", hint="Body", default="", multiline=True, max_length=8)]
+''')
+        self.runtime.load(path)
+        row = self.runtime.settings("multiline")[0]
+        self.assertTrue(row["multiline"])
+        self.assertEqual(row["max_length"], 8)
+        self.runtime.set_setting("multiline", "body", "first\n2")
+        self.assertEqual(self.runtime.settings("multiline")[0]["value"], "first\n2")
+        with self.assertRaises(ValueError):
+            self.runtime.set_setting("multiline", "body", "too long text")
+
     def test_real_android_namespace_failure_is_explained(self):
         path = self.plugin("android_api", '''
 from base_plugin import BasePlugin, MethodHook
