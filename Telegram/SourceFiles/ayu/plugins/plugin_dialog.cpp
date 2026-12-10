@@ -4,14 +4,20 @@
 #include "ayu/plugins/plugin_service.h"
 
 #include <QtCore/QJsonObject>
+#include <QtCore/QJsonArray>
 #include <QtCore/QPointer>
 #include <QtWidgets/QDialog>
+#include <QtWidgets/QCheckBox>
+#include <QtWidgets/QComboBox>
 #include <QtWidgets/QFileDialog>
+#include <QtWidgets/QFrame>
 #include <QtWidgets/QHBoxLayout>
+#include <QtWidgets/QLineEdit>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QListWidget>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QScrollArea>
 #include <QtWidgets/QVBoxLayout>
 
 namespace Ayu::Plugins {
@@ -31,13 +37,16 @@ public:
 		auto add = new QPushButton(QStringLiteral("Добавить"), this);
 		auto enable = new QPushButton(QStringLiteral("Включить"), this);
 		auto disable = new QPushButton(QStringLiteral("Выключить"), this);
+		auto settings = new QPushButton(QStringLiteral("Настройки"), this);
 		buttons->addWidget(add);
 		buttons->addWidget(enable);
 		buttons->addWidget(disable);
+		buttons->addWidget(settings);
 		layout->addLayout(buttons);
 		connect(add, &QPushButton::clicked, this, [this] { addPlugin(); });
 		connect(enable, &QPushButton::clicked, this, [this] { setEnabled(true); });
 		connect(disable, &QPushButton::clicked, this, [this] { setEnabled(false); });
+		connect(settings, &QPushButton::clicked, this, [this] { showSettings(); });
 	}
 
 	void refresh() {
@@ -92,6 +101,95 @@ private:
 		};
 		const auto accepted = enabled ? _manager->enable(id, callback) : _manager->disable(id, callback);
 		if (!accepted) showError(QStringLiteral("Процесс плагинов не запущен."));
+	}
+
+	void showSettings() {
+		const auto item = _list->currentItem();
+		if (!item) return;
+		const auto id = item->data(Qt::UserRole).toString();
+		auto guard = QPointer<Dialog>(this);
+		if (!_manager->settings(id, [guard, id](QJsonObject response) {
+			if (!guard || !guard->check(response)) return;
+			auto window = new QDialog(guard);
+			window->setAttribute(Qt::WA_DeleteOnClose);
+			window->setWindowTitle(QStringLiteral("Настройки плагина"));
+			window->resize(480, 520);
+			auto outer = new QVBoxLayout(window);
+			auto scroll = new QScrollArea(window);
+			scroll->setWidgetResizable(true);
+			auto content = new QWidget(scroll);
+			auto layout = new QVBoxLayout(content);
+			const auto rows = response.value(QStringLiteral("result")).toArray();
+			for (const auto &value : rows) {
+				const auto row = value.toObject();
+				const auto type = row.value(QStringLiteral("type")).toString();
+				const auto title = row.value(QStringLiteral("text")).toString(
+					row.value(QStringLiteral("hint")).toString());
+				const auto subtext = row.value(QStringLiteral("subtext")).toString();
+				if (type == QStringLiteral("header")) {
+					auto label = new QLabel(title, content);
+					auto font = label->font();
+					font.setBold(true);
+					label->setFont(font);
+					layout->addWidget(label);
+				} else if (type == QStringLiteral("divider")) {
+					auto line = new QFrame(content); line->setFrameShape(QFrame::HLine); layout->addWidget(line);
+				} else if (type == QStringLiteral("switch")) {
+					auto control = new QCheckBox(title, content);
+					control->setChecked(row.value(QStringLiteral("value")).toBool(
+						row.value(QStringLiteral("default")).toBool()));
+					layout->addWidget(control);
+					const auto key = row.value(QStringLiteral("key")).toString();
+					connect(control, &QCheckBox::toggled, window, [guard, id, key](bool enabled) {
+						if (!guard) return;
+						auto *manager = Instance();
+						manager->setSetting(id, key, enabled, [guard](QJsonObject result) {
+							if (guard) guard->check(result);
+						});
+					});
+				} else if (type == QStringLiteral("input") || type == QStringLiteral("edit_text")) {
+					layout->addWidget(new QLabel(title + (subtext.isEmpty() ? QString() : "\n" + subtext), content));
+					auto control = new QLineEdit(content);
+					control->setMaxLength(row.value(QStringLiteral("max_length")).toInt(4096));
+					control->setText(row.value(QStringLiteral("value")).toString(
+						row.value(QStringLiteral("default")).toString()));
+					layout->addWidget(control);
+					const auto key = row.value(QStringLiteral("key")).toString();
+					connect(control, &QLineEdit::editingFinished, window, [guard, id, key, control] {
+						if (!guard) return;
+						Instance()->setSetting(id, key, control->text(), [guard](QJsonObject result) {
+							if (guard) guard->check(result);
+						});
+					});
+				} else if (type == QStringLiteral("selector")) {
+					layout->addWidget(new QLabel(title, content));
+					auto control = new QComboBox(content);
+					for (const auto &option : row.value(QStringLiteral("items")).toArray()) {
+						control->addItem(option.toString());
+					}
+					control->setCurrentIndex(row.value(QStringLiteral("value")).toInt(
+						row.value(QStringLiteral("default")).toInt()));
+					layout->addWidget(control);
+					const auto key = row.value(QStringLiteral("key")).toString();
+					connect(control, qOverload<int>(&QComboBox::currentIndexChanged), window, [guard, id, key](int index) {
+						if (!guard || index < 0) return;
+						Instance()->setSetting(id, key, index, [guard](QJsonObject result) {
+							if (guard) guard->check(result);
+						});
+					});
+				} else if (type == QStringLiteral("text")) {
+					layout->addWidget(new QLabel(title + (subtext.isEmpty() ? QString() : "\n" + subtext), content));
+				} else {
+					layout->addWidget(new QLabel(QStringLiteral("Неподдерживаемый тип настройки: ") + type, content));
+				}
+			}
+			layout->addStretch(1);
+			scroll->setWidget(content);
+			outer->addWidget(scroll);
+			window->show();
+		})) {
+			showError(QStringLiteral("Процесс плагинов не запущен."));
+		}
 	}
 
 	Manager *_manager = nullptr;

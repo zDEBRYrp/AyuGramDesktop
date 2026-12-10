@@ -69,7 +69,34 @@ class Selector:
     type: str = field(default="selector", init=False)
 
 
+@dataclass
+class EditText:
+    """Text setting shape used by newer exteraGram SDK plugins."""
+    key: str
+    hint: str
+    default: str = ""
+    multiline: bool = False
+    max_length: int = 256
+    mask: Optional[str] = None
+    on_change: Optional[Callable] = field(default=None, repr=False, compare=False)
+    type: str = field(default="edit_text", init=False)
+
+
+@dataclass
+class Custom:
+    """A platform-specific row placeholder; Android views cannot render on desktop."""
+    item: Any = field(default=None, repr=False, compare=False)
+    view: Any = field(default=None, repr=False, compare=False)
+    factory: Any = field(default=None, repr=False, compare=False)
+    factory_args: Any = field(default=None, repr=False, compare=False)
+    on_click: Optional[Callable] = field(default=None, repr=False, compare=False)
+    on_long_click: Optional[Callable] = field(default=None, repr=False, compare=False)
+    create_sub_fragment: Optional[Callable] = field(default=None, repr=False, compare=False)
+    link_alias: Optional[str] = None
+    type: str = field(default="custom", init=False)
+
+
 def describe(row: Any) -> dict:
-    if not isinstance(row, (Header, Divider, Text, Input, Switch, Selector)):
+    if not isinstance(row, (Header, Divider, Text, Input, Switch, Selector, EditText, Custom)):
         raise TypeError(f"Unsupported plugin settings row: {type(row).__name__}")
     return {name: value for name, value in vars(row).items() if not callable(value)} | {"type": row.type}

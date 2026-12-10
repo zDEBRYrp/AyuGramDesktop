@@ -8,9 +8,20 @@ import types
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from contextlib import contextmanager
 
 from base_plugin import BasePlugin, HookResult, HookStrategy
 from metadata import inspect_source
+from ui.settings import EditText, Input
+
+
+@contextmanager
+def _plugin_scope(plugin):
+    # SDK plugins sometimes use plugin_settings directly instead of BasePlugin
+    # helpers. Bind those calls to the plugin currently being invoked.
+    from plugin_settings import bind_plugin
+    with bind_plugin(plugin):
+        yield
 
 
 @dataclass
@@ -21,6 +32,7 @@ class MessageParams:
 class PluginRuntime:
     def __init__(self):
         self._plugins = {}
+        self._managed_import_paths = set()
 
     def load(self, path: Path, settings=None, expected_sha256=None):
         inspection = inspect_source(path)
@@ -36,6 +48,10 @@ class PluginRuntime:
         module = types.ModuleType(module_name)
         module.__file__ = str(path)
         sys.modules[module_name] = module
+        plugin_directory = str(path.resolve().parent)
+        if plugin_directory not in sys.path:
+            sys.path.insert(0, plugin_directory)
+            self._managed_import_paths.add(plugin_directory)
         try:
             with open(path, "rb") as source_file:
                 source = source_file.read()
@@ -56,19 +72,40 @@ class PluginRuntime:
             plugin.logger = logging.getLogger("ayugram.plugin." + plugin_id)
             if settings is not None:
                 plugin.import_settings(settings)
-            plugin.on_plugin_load()
+            with _plugin_scope(plugin):
+                plugin.on_plugin_load()
             self._plugins[plugin_id] = (plugin, module_name)
             return inspection
         except BaseException:
             sys.modules.pop(module_name, None)
+            self._prune_import_path(plugin_directory)
             raise
 
     def unload(self, plugin_id):
         plugin, module_name = self._plugins.pop(plugin_id)
+        module = sys.modules.get(module_name)
+        plugin_directory = (str(Path(module.__file__).resolve().parent)
+                            if module and getattr(module, "__file__", None) else None)
         try:
-            plugin.on_plugin_unload()
+            with _plugin_scope(plugin):
+                plugin.on_plugin_unload()
         finally:
             sys.modules.pop(module_name, None)
+            if plugin_directory:
+                self._prune_import_path(plugin_directory)
+
+    def _prune_import_path(self, path):
+        if path not in self._managed_import_paths:
+            return
+        if any(str(Path(sys.modules[name].__file__).resolve().parent) == path
+               for _plugin, name in self._plugins.values()
+               if name in sys.modules and getattr(sys.modules[name], "__file__", None)):
+            return
+        try:
+            sys.path.remove(path)
+        except ValueError:
+            pass
+        self._managed_import_paths.discard(path)
 
     def is_loaded(self, plugin_id):
         return plugin_id in self._plugins
@@ -76,23 +113,35 @@ class PluginRuntime:
     def settings(self, plugin_id):
         from ui.settings import describe
         plugin = self._plugins[plugin_id][0]
-        return [describe(row) for row in plugin.create_settings()]
+        with _plugin_scope(plugin):
+            result = []
+            for row in plugin.create_settings():
+                item = describe(row)
+                key = getattr(row, "key", None)
+                if key is not None:
+                    item["value"] = plugin.get_setting(key, getattr(row, "default", None))
+                result.append(item)
+            return result
 
     def set_setting(self, plugin_id, key, value):
         plugin = self._plugins[plugin_id][0]
-        rows = plugin.create_settings()
+        with _plugin_scope(plugin):
+            rows = plugin.create_settings()
         row = next((row for row in rows if getattr(row, "key", None) == key), None)
         if row is None:
             raise KeyError(f"Unknown plugin setting: {key}")
         default = getattr(row, "default", None)
-        if type(value) is not type(default):
+        if default is None or type(value) is not type(default):
             raise TypeError(f"Invalid value type for plugin setting: {key}")
-        if hasattr(row, "items") and not 0 <= value < len(row.items):
+        if isinstance(row, (Input, EditText)) and len(value) > getattr(row, "max_length", 1_000_000):
+            raise ValueError(f"Plugin setting is too long: {key}")
+        if hasattr(row, "items") and (not isinstance(value, int) or not 0 <= value < len(row.items)):
             raise ValueError(f"Invalid selection for plugin setting: {key}")
-        plugin.set_setting(key, value)
-        callback = getattr(row, "on_change", None)
-        if callback:
-            callback(value)
+        with _plugin_scope(plugin):
+            plugin.set_setting(key, value)
+            callback = getattr(row, "on_change", None)
+            if callback:
+                callback(value)
         return plugin.export_settings()
 
     def send_message(self, account: int, text: str):
@@ -108,7 +157,8 @@ class PluginRuntime:
         for plugin in hooks:
             # Give each callback its own value: DEFAULT must not mutate the message.
             proposed = MessageParams(params.message)
-            result = plugin.on_send_message_hook(account, proposed)
+            with _plugin_scope(plugin):
+                result = plugin.on_send_message_hook(account, proposed)
             if not isinstance(result, HookResult) or not isinstance(result.strategy, HookStrategy):
                 raise TypeError(f"Plugin {plugin.id!r} returned an invalid hook result")
             if result.strategy is HookStrategy.CANCEL:

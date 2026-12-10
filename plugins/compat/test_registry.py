@@ -74,6 +74,20 @@ class Hello(BasePlugin):
             dispatch(self.runtime, {"op": "register", "path": str(self.path)}, self.registry)
         self.assertTrue(self.registry.entries["hello"]["enabled"])
 
+    def test_disabled_plugin_settings_are_editable_without_enabling(self):
+        self.registry.register(self.path)
+        rows = dispatch(self.runtime, {"op": "settings", "id": "hello"}, self.registry)
+        self.assertEqual(rows[0]["value"], "a")
+        self.assertFalse(self.runtime.is_loaded("hello"))
+        self.assertFalse(self.registry.entries["hello"]["enabled"])
+        result = dispatch(self.runtime, {
+            "op": "save_setting", "id": "hello", "key": "prefix", "value": "z",
+        }, self.registry)
+        self.assertEqual(result["prefix"], "z")
+        self.assertFalse(self.runtime.is_loaded("hello"))
+        self.assertFalse(PluginRegistry(self.state).entries["hello"]["enabled"])
+        self.assertEqual(PluginRegistry(self.state).entries["hello"]["settings"]["prefix"], "z")
+
 
 if __name__ == "__main__":
     unittest.main()

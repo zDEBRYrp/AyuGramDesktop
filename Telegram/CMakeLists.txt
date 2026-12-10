@@ -100,7 +100,10 @@ add_custom_command(TARGET Telegram POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:Telegram>/modules/plugins/compat/ui"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${ayu_plugin_worker_dir}/base_plugin.py"
+        "${ayu_plugin_worker_dir}/android_utils.py"
+        "${ayu_plugin_worker_dir}/hook_utils.py"
         "${ayu_plugin_worker_dir}/metadata.py"
+        "${ayu_plugin_worker_dir}/plugin_settings.py"
         "${ayu_plugin_worker_dir}/registry.py"
         "${ayu_plugin_worker_dir}/runtime.py"
         "${ayu_plugin_worker_dir}/worker.py"

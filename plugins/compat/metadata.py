@@ -15,6 +15,9 @@ FIELDS = frozenset({
     "id", "name", "description", "author", "version", "icon",
     "min_version", "requirements", "app_version", "sdk_version", "category",
 })
+# exteraGram's public plugin format uses dunder metadata names. Keep aliases for
+# early desktop plugins that used undelimited names.
+ALIASES = {f"__{name}__": name for name in FIELDS}
 
 
 @dataclass(frozen=True)
@@ -49,7 +52,7 @@ def inspect_source(path: Path) -> Inspection:
             for target in targets:
                 if not isinstance(target, ast.Name) or not target.id.startswith("__") or not target.id.endswith("__"):
                     continue
-                name = target.id[2:-2]
+                name = ALIASES.get(target.id, target.id[2:-2])
                 if name not in FIELDS or node.value is None:
                     continue
                 try:

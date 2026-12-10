@@ -61,6 +61,7 @@ class PluginRegistry:
         runtime.load(Path(entry["path"]), entry["settings"], expected_sha256=entry["sha256"])
         entry["enabled"] = True
         try:
+            self.sync_runtime_settings(runtime)
             self.save()
         except Exception:
             entry["enabled"] = False
@@ -75,10 +76,50 @@ class PluginRegistry:
             runtime.unload(plugin_id)
 
     def set_setting(self, plugin_id, key, value, runtime):
-        settings = runtime.set_setting(plugin_id, key, value)
-        self.entries[plugin_id]["settings"] = settings
-        self.save()
-        return settings
+        entry = self.entries[plugin_id]
+        temporary = not runtime.is_loaded(plugin_id)
+        if temporary:
+            self._load_entry(plugin_id, entry, runtime)
+        try:
+            settings = runtime.set_setting(plugin_id, key, value)
+            entry["settings"] = settings
+            self.sync_runtime_settings(runtime)
+            self.save()
+            return settings
+        finally:
+            if temporary and runtime.is_loaded(plugin_id):
+                runtime.unload(plugin_id)
+
+    def settings(self, plugin_id, runtime):
+        entry = self.entries[plugin_id]
+        temporary = not runtime.is_loaded(plugin_id)
+        if temporary:
+            self._load_entry(plugin_id, entry, runtime)
+        try:
+            return runtime.settings(plugin_id)
+        finally:
+            if temporary and runtime.is_loaded(plugin_id):
+                runtime.unload(plugin_id)
+
+    @staticmethod
+    def _load_entry(plugin_id, entry, runtime):
+        inspection = inspect_source(Path(entry["path"]))
+        if inspection.sha256 != entry["sha256"]:
+            raise ValueError("Plugin file changed; review and register it again")
+        runtime.load(Path(entry["path"]), entry.get("settings", {}), expected_sha256=entry["sha256"])
+
+    def sync_runtime_settings(self, runtime):
+        """Persist changes made through the SDK's plugin_settings facade."""
+        changed = False
+        for plugin_id, (plugin, _module_name) in runtime._plugins.items():
+            entry = self.entries.get(plugin_id)
+            if entry is not None:
+                settings = plugin.export_settings()
+                if entry.get("settings") != settings:
+                    entry["settings"] = settings
+                    changed = True
+        if changed:
+            self.save()
 
     def restore(self, runtime):
         errors = {}

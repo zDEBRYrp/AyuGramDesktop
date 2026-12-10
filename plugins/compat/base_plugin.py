@@ -3,7 +3,21 @@
 import logging
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+from typing import Any, Optional, List
+
+__version__ = "1.4.6.5-desktop.1"
+
+
+@dataclass
+class PluginMetadata:
+	id: str
+	name: str
+	description: str = ""
+	author: str = ""
+	version: str = ""
+	icon: Optional[str] = None
+	min_version: str = ""
+	requirements: Optional[List[str]] = None
 
 
 class HookStrategy(Enum):
@@ -29,6 +43,11 @@ class AppEvent(Enum):
     STOP = "stop"
     PAUSE = "pause"
     RESUME = "resume"
+
+
+class IntentHookType(Enum):
+	BEFORE = 0
+	AFTER = 1
 
 
 class BasePlugin:
@@ -70,7 +89,30 @@ class BasePlugin:
     def import_settings(self, settings, reload_settings=True):
         if not isinstance(settings, dict):
             raise TypeError("Plugin settings must be a dictionary")
-        self._settings.update(settings)
+        self._settings = dict(settings)
 
     def log(self, message):
         self.logger.info("%s", message)
+
+    # Android method/bytecode hooks do not have a Windows desktop equivalent.
+    # Fail clearly if a plugin attempts to install one rather than silently
+    # claiming that the hook is active.
+    def _unsupported_android_hook(self, *args, **kwargs):
+        raise NotImplementedError(
+            "This plugin uses an Android/Xposed hook that AyuGram Desktop cannot run"
+        )
+
+    add_hook = _unsupported_android_hook
+    remove_hook = _unsupported_android_hook
+    add_file_hook = _unsupported_android_hook
+    remove_file_hook = _unsupported_android_hook
+    add_intent_hook = _unsupported_android_hook
+    remove_intent_hook = _unsupported_android_hook
+    hook_method = _unsupported_android_hook
+    hook_all_methods = _unsupported_android_hook
+    hook_all_constructors = _unsupported_android_hook
+    hook_call_site = _unsupported_android_hook
+    hook_field_read = _unsupported_android_hook
+    hook_field_write = _unsupported_android_hook
+    hook_string_constant = _unsupported_android_hook
+    hook_return_value = _unsupported_android_hook

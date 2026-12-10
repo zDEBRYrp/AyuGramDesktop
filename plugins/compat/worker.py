@@ -32,6 +32,8 @@ def dispatch(runtime, request, registry=None):
         if operation == "restore":
             return registry.restore(runtime)
         return registry.set_setting(request["id"], request["key"], request["value"], runtime)
+    if operation == "settings" and registry is not None:
+        return registry.settings(request["id"], runtime)
     if operation == "inspect":
         return inspect_source(Path(request["path"])).as_dict()
     if operation == "load":
@@ -72,6 +74,8 @@ def main():
                 # Plugins may print; keep protocol output separate from their output.
                 with contextlib.redirect_stdout(sys.stderr):
                     result = dispatch(runtime, request, registry)
+                    if registry is not None and request.get("op") == "send_message":
+                        registry.sync_runtime_settings(runtime)
                 response = {"request_id": request_id, "ok": True, "result": result}
                 encoded = json.dumps(response, ensure_ascii=True)
             except Exception as error:

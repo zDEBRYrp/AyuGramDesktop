@@ -83,6 +83,49 @@ class Invalid(BasePlugin):
         with self.assertRaises(TypeError):
             self.runtime.send_message(0, "x")
 
+    def test_upstream_dunder_metadata_and_edit_text(self):
+        path = self.root / "sdk.plugin"
+        path.write_text('''
+from base_plugin import BasePlugin, HookResult
+from plugin_settings import get_setting, set_setting
+from ui.settings import EditText
+__id__ = "sdk_plugin"
+__name__ = "SDK Plugin"
+__description__ = "Uses upstream exteraGram metadata"
+__author__ = "Test"
+__sdk_version__ = ">=1.4.6.5"
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.add_on_send_message_hook()
+        set_setting(self.id, "value", "ready")
+    def create_settings(self):
+        return [EditText(key="value", hint="Value", default="")]
+    def on_send_message_hook(self, account, params):
+        params.message += get_setting(self.id, "value", "")
+        return HookResult(params=params)
+''', encoding="utf-8")
+        inspection = self.runtime.load(path)
+        self.assertEqual(inspection.metadata["description"], "Uses upstream exteraGram metadata")
+        self.assertEqual(inspection.metadata["sdk_version"], ">=1.4.6.5")
+        self.assertEqual(self.runtime.settings("sdk_plugin")[0]["type"], "edit_text")
+        self.assertEqual(self.runtime.send_message(0, "x")["message"], "x")
+        self.assertEqual(self.runtime._plugins["sdk_plugin"][0].get_setting("value"), "ready")
+
+    def test_plugin_local_import_and_cleanup(self):
+        (self.root / "sibling.py").write_text("VALUE = 'loaded'\n", encoding="utf-8")
+        path = self.plugin("with_sibling", '''
+from base_plugin import BasePlugin
+import sibling
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.set_setting("value", sibling.VALUE)
+''')
+        directory = str(self.root.resolve())
+        self.assertNotIn(directory, __import__("sys").path)
+        self.runtime.load(path)
+        self.assertEqual(self.runtime._plugins["with_sibling"][0].get_setting("value"), "loaded")
+        self.runtime.unload("with_sibling")
+        self.assertNotIn(directory, __import__("sys").path)
+
 
 if __name__ == "__main__":
     unittest.main()
