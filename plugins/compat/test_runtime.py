@@ -185,6 +185,29 @@ class Plugin(BasePlugin):
         result = __import__("client_utils").run_on_queue(lambda: 42).result(timeout=2)
         self.assertEqual(result, 42)
 
+    def test_text_setting_click_callback_runs_in_plugin_scope(self):
+        path = self.plugin("text_action", '''
+from base_plugin import BasePlugin
+from plugin_settings import set_setting
+from ui.settings import Text
+class Plugin(BasePlugin):
+    def create_settings(self):
+        return [Text(text="Plain"), Text(text="Run", on_click=self.clicked)]
+    def clicked(self, view):
+        set_setting(self.id, "clicked", view is None)
+''')
+        self.runtime.load(path)
+        rows = self.runtime.settings("text_action")
+        self.assertFalse(rows[0]["has_on_click"])
+        self.assertTrue(rows[1]["has_on_click"])
+        self.assertEqual(self.runtime.invoke_setting_action("text_action", 1), {"invoked": True})
+        self.assertTrue(self.runtime._plugins["text_action"][0].get_setting("clicked"))
+        self.assertEqual(self.runtime.invoke_setting_action("text_action", 0), {"invoked": False})
+        with self.assertRaises(IndexError):
+            self.runtime.invoke_setting_action("text_action", 2)
+        with self.assertRaises(ValueError):
+            self.runtime.invoke_setting_action("text_action", True)
+
     def test_real_android_namespace_failure_is_explained(self):
         path = self.plugin("android_api", '''
 from base_plugin import BasePlugin, MethodHook

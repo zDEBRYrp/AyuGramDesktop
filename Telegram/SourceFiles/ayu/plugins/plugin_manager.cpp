@@ -53,6 +53,12 @@ bool Manager::setSetting(const QString &id, const QString &key, QJsonValue value
 		{"value", std::move(value)}}, std::move(callback));
 }
 
+bool Manager::invokeSettingAction(const QString &id, int rowIndex, Callback callback) {
+	if (rowIndex < 0) return false;
+	return _worker.request({{"op", "invoke_setting_action"}, {"id", id},
+		{"row_index", rowIndex}}, std::move(callback), 5000);
+}
+
 bool Manager::sendMessage(int account, const QString &text, Callback callback) {
 	return _worker.request({{"op", "send_message"}, {"account", account},
 		{"message", text}}, std::move(callback), 1000);

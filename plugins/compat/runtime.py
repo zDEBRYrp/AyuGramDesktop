@@ -19,7 +19,7 @@ from zipfile import ZipFile
 
 from base_plugin import AppEvent, BasePlugin, HookResult, HookStrategy, MenuItemType
 from metadata import MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES, _safe_member, inspect_source
-from ui.settings import EditText, Input
+from ui.settings import EditText, Input, Text
 
 
 @contextmanager
@@ -412,6 +412,26 @@ class PluginRuntime:
             if callback:
                 callback(value)
         return plugin.export_settings()
+
+    def invoke_setting_action(self, plugin_id, row_index):
+        if isinstance(row_index, bool) or not isinstance(row_index, int) or row_index < 0:
+            raise ValueError("Plugin settings row index must be a non-negative integer")
+        plugin = self._plugins[plugin_id][0]
+        with _plugin_scope(plugin):
+            rows = plugin.create_settings()
+        if row_index >= len(rows):
+            raise IndexError("Plugin settings row index is out of range")
+        row = rows[row_index]
+        callback = getattr(row, "on_click", None)
+        if not isinstance(row, Text) or callback is None:
+            return {"invoked": False}
+        if not callable(callback):
+            raise TypeError("Plugin text setting on_click must be callable")
+        # Android's View cannot cross the desktop bridge. None keeps the SDK's
+        # callback arity while plugins that ignore the view remain usable.
+        with _plugin_scope(plugin):
+            callback(None)
+        return {"invoked": True}
 
     def menu_items(self, menu_type=None, context=None):
         if context is None:

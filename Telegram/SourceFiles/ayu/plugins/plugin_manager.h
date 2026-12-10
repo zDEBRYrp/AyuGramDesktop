@@ -22,6 +22,7 @@ public:
 	bool restore(Callback callback);
 	bool settings(const QString &id, Callback callback);
 	bool setSetting(const QString &id, const QString &key, QJsonValue value, Callback callback);
+	bool invokeSettingAction(const QString &id, int rowIndex, Callback callback);
 	bool sendMessage(int account, const QString &text, Callback callback);
 	bool menuItems(const QString &menuType, Callback callback,
 		QJsonObject context = {});

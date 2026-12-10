@@ -45,6 +45,8 @@ def dispatch(runtime, request, registry=None):
         return runtime.settings(request["id"])
     if operation == "set_setting":
         return runtime.set_setting(request["id"], request["key"], request["value"])
+    if operation == "invoke_setting_action":
+        return runtime.invoke_setting_action(request["id"], request["row_index"])
     if operation == "send_message":
         return runtime.send_message(request["account"], request["message"])
     if operation == "menu_items":
@@ -86,7 +88,8 @@ def main():
                 with contextlib.redirect_stdout(sys.stderr):
                     result = dispatch(runtime, request, registry)
                     if registry is not None and request.get("op") in {
-                        "send_message", "plugin_hook", "invoke_menu_item", "app_event",
+                        "send_message", "plugin_hook", "invoke_menu_item",
+                        "invoke_setting_action", "app_event",
                     }:
                         registry.sync_runtime_settings(runtime)
                 response = {"request_id": request_id, "ok": True, "result": result}

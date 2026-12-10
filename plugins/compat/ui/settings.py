@@ -99,4 +99,7 @@ class Custom:
 def describe(row: Any) -> dict:
     if not isinstance(row, (Header, Divider, Text, Input, Switch, Selector, EditText, Custom)):
         raise TypeError(f"Unsupported plugin settings row: {type(row).__name__}")
-    return {name: value for name, value in vars(row).items() if not callable(value)} | {"type": row.type}
+    result = {name: value for name, value in vars(row).items() if not callable(value)}
+    result["type"] = row.type
+    result["has_on_click"] = callable(getattr(row, "on_click", None))
+    return result

@@ -123,7 +123,8 @@ private:
 			auto content = new QWidget(scroll);
 			auto layout = new QVBoxLayout(content);
 			const auto rows = response.value(QStringLiteral("result")).toArray();
-			for (const auto &value : rows) {
+			for (auto i = 0; i != rows.size(); ++i) {
+				const auto value = rows.at(i);
 				const auto row = value.toObject();
 				const auto type = row.value(QStringLiteral("type")).toString();
 				const auto title = row.value(QStringLiteral("text")).toString(
@@ -181,7 +182,19 @@ private:
 						});
 					});
 				} else if (type == QStringLiteral("text")) {
-					layout->addWidget(new QLabel(title + (subtext.isEmpty() ? QString() : "\n" + subtext), content));
+					if (row.value(QStringLiteral("has_on_click")).toBool()) {
+						auto button = new QPushButton(title, content);
+						layout->addWidget(button);
+						if (!subtext.isEmpty()) layout->addWidget(new QLabel(subtext, content));
+						connect(button, &QPushButton::clicked, window, [guard, id, i] {
+							if (!guard) return;
+							Instance()->invokeSettingAction(id, int(i), [guard](QJsonObject result) {
+								if (guard) guard->check(result);
+							});
+						});
+					} else {
+						layout->addWidget(new QLabel(title + (subtext.isEmpty() ? QString() : "\n" + subtext), content));
+					}
 				} else {
 					layout->addWidget(new QLabel(QStringLiteral("Неподдерживаемый тип настройки: ") + type, content));
 				}
