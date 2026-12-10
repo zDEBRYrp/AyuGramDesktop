@@ -16,6 +16,8 @@
 #include "ayu/features/filters/filters_controller.h"
 #include "ayu/features/forward/ayu_forward.h"
 #include "ayu/features/forward/ayu_forward_rich.h"
+#include "ayu/plugins/plugin_manager.h"
+#include "ayu/plugins/plugin_service.h"
 #include "ayu/ui/context_menu/menu_item_subtext.h"
 #include "ayu/ui/message_history/history_section.h"
 #include "ayu/ui/settings/filters/edit_filter.h"
@@ -29,6 +31,7 @@
 #include "data/data_channel.h"
 #include "data/data_chat.h"
 #include "data/data_forum_topic.h"
+#include "data/data_msg_id.h"
 #include "data/data_search_controller.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
@@ -36,6 +39,8 @@
 #include "history/history_item_components.h"
 #include "history/view/history_view_context_menu.h"
 #include "history/view/history_view_element.h"
+#include "main/main_account.h"
+#include "main/main_domain.h"
 #include "main/main_session.h"
 #include "main/session/send_as_peers.h"
 #include "styles/style_ayu_icons.h"
@@ -47,9 +52,96 @@
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
 
+#include <QtCore/QDebug>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonObject>
+#include <QtCore/QPointer>
+#include <QtCore/QVector>
+
 namespace AyuUi {
 
 namespace {
+
+void AddPluginMessageActions(
+		not_null<Ui::PopupMenu*> menu,
+		HistoryItem *item) {
+	if (!item) {
+		return;
+	}
+	const auto manager = Ayu::Plugins::Instance();
+	if (!manager->active()) {
+		return;
+	}
+	const auto history = item->history();
+	const auto session = &history->session();
+	auto accountIndex = -1;
+	for (const auto &entry : session->account().domain().accounts()) {
+		if (entry.account.get() == &session->account()) {
+			accountIndex = entry.index;
+			break;
+		}
+	}
+	if (accountIndex < 0) {
+		return;
+	}
+	const auto peer = history->peer;
+	const auto context = QJsonObject{
+		{ QStringLiteral("account"), accountIndex },
+		{ QStringLiteral("peer_id"), qint64(peer->id.value) },
+		{ QStringLiteral("message_id"), qint64(item->id.bare) },
+		{ QStringLiteral("sender_id"), qint64(item->from() ? item->from()->id.value : 0) },
+		{ QStringLiteral("text"), item->originalText().text },
+		{ QStringLiteral("is_outgoing"), item->out() },
+		{ QStringLiteral("is_service"), item->isService() },
+		{ QStringLiteral("is_channel"), peer->isChannel() },
+		{ QStringLiteral("has_media"), item->media() != nullptr },
+	};
+	const auto guard = QPointer<Ui::PopupMenu>(menu);
+	manager->menuItems(QStringLiteral("message_context_menu"), [guard, context](QJsonObject response) {
+		if (!guard || !response.value(QStringLiteral("ok")).toBool()) {
+			return;
+		}
+		const auto values = response.value(QStringLiteral("result")).toArray();
+		auto items = QVector<QJsonObject>();
+		for (const auto &value : values) {
+			const auto data = value.toObject();
+			if (data.value(QStringLiteral("menu_type")).toString()
+				!= QStringLiteral("message_context_menu")) {
+				continue;
+			}
+			if (data.value(QStringLiteral("text")).toString().isEmpty()
+				|| data.value(QStringLiteral("plugin_id")).toString().isEmpty()
+				|| data.value(QStringLiteral("item_id")).toString().isEmpty()) {
+				continue;
+			}
+			items.push_back(data);
+		}
+		if (items.isEmpty()) {
+			return;
+		}
+		guard->addSeparator();
+		for (const auto &data : items) {
+			const auto title = data.value(QStringLiteral("text")).toString();
+			const auto pluginId = data.value(QStringLiteral("plugin_id")).toString();
+			const auto pluginItemId = data.value(QStringLiteral("item_id")).toString();
+			guard->addAction(title, [pluginId, pluginItemId, context] {
+				const auto manager = Ayu::Plugins::Instance();
+				if (!manager->active()) {
+					return;
+				}
+				if (!manager->invokeMenuItem(pluginId, pluginItemId, context, false,
+					[pluginId](QJsonObject result) {
+						if (!result.value(QStringLiteral("ok")).toBool()) {
+							qWarning() << "Message context plugin action failed:" << pluginId
+								<< result.value(QStringLiteral("error")).toString();
+						}
+					})) {
+					qWarning() << "Could not queue message context plugin action:" << pluginId;
+				}
+			});
+		}
+	});
+}
 
 Fn<void()> ClearDeletedMessagesHandler(not_null<Window::SessionController*> controller, not_null<PeerData*> peer, ID topicId) {
 	return [=] {
@@ -487,6 +579,10 @@ void AddDeleteOwnMessagesAction(PeerData *peerData,
 }
 
 void AddHistoryAction(not_null<Ui::PopupMenu*> menu, HistoryItem *item) {
+	if (!item) {
+		return;
+	}
+	AddPluginMessageActions(menu, item);
 	if (item->hideEditedBadge()) {
 		return;
 	}
