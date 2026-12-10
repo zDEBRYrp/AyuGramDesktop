@@ -1,0 +1,104 @@
+"""Plugin lifecycle and outgoing-text hooks for the desktop bridge."""
+
+from __future__ import annotations
+
+import logging
+import sys
+import types
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+
+from base_plugin import BasePlugin, HookResult, HookStrategy
+from metadata import inspect_source
+
+
+@dataclass
+class MessageParams:
+    message: str
+
+
+class PluginRuntime:
+    def __init__(self):
+        self._plugins = {}
+
+    def load(self, path: Path, settings=None):
+        inspection = inspect_source(path)
+        plugin_id = inspection.metadata.get("id")
+        name = inspection.metadata.get("name")
+        if not isinstance(plugin_id, str) or not plugin_id or not isinstance(name, str) or not name:
+            raise ValueError("Plugin needs literal __id__ and __name__")
+        if plugin_id in self._plugins:
+            raise ValueError(f"Plugin {plugin_id!r} is already loaded")
+        module_name = "_ayugram_plugin_" + uuid.uuid4().hex
+        module = types.ModuleType(module_name)
+        module.__file__ = str(path)
+        sys.modules[module_name] = module
+        try:
+            with open(path, "rb") as source_file:
+                source = source_file.read()
+            # Fail if the inspected file changed before execution.
+            import hashlib
+            if hashlib.sha256(source).hexdigest() != inspection.sha256:
+                raise ValueError("Plugin changed during loading")
+            exec(compile(source, str(path), "exec"), module.__dict__)
+            classes = [obj for obj in module.__dict__.values()
+                       if isinstance(obj, type) and obj is not BasePlugin
+                       and issubclass(obj, BasePlugin) and obj.__module__ == module.__name__]
+            if len(classes) != 1:
+                raise ValueError("Plugin must define exactly one BasePlugin subclass")
+            plugin = classes[0]()
+            plugin.id = plugin_id
+            plugin.name = name
+            plugin.version = str(inspection.metadata.get("version", ""))
+            plugin.logger = logging.getLogger("ayugram.plugin." + plugin_id)
+            if settings is not None:
+                plugin.import_settings(settings)
+            plugin.on_plugin_load()
+            self._plugins[plugin_id] = (plugin, module_name)
+            return inspection
+        except BaseException:
+            sys.modules.pop(module_name, None)
+            raise
+
+    def unload(self, plugin_id):
+        plugin, module_name = self._plugins.pop(plugin_id)
+        try:
+            plugin.on_plugin_unload()
+        finally:
+            sys.modules.pop(module_name, None)
+
+    def send_message(self, account: int, text: str):
+        if not isinstance(text, str):
+            raise TypeError("Outgoing message must be text")
+        params = MessageParams(text)
+        hooks = sorted(
+            (entry[0] for entry in self._plugins.values()
+             if entry[0]._send_hook_priority is not None),
+            key=lambda plugin: plugin._send_hook_priority,
+            reverse=True,
+        )
+        for plugin in hooks:
+            # Give each callback its own value: DEFAULT must not mutate the message.
+            proposed = MessageParams(params.message)
+            result = plugin.on_send_message_hook(account, proposed)
+            if not isinstance(result, HookResult) or not isinstance(result.strategy, HookStrategy):
+                raise TypeError(f"Plugin {plugin.id!r} returned an invalid hook result")
+            if result.strategy is HookStrategy.CANCEL:
+                return {"cancelled": True, "message": params.message}
+            if result.strategy in (HookStrategy.MODIFY, HookStrategy.MODIFY_FINAL):
+                if not isinstance(getattr(result.params, "message", None), str):
+                    raise TypeError(f"Plugin {plugin.id!r} returned invalid message parameters")
+                params = MessageParams(result.params.message)
+                if result.strategy is HookStrategy.MODIFY_FINAL:
+                    break
+        return {"cancelled": False, "message": params.message}
+
+    def close(self):
+        errors = []
+        for plugin_id in list(self._plugins):
+            try:
+                self.unload(plugin_id)
+            except Exception as error:
+                errors.append((plugin_id, error))
+        return errors
