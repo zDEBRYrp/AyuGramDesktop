@@ -109,6 +109,10 @@ class AccountClient:
 	def __init__(self, account):
 		self.account = account
 
+	def send_text(self, peer, text, *, parse_mode=None, **kwargs):
+		return send_text(peer, text, account=self.account,
+			parse_mode=parse_mode, **kwargs)
+
 	def __getattr__(self, name):
 		return _unsupported(name)
 
@@ -117,6 +121,29 @@ def get_client(account=None):
 	if account is None:
 		account = get_selected_account()
 	return AccountClient(account)
+
+
+def send_text(peer, text, *, account=None, parse_mode=None, **kwargs):
+	"""Queue a plain text message through AyuGram's native Telegram session."""
+	if isinstance(peer, bool) or not isinstance(peer, int) or peer == 0:
+		raise TypeError("peer must be a non-zero integer dialog id")
+	if not isinstance(text, str):
+		raise TypeError("Message text must be a string")
+	if not text:
+		raise ValueError("Message text must not be empty")
+	if account is None:
+		account = get_hook_account()
+	if account is not None and (isinstance(account, bool) or not isinstance(account, int) or account < 0):
+		raise TypeError("account must be a non-negative integer")
+	if parse_mode is not None:
+		raise NotImplementedError("Desktop send_text currently supports plain text only")
+	if kwargs:
+		option = next(iter(kwargs))
+		raise NotImplementedError(f"client_utils.send_text option {option!r} is not supported yet")
+	from desktop_effects import emit_effect
+	emit_effect({"type": "send_text", "account": account,
+		"peer": peer, "text": text})
+	return None
 
 
 def _unsupported(name):
@@ -130,7 +157,9 @@ def _unsupported(name):
 def __getattr__(name):
 	if name.startswith("__"):
 		raise AttributeError(name)
-	if name in {"send_request", "send_message", "send_text", "send_photo", "send_document",
+	if name == "send_text":
+		return send_text
+	if name in {"send_request", "send_message", "send_photo", "send_document",
 		"send_video", "send_audio", "edit_message", "get_last_fragment", "get_account_instance",
 		"get_messages_controller", "get_contacts_controller", "get_media_data_controller",
 		"get_connections_manager", "get_location_controller", "get_notifications_controller",

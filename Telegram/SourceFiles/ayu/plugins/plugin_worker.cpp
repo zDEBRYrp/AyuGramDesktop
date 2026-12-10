@@ -1,5 +1,15 @@
 #include "ayu/plugins/plugin_worker.h"
 
+#include "api/api_common.h"
+#include "apiwrap.h"
+#include "core/application.h"
+#include "data/data_peer_id.h"
+#include "data/data_session.h"
+#include "history/history.h"
+#include "main/main_account.h"
+#include "main/main_domain.h"
+#include "main/main_session.h"
+
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonParseError>
@@ -9,6 +19,8 @@
 #include <QtGui/QGuiApplication>
 
 #include <climits>
+#include <cmath>
+#include <optional>
 #include <utility>
 
 namespace Ayu::Plugins {
@@ -19,6 +31,76 @@ constexpr auto kMaxPendingRequests = 128;
 
 QJsonObject Error(const QString &error) {
 	return {{"ok", false}, {"error", error}};
+}
+
+std::optional<qint64> SafeJsonInteger(const QJsonValue &value) {
+	if (!value.isDouble()) {
+		return std::nullopt;
+	}
+	const auto number = value.toDouble();
+	// JSON numbers are doubles. Restrict integers to the exact IEEE-754 range.
+	constexpr auto kMaxExactJsonInteger = 9007199254740991.0;
+	if (!std::isfinite(number) || std::floor(number) != number
+		|| std::abs(number) > kMaxExactJsonInteger) {
+		return std::nullopt;
+	}
+	return static_cast<qint64>(number);
+}
+
+void ApplySendTextEffect(const QJsonObject &effect) {
+	const auto peerValue = SafeJsonInteger(effect.value(QStringLiteral("peer")));
+	const auto textValue = effect.value(QStringLiteral("text"));
+	if (!peerValue || !*peerValue || !textValue.isString()
+		|| textValue.toString().isEmpty() || !Core::App().domain().started()) {
+		return;
+	}
+
+	auto session = static_cast<Main::Session*>(nullptr);
+	const auto accountValue = effect.value(QStringLiteral("account"));
+	if (accountValue.isNull() || accountValue.isUndefined()) {
+		session = Core::App().domain().active().maybeSession();
+	} else if (const auto index = SafeJsonInteger(accountValue);
+			index && *index >= 0 && *index <= INT_MAX) {
+		for (const auto &[accountIndex, account] : Core::App().domain().accounts()) {
+			if (accountIndex == *index && account) {
+				session = account->maybeSession();
+				break;
+			}
+		}
+	} else {
+		return;
+	}
+	if (!session) {
+		return;
+	}
+
+	const auto rawPeer = *peerValue;
+	const auto magnitude = static_cast<quint64>(rawPeer < 0 ? -rawPeer : rawPeer);
+	auto peer = PeerId();
+	if (rawPeer > 0) {
+		peer = peerFromUser(UserId(magnitude));
+		if (!session->data().peerLoaded(peer)) {
+			return;
+		}
+	} else {
+		const auto chat = session->data().chatLoaded(ChatId(magnitude));
+		const auto channel = session->data().channelLoaded(ChannelId(magnitude));
+		// Android dialog IDs encode both group kinds as a negative raw ID. If
+		// this account has both kinds loaded with the same ID, never guess.
+		if (bool(chat) == bool(channel)) {
+			return;
+		}
+		peer = chat
+			? peerFromChat(ChatId(magnitude))
+			: peerFromChannel(ChannelId(magnitude));
+	}
+
+	const auto history = session->data().history(peer);
+	const auto thread = not_null<Data::Thread*>(
+		static_cast<Data::Thread*>(history.operator->()));
+	auto message = Api::MessageToSend(Api::SendAction(thread));
+	message.textWithTags = { textValue.toString(), TextWithTags::Tags() };
+	session->api().sendMessage(std::move(message));
 }
 
 } // namespace
@@ -122,11 +204,14 @@ void Worker::readOutput() {
 		const auto effects = response.value(QStringLiteral("effects")).toArray();
 		for (const auto &effectValue : effects) {
 			const auto effect = effectValue.toObject();
-			if (effect.value(QStringLiteral("type")).toString() == QStringLiteral("clipboard")
+			const auto type = effect.value(QStringLiteral("type")).toString();
+			if (type == QStringLiteral("clipboard")
 				&& effect.value(QStringLiteral("text")).isString()) {
 				if (const auto clipboard = QGuiApplication::clipboard()) {
 					clipboard->setText(effect.value(QStringLiteral("text")).toString());
 				}
+			} else if (type == QStringLiteral("send_text")) {
+				ApplySendTextEffect(effect);
 			}
 		}
 		const auto guard = QPointer<Worker>(this);

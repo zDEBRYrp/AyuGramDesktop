@@ -7,6 +7,36 @@ from pathlib import Path
 
 
 class WorkerTests(unittest.TestCase):
+    def test_client_utils_send_text_becomes_account_bound_host_effect(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "send_text.plugin"
+            path.write_text('''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_text
+__id__ = "send_text"
+__name__ = "Send text"
+class SendText(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        if params.message == ".send":
+            send_text(-42, "hello")
+        return HookResult()
+''', encoding="utf-8")
+            requests = [
+                {"request_id": 1, "op": "load", "path": str(path)},
+                {"request_id": 2, "op": "send_message", "account": 4, "message": ".send"},
+                {"request_id": 3, "op": "shutdown"},
+            ]
+            worker = Path(__file__).with_name("worker.py")
+            result = subprocess.run([sys.executable, str(worker)],
+                input="".join(json.dumps(item) + "\n" for item in requests),
+                text=True, capture_output=True, timeout=10, check=True)
+            responses = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertTrue(responses[0]["ok"])
+            self.assertTrue(responses[1]["ok"], responses[1])
+            self.assertEqual(responses[1]["effects"], [{
+                "type": "send_text", "account": 4, "peer": -42, "text": "hello"}])
+
     def test_clipboard_helper_becomes_native_host_effect(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "clipboard.plugin"
