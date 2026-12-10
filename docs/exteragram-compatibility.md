@@ -34,6 +34,45 @@ can be read or its Python module imports.
 6. Exercise real plugins end to end on a test profile, track each capability
    and failure, and verify that the existing desktop features still work.
 
+## Observed compatibility status
+
+Status below is tied to current source evidence, not metadata inspection alone.
+
+| Surface | Desktop status | Evidence / remaining work |
+| --- | --- | --- |
+| `.plugin` Python metadata and import inventory | Implemented | Static AST inspection; two public sample files parse successfully. |
+| Python 3.11 lifecycle, settings, outgoing text hook | Implemented in worker | Unit tests cover callback semantics and JSON worker transport; no real public plugin has been run end to end. |
+| Elyx Python archive | Implemented for Python-only archives | Archive safety, relative imports, lifecycle and hook tests pass. Java, DEX and native payloads remain unsupported. |
+| Request/update callback API | Runtime dispatch implemented | Explicit worker protocol and manager entry point exist. They are not yet connected to Telegram Desktop's MTP request/update pipeline. |
+| Java/Xposed reflection and method/constructor hooks | Unsupported | Requires Android Java objects and bytecode interception; the Desktop client exposes neither contract. |
+| Android UI, Telegram Java controllers, menu callbacks | Unsupported | The current dialog only manages plugins/settings; plugin menu and Android UI APIs are not bridged to Desktop widgets. |
+| DEX and Android native libraries | Unsupported | No Android VM or compatible native ABI is loaded by the Desktop client. |
+
+### SDK and real-plugin probes
+
+- Observed upstream source `exteraSquad/exteraGram` commit
+  `b4d852f48f2734a0bee1a74a0939be621612262a` (`2026-11-24`) reports SDK
+  `1.4.6.5` in `plugins-pysdk/src/_sdk_version.py`. The live SDK introduction
+  page reported `1.4.4.3` when checked on `2026-12-10`; use the source value
+  for compatibility work and recheck it before releases.
+- `makarworld/awesome-telegram-plugins/ListOfCommands/list_of_commands.plugin`
+  (version `1.0.8`, SHA-256
+  `a24aebe0cdb6b2d43827b5eec690682773459073a0601f8955f40f8c3623cb03`):
+  static metadata/import inspection passed. It imports `java.util`, resolves
+  `org.telegram.ui.Adapters.MentionsAdapter`, reads Java reflection fields,
+  installs an Xposed method hook, and schedules Android UI work. Runtime was
+  not run because those Android/JVM APIs are absent.
+- `makarworld/awesome-telegram-plugins/CuteMessages/cutemessagesenhanced.plugin`
+  (version `1.8.0`, SHA-256
+  `c2f2b6f1d05c9e8cd57a9db14217bb0fdd1199fdc7d0e9a1fa42d6f9361e914f`):
+  static metadata/import inspection passed. It imports `org.telegram`,
+  `com.exteragram`, `java.util`, Telegram `TLRPC`, plugin UI controllers,
+  Android utilities, and client utilities. Runtime was not run because these
+  contracts are not available in AyuGram Desktop.
+
+These probes establish package/metadata compatibility only. They do not prove
+that either public plugin works in the Desktop client.
+
 ## References
 
 - exteraGram SDK introduction: https://plugins.exteragram.app/docs
