@@ -6,6 +6,8 @@
 #include <QtCore/QDebug>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
+#include <QtCore/QFile>
+#include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QPointer>
 #include <QtCore/QSettings>
@@ -77,6 +79,25 @@ void RestoreAtStartup(const QString &workingDirectory) {
 	})) {
 		qWarning() << "Could not queue plugin restore";
 	}
+}
+
+bool HasEnabledPlugins(const QString &workingDirectory) {
+	auto file = QFile(RegistryPath(workingDirectory));
+	if (!file.exists()) return false;
+	if (!file.open(QIODevice::ReadOnly)) return true;
+	QJsonParseError error;
+	const auto doc = QJsonDocument::fromJson(file.readAll(), &error);
+	if (error.error != QJsonParseError::NoError || !doc.isObject()) return true;
+	const auto root = doc.object();
+	if (root.value(QStringLiteral("version")).toInt(-1) != 1
+		|| !root.value(QStringLiteral("plugins")).isObject()) return true;
+	const auto entries = root.value(QStringLiteral("plugins")).toObject();
+	for (auto it = entries.begin(); it != entries.end(); ++it) {
+		if (!it.value().isObject()) return true;
+		const auto enabled = it.value().toObject().value(QStringLiteral("enabled"));
+		if (!enabled.isBool() || enabled.toBool()) return true;
+	}
+	return false;
 }
 
 } // namespace Ayu::Plugins

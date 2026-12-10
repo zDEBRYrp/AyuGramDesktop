@@ -74,7 +74,8 @@ bool Worker::request(QJsonObject message, Callback callback, int timeoutMs) {
 	_pending.emplace(id, std::move(callback));
 	if (_process.write(bytes) != bytes.size()) {
 		abort(QStringLiteral("Could not write to plugin worker"));
-		return false;
+		// abort() delivered the callback; a true return means it was consumed.
+		return true;
 	}
 	QTimer::singleShot(timeoutMs, this, [this, id] {
 		if (_pending.find(id) != _pending.end()) {

@@ -12,5 +12,8 @@ Manager *Instance();
 bool EnsureStarted(const QString &workingDirectory, bool *started = nullptr);
 // Restores existing enabled plugins at app startup without creating a registry.
 void RestoreAtStartup(const QString &workingDirectory);
+// True if a configured plugin should handle outgoing messages. Invalid
+// registry data is treated as enabled to avoid silently bypassing plugins.
+bool HasEnabledPlugins(const QString &workingDirectory);
 
 } // namespace Ayu::Plugins
