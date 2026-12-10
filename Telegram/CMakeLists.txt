@@ -146,6 +146,8 @@ if (WIN32)
 endif()
 
 set(ayugram_files
+        ayu/plugins/plugin_worker.cpp
+        ayu/plugins/plugin_worker.h
         ayu/ayu_worker.cpp
         ayu/ayu_worker.h
         ayu/ayu_url_handlers.cpp
