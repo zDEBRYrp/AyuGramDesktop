@@ -51,6 +51,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/tabbed_section.h"
 #include "chat_helpers/tabbed_selector.h"
 #include "core/application.h"
+#include "ayu/plugins/plugin_manager.h"
+#include "ayu/plugins/plugin_service.h"
 #include "core/click_handler_types.h"
 #include "core/core_settings.h"
 #include "core/file_utilities.h"
@@ -155,6 +157,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/session/send_as_peers.h"
 #include "main/main_app_config.h"
+#include "main/main_account.h"
+#include "main/main_domain.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
 #include "media/audio/media_audio.h"
@@ -6405,7 +6409,72 @@ void HistoryWidget::sendTextWithTags(
 		bool useWebPageDraft,
 		Api::SendOptions options,
 		Fn<void()> done,
-		bool fromField) {
+		bool fromField,
+		bool pluginProcessed) {
+	if (fromField && !pluginProcessed && Ayu::Plugins::HasEnabledPlugins(cWorkingDir())) {
+		if (_pluginSendPending) return;
+		const auto manager = Ayu::Plugins::Instance();
+		auto accountIndex = -1;
+		for (const auto &entry : session().account().domain().accounts()) {
+			if (entry.account.get() == &session().account()) {
+				accountIndex = entry.index;
+				break;
+			}
+		}
+		if (!manager->active() || accountIndex < 0) {
+			controller()->showToast(u"Плагины недоступны. Текст сохранён в поле."_q);
+			return;
+		}
+		const auto draft = _field->getTextWithTags();
+		const auto reply = replyTo();
+		const auto suggest = suggestOptions();
+		const auto sendAs = _sendAs
+			? _history->session().sendAsPeers().resolveChosen(_history->peer).get()
+			: nullptr;
+		const auto composeOpen = isComposeBoxOpen();
+		const auto preview = (useWebPageDraft && _preview)
+			? std::make_optional(_preview->draft())
+			: std::optional<Data::WebPageDraft>();
+		const auto history = _history;
+		_pluginSendPending = true;
+		const auto accepted = manager->sendMessage(accountIndex, textWithTags.text,
+			crl::guard(this, [=](QJsonObject response) mutable {
+				_pluginSendPending = false;
+				if (!response.value(QStringLiteral("ok")).toBool()) {
+					controller()->showToast(u"Ошибка плагина. Текст сохранён в поле."_q);
+					return;
+				}
+				const auto result = response.value(QStringLiteral("result")).toObject();
+				if (!result.value(QStringLiteral("cancelled")).isBool()
+					|| !result.value(QStringLiteral("message")).isString()) {
+					controller()->showToast(u"Неверный ответ плагина. Текст сохранён в поле."_q);
+					return;
+				}
+				if (result.value(QStringLiteral("cancelled")).toBool()) return;
+				const auto currentPreview = (useWebPageDraft && _preview)
+					? std::make_optional(_preview->draft())
+					: std::optional<Data::WebPageDraft>();
+				if (_history != history || _field->getTextWithTags() != draft
+					|| replyTo() != reply || suggestOptions() != suggest
+					|| (_sendAs ? _history->session().sendAsPeers().resolveChosen(_history->peer).get() : nullptr) != sendAs
+					|| isComposeBoxOpen() != composeOpen || currentPreview != preview) {
+					controller()->showToast(u"Черновик изменился. Нажмите отправку ещё раз."_q);
+					return;
+				}
+				const auto resultText = result.value(QStringLiteral("message")).toString();
+				if (resultText != textWithTags.text && !textWithTags.tags.empty()) {
+					controller()->showToast(u"Плагин изменил текст с форматированием. Текст сохранён в поле."_q);
+					return;
+				}
+				textWithTags.text = resultText;
+				sendTextWithTags(textWithTags, useWebPageDraft, options, done, true, true);
+			}));
+		if (!accepted) {
+			_pluginSendPending = false;
+			controller()->showToast(u"Не удалось связаться с плагинами. Текст сохранён в поле."_q);
+		}
+		return;
+	}
 	if (!options.scheduled) {
 		_cornerButtons.clearReplyReturns();
 	}
@@ -6425,7 +6494,7 @@ void HistoryWidget::sendTextWithTags(
 	const auto withPaymentApproved = [=](int approved) {
 		auto copy = options;
 		copy.starsApproved = approved;
-		sendTextWithTags(textWithTags, useWebPageDraft, copy, done);
+		sendTextWithTags(textWithTags, useWebPageDraft, copy, done, fromField, pluginProcessed);
 	};
 	if (showSendMessageError(
 			message.textWithTags,

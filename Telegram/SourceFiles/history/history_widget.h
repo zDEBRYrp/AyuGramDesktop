@@ -474,7 +474,8 @@ private:
 		bool useWebPageDraft,
 		Api::SendOptions options,
 		Fn<void()> done,
-		bool fromField = false);
+		bool fromField = false,
+		bool pluginProcessed = false);
 	void sendRichDraft(
 		std::shared_ptr<const Iv::RichPage> page,
 		Api::SendOptions options);
@@ -1070,6 +1071,7 @@ private:
 
 	bool _sponsoredMessagesStateKnown = false;
 	bool _justMarkingAsRead = false;
+	bool _pluginSendPending = false;
 	ChatHelpers::RichPasteOfferThrottle _richPasteOfferThrottle;
 
 	object_ptr<Ui::PlainShadow> _topShadow;
