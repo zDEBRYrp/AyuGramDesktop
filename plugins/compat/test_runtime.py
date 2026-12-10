@@ -62,6 +62,28 @@ class Second(BasePlugin):
         self.runtime.load(first)
         self.assertEqual(self.runtime.send_message(5, "x")["message"], "x1")
 
+    def test_default_strategy_preserves_upstream_in_place_mutation(self):
+        path = self.plugin("default_mutation", '''
+class DefaultMutation(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        params.message = params.message.upper()
+        return HookResult()
+''')
+        self.runtime.load(path)
+        self.assertEqual(self.runtime.send_message(0, "hello")["message"], "HELLO")
+
+    def test_modify_strategy_uses_mutated_params_when_result_params_is_omitted(self):
+        path = self.plugin("modify_mutation", '''
+class ModifyMutation(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        params.message += "!"
+        return HookResult(strategy=HookStrategy.MODIFY)
+''')
+        self.runtime.load(path)
+        self.assertEqual(self.runtime.send_message(0, "hello")["message"], "hello!")
+
     def test_cancel_and_invalid_hook(self):
         path = self.plugin("cancel", '''
 class Cancel(BasePlugin):
@@ -108,7 +130,7 @@ class Plugin(BasePlugin):
         self.assertEqual(inspection.metadata["description"], "Uses upstream exteraGram metadata")
         self.assertEqual(inspection.metadata["sdk_version"], ">=1.4.6.5")
         self.assertEqual(self.runtime.settings("sdk_plugin")[0]["type"], "edit_text")
-        self.assertEqual(self.runtime.send_message(0, "x")["message"], "x")
+        self.assertEqual(self.runtime.send_message(0, "x")["message"], "xready")
         self.assertEqual(self.runtime._plugins["sdk_plugin"][0].get_setting("value"), "ready")
 
     def test_plugin_local_import_and_cleanup(self):

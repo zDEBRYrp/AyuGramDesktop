@@ -282,7 +282,8 @@ class PluginRuntime:
             reverse=True,
         )
         for plugin in hooks:
-            # Give each callback its own value: DEFAULT must not mutate the message.
+            # exteraGram passes the current params object directly to each hook;
+            # in-place mutations therefore remain visible for DEFAULT too.
             proposed = MessageParams(params.message)
             with _plugin_scope(plugin):
                 result = plugin.on_send_message_hook(account, proposed)
@@ -291,11 +292,16 @@ class PluginRuntime:
             if result.strategy is HookStrategy.CANCEL:
                 return {"cancelled": True, "message": params.message}
             if result.strategy in (HookStrategy.MODIFY, HookStrategy.MODIFY_FINAL):
-                if not isinstance(getattr(result.params, "message", None), str):
+                replacement = result.params
+                if replacement is None:
+                    replacement = proposed
+                if not isinstance(getattr(replacement, "message", None), str):
                     raise TypeError(f"Plugin {plugin.id!r} returned invalid message parameters")
-                params = MessageParams(result.params.message)
+                params = MessageParams(replacement.message)
                 if result.strategy is HookStrategy.MODIFY_FINAL:
                     break
+            else:
+                params = proposed
         return {"cancelled": False, "message": params.message}
 
     def close(self):
