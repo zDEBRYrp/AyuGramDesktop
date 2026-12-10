@@ -1,0 +1,29 @@
+#pragma once
+
+#include "ayu/plugins/plugin_worker.h"
+
+namespace Ayu::Plugins {
+
+// Owns the worker and exposes the operations needed by the settings screen.
+class Manager final : public QObject {
+public:
+	using Callback = Worker::Callback;
+	explicit Manager(QObject *parent = nullptr);
+
+	bool start(const QString &python, const QString &workerScript, const QString &registryPath);
+	bool inspect(const QString &filePath, Callback callback);
+	bool registerPlugin(const QString &filePath, Callback callback);
+	bool enable(const QString &id, Callback callback);
+	bool disable(const QString &id, Callback callback);
+	bool list(Callback callback);
+	bool restore(Callback callback);
+	bool settings(const QString &id, Callback callback);
+	bool setSetting(const QString &id, const QString &key, QJsonValue value, Callback callback);
+	bool sendMessage(int account, const QString &text, Callback callback);
+	void stop();
+
+private:
+	Worker _worker;
+};
+
+} // namespace Ayu::Plugins

@@ -1,0 +1,61 @@
+#include "ayu/plugins/plugin_manager.h"
+
+#include <QtCore/QFileInfo>
+
+#include <utility>
+
+namespace Ayu::Plugins {
+
+Manager::Manager(QObject *parent) : QObject(parent) {
+}
+
+bool Manager::start(const QString &python, const QString &workerScript, const QString &registryPath) {
+	if (!QFileInfo::exists(python) || !QFileInfo::exists(workerScript)) {
+		return false;
+	}
+	return _worker.start(python, workerScript, registryPath);
+}
+
+bool Manager::inspect(const QString &filePath, Callback callback) {
+	return _worker.request({{"op", "inspect"}, {"path", filePath}}, std::move(callback));
+}
+
+bool Manager::registerPlugin(const QString &filePath, Callback callback) {
+	return _worker.request({{"op", "register"}, {"path", filePath}}, std::move(callback));
+}
+
+bool Manager::enable(const QString &id, Callback callback) {
+	return _worker.request({{"op", "enable"}, {"id", id}}, std::move(callback), 20000);
+}
+
+bool Manager::disable(const QString &id, Callback callback) {
+	return _worker.request({{"op", "disable"}, {"id", id}}, std::move(callback));
+}
+
+bool Manager::list(Callback callback) {
+	return _worker.request({{"op", "list"}}, std::move(callback));
+}
+
+bool Manager::restore(Callback callback) {
+	return _worker.request({{"op", "restore"}}, std::move(callback), 30000);
+}
+
+bool Manager::settings(const QString &id, Callback callback) {
+	return _worker.request({{"op", "settings"}, {"id", id}}, std::move(callback));
+}
+
+bool Manager::setSetting(const QString &id, const QString &key, QJsonValue value, Callback callback) {
+	return _worker.request({{"op", "save_setting"}, {"id", id}, {"key", key},
+		{"value", std::move(value)}}, std::move(callback));
+}
+
+bool Manager::sendMessage(int account, const QString &text, Callback callback) {
+	return _worker.request({{"op", "send_message"}, {"account", account},
+		{"message", text}}, std::move(callback), 1000);
+}
+
+void Manager::stop() {
+	_worker.stop();
+}
+
+} // namespace Ayu::Plugins

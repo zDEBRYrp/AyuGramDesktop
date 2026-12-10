@@ -93,6 +93,25 @@ include(cmake/test_wallet_phrase_shares.cmake)
 
 set_target_properties(Telegram PROPERTIES AUTOMOC ON)
 
+# Keep the Python compatibility worker with the application build. Plugins
+# themselves and the registry remain in the user's data directory.
+set(ayu_plugin_worker_dir "${CMAKE_CURRENT_SOURCE_DIR}/../plugins/compat")
+add_custom_command(TARGET Telegram POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:Telegram>/modules/plugins/compat/ui"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${ayu_plugin_worker_dir}/base_plugin.py"
+        "${ayu_plugin_worker_dir}/metadata.py"
+        "${ayu_plugin_worker_dir}/registry.py"
+        "${ayu_plugin_worker_dir}/runtime.py"
+        "${ayu_plugin_worker_dir}/worker.py"
+        "$<TARGET_FILE_DIR:Telegram>/modules/plugins/compat"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${ayu_plugin_worker_dir}/ui/__init__.py"
+        "${ayu_plugin_worker_dir}/ui/settings.py"
+        "$<TARGET_FILE_DIR:Telegram>/modules/plugins/compat/ui"
+    VERBATIM
+)
+
 target_link_libraries(Telegram
 PRIVATE
     tdesktop::lib_fido2
@@ -146,6 +165,8 @@ if (WIN32)
 endif()
 
 set(ayugram_files
+        ayu/plugins/plugin_manager.cpp
+        ayu/plugins/plugin_manager.h
         ayu/plugins/plugin_worker.cpp
         ayu/plugins/plugin_worker.h
         ayu/ayu_worker.cpp
