@@ -498,18 +498,14 @@ void loadPhotoSync(
 }
 
 void sendMessageSync(not_null<Main::Session*> session, Api::MessageToSend &&message) {
-	const auto action = message.action;
-	crl::on_main([=, message = std::move(message)]() mutable
-	{
-		// we cannot send events to objects
-		// owned by a different thread
-		// because sendMessage updates UI too
-
-		session->api().sendMessage(std::move(message));
+	auto latch = std::make_shared<TimedCountDownLatch>(1);
+	crl::on_main([=, message = std::move(message)]() mutable {
+		session->api().sendMessage(
+			std::move(message),
+			std::nullopt,
+			[latch](bool) { latch->countDown(); });
 	});
-
-
-	waitForMsgSync(session, action);
+	latch->await(std::chrono::minutes(5));
 }
 
 void waitForMsgSync(not_null<Main::Session*> session, const Api::SendAction &action) {

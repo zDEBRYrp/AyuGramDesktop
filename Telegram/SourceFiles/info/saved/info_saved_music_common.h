@@ -9,13 +9,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 class PeerData;
 
-namespace Ui {
-class VerticalLayout;
-} // namespace Ui
-
-namespace Info {
-class Controller;
-} // namespace Info
+namespace Ui { class VerticalLayout; }
+namespace Info { class Controller; }
 
 namespace Info::Saved {
 
