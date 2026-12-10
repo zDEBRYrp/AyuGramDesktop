@@ -1,0 +1,2016 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 67b871b..e887200 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -331,6 +331,7 @@ PRIVATE
+     ui/integration.h
+     ui/main_queue_processor.cpp
+     ui/main_queue_processor.h
++    ui/painter.cpp
+     ui/painter.h
+     ui/ph.cpp
+     ui/ph.h
+diff --git a/ui/effects/cross_animation.h b/ui/effects/cross_animation.h
+index e0ca4c4..7d8531d 100644
+--- a/ui/effects/cross_animation.h
++++ b/ui/effects/cross_animation.h
+@@ -8,7 +8,7 @@
+ 
+ #include "styles/style_widgets.h"
+ 
+-class Painter;
++class QPainter;
+ 
+ namespace Ui {
+ 
+diff --git a/ui/effects/fade_animation.cpp b/ui/effects/fade_animation.cpp
+index e08eb4d..302beb1 100644
+--- a/ui/effects/fade_animation.cpp
++++ b/ui/effects/fade_animation.cpp
+@@ -101,7 +101,7 @@ QPixmap FadeAnimation::grabContent() {
+ 		result.setDevicePixelRatio(pixelRatio);
+ 		result.fill(Qt::transparent);
+ 		{
+-			Painter p(&result);
++			auto p = QPainter(&result);
+ 			p.drawPixmap((kWideScale - 1) / 2 * _size.width(), (kWideScale - 1) / 2 * _size.height(), widgetContent);
+ 		}
+ 		return PixmapFromImage(std::move(result));
+diff --git a/ui/effects/numbers_animation.cpp b/ui/effects/numbers_animation.cpp
+index c7db44c..6216605 100644
+--- a/ui/effects/numbers_animation.cpp
++++ b/ui/effects/numbers_animation.cpp
+@@ -244,7 +244,7 @@ void LabelWithNumbers::finishAnimating() {
+ }
+ 
+ void LabelWithNumbers::paintEvent(QPaintEvent *e) {
+-	Painter p(this);
++	auto p = QPainter(this);
+ 
+ 	const auto beforeWidth = _beforeWidthAnimation.value(_beforeWidth);
+ 
+@@ -255,7 +255,7 @@ void LabelWithNumbers::paintEvent(QPaintEvent *e) {
+ 	const auto outerWidth = width();
+ 
+ 	p.setClipRect(0, 0, left + beforeWidth, height());
+-	p.drawTextLeft(left, _textTop, outerWidth, _before, _beforeWidth);
++	Ui::DrawTextLeft(p, left, _textTop, outerWidth, _before, _beforeWidth);
+ 	left += beforeWidth;
+ 	p.setClipping(false);
+ 
+@@ -267,7 +267,7 @@ void LabelWithNumbers::paintEvent(QPaintEvent *e) {
+ 		? _st.style.font->elided(_after, availableWidth)
+ 		: _after;
+ 	const auto textWidth = (availableWidth < _afterWidth) ? -1 : _afterWidth;
+-	p.drawTextLeft(left, _textTop, outerWidth, text, textWidth);
++	Ui::DrawTextLeft(p, left, _textTop, outerWidth, text, textWidth);
+ }
+ 
+ } // namespace Ui
+diff --git a/ui/effects/ripple_animation.cpp b/ui/effects/ripple_animation.cpp
+index 06936ec..ccf9383 100644
+--- a/ui/effects/ripple_animation.cpp
++++ b/ui/effects/ripple_animation.cpp
+@@ -255,7 +255,7 @@ QImage RippleAnimation::MaskByDrawer(
+ 	result.setDevicePixelRatio(style::DevicePixelRatio());
+ 	result.fill(filled ? QColor(255, 255, 255) : Qt::transparent);
+ 	if (drawer) {
+-		Painter p(&result);
++		auto p = QPainter(&result);
+ 		PainterHighQualityEnabler hq(p);
+ 
+ 		p.setPen(Qt::NoPen);
+diff --git a/ui/effects/round_area_with_shadow.cpp b/ui/effects/round_area_with_shadow.cpp
+index f1bf71a..c1aca2f 100644
+--- a/ui/effects/round_area_with_shadow.cpp
++++ b/ui/effects/round_area_with_shadow.cpp
+@@ -178,7 +178,7 @@ ImageSubrect RoundAreaWithShadow::validateOverlayShadow(
+ 
+ 	_overlayShadowScaled = Images::Blur(std::move(_overlayShadowScaled));
+ 
+-	auto q = Painter(result.image);
++	auto q = QPainter(result.image);
+ 	if (result.image != &_overlayShadowScaled) {
+ 		q.setCompositionMode(QPainter::CompositionMode_Source);
+ 		q.drawImage(
+diff --git a/ui/gl/gl_surface.cpp b/ui/gl/gl_surface.cpp
+index ac87225..8e45541 100644
+--- a/ui/gl/gl_surface.cpp
++++ b/ui/gl/gl_surface.cpp
+@@ -8,8 +8,8 @@
+ 
+ #include "ui/rhi/rhi_surface.h"
+ #include "ui/rp_widget.h"
+-#include "ui/painter.h"
+ 
++#include <QtGui/QPainter>
+ #include <QtCore/QCoreApplication>
+ #include <QtGui/QtEvents>
+ #include <QtGui/QOpenGLContext>
+@@ -33,14 +33,11 @@ private:
+ 	void initializeGL() override;
+ 	void resizeEvent(QResizeEvent *e) override;
+ 	void resizeGL(int w, int h) override;
+-	void paintEvent(QPaintEvent *e) override;
+ 	void paintGL() override;
+-	bool eventHook(QEvent *e) override;
+ 	void callDeInit();
+ 
+ 	const std::unique_ptr<Renderer> _renderer;
+ 	QMetaObject::Connection _connection;
+-	QSize _deviceSize;
+ 
+ };
+ 
+@@ -87,17 +84,9 @@ void SurfaceOpenGL::resizeEvent(QResizeEvent *e) {
+ }
+ 
+ void SurfaceOpenGL::resizeGL(int w, int h) {
+-	_deviceSize = QSize(w, h) * devicePixelRatio();
+ 	_renderer->resize(this, *context()->functions(), w, h);
+ }
+ 
+-void SurfaceOpenGL::paintEvent(QPaintEvent *e) {
+-	if (_deviceSize != size() * devicePixelRatio()) {
+-		QCoreApplication::postEvent(this, new QResizeEvent(size(), size()));
+-	}
+-	QOpenGLWidget::paintEvent(e);
+-}
+-
+ void SurfaceOpenGL::paintGL() {
+ 	if (!updatesEnabled() || size().isEmpty() || !isValid()) {
+ 		return;
+@@ -111,14 +100,6 @@ void SurfaceOpenGL::paintGL() {
+ 	_renderer->paint(this, *f);
+ }
+ 
+-bool SurfaceOpenGL::eventHook(QEvent *e) {
+-	const auto result = RpWidgetBase::eventHook(e);
+-	if (e->type() == QEvent::ScreenChangeInternal) {
+-		_deviceSize = size() * devicePixelRatio();
+-	}
+-	return result;
+-}
+-
+ void SurfaceOpenGL::callDeInit() {
+ 	if (!_connection) {
+ 		return;
+@@ -140,7 +121,7 @@ SurfaceRaster::SurfaceRaster(
+ }
+ 
+ void SurfaceRaster::paintEvent(QPaintEvent *e) {
+-	auto p = Painter(this);
++	auto p = QPainter(this);
+ 	_renderer->paintFallback(p, e->region(), Backend::Raster);
+ }
+ 
+@@ -149,7 +130,7 @@ void SurfaceRaster::paintEvent(QPaintEvent *e) {
+ void Renderer::paint(
+ 		not_null<QOpenGLWidget*> widget,
+ 		QOpenGLFunctions &f) {
+-	auto p = Painter(widget.get());
++	auto p = QPainter(widget.get());
+ 	paintFallback(p, widget->rect(), Backend::OpenGL);
+ }
+ 
+diff --git a/ui/gl/gl_surface.h b/ui/gl/gl_surface.h
+index 588120a..9fab018 100644
+--- a/ui/gl/gl_surface.h
++++ b/ui/gl/gl_surface.h
+@@ -10,7 +10,7 @@
+ 
+ #include <QtGui/QOpenGLFunctions>
+ 
+-class Painter;
++class QPainter;
+ class QOpenGLWidget;
+ 
+ namespace Ui {
+@@ -43,12 +43,13 @@ public:
+ 	}
+ 
+ 	virtual void paintFallback(
+-		Painter &p,
++		QPainter &p,
+ 		const QRegion &clip,
+ 		Backend backend) {
+ 	}
+ 
+ 	virtual ~Renderer() = default;
++
+ };
+ 
+ struct ChosenRenderer {
+diff --git a/ui/layers/box_content.cpp b/ui/layers/box_content.cpp
+index b255ca0..3d85544 100644
+--- a/ui/layers/box_content.cpp
++++ b/ui/layers/box_content.cpp
+@@ -13,12 +13,13 @@
+ #include "ui/wrap/fade_wrap.h"
+ #include "ui/text/text_utilities.h"
+ #include "ui/rect_part.h"
+-#include "ui/painter.h"
+ #include "ui/ui_utility.h"
+ #include "base/timer.h"
+ #include "styles/style_layers.h"
+ #include "styles/palette.h"
+ 
++#include <QtGui/QPainter>
++
+ namespace Ui {
+ namespace {
+ 
+@@ -448,7 +449,7 @@ object_ptr<RpWidget> BoxContent::doTakeInnerWidget() {
+ }
+ 
+ void BoxContent::paintEvent(QPaintEvent *e) {
+-	Painter p(this);
++	auto p = QPainter(this);
+ 
+ 	if (testAttribute(Qt::WA_OpaquePaintEvent)) {
+ 		const auto &color = getDelegate()->style().bg;
+diff --git a/ui/layers/box_layer_widget.cpp b/ui/layers/box_layer_widget.cpp
+index bec3661..eabbe57 100644
+--- a/ui/layers/box_layer_widget.cpp
++++ b/ui/layers/box_layer_widget.cpp
+@@ -139,7 +139,7 @@ QRect BoxLayerWidget::loadingRect() const {
+ }
+ 
+ void BoxLayerWidget::paintEvent(QPaintEvent *e) {
+-	Painter p(this);
++	auto p = QPainter(this);
+ 
+ 	const auto clip = e->rect();
+ 	const auto paintTopRounded = !(_customCornersFilling & RectPart::FullTop)
+@@ -174,12 +174,17 @@ void BoxLayerWidget::paintEvent(QPaintEvent *e) {
+ 	}
+ }
+ 
+-void BoxLayerWidget::paintAdditionalTitle(Painter &p) {
++void BoxLayerWidget::paintAdditionalTitle(QPainter &p) {
+ 	p.setFont(st::boxTitleAdditionalFont);
+ 	p.setPen(st().titleAdditionalFg);
+-	p.drawTextLeft(
+-		_titleLeft + (_title ? _title->width() : 0) + st::boxTitleAdditionalSkip,
+-		_titleTop + st::boxTitleFont->ascent - st::boxTitleAdditionalFont->ascent,
++	Ui::DrawTextLeft(
++		p,
++		_titleLeft
++			+ (_title ? _title->width() : 0)
++			+ st::boxTitleAdditionalSkip,
++		_titleTop
++			+ st::boxTitleFont->ascent
++			- st::boxTitleAdditionalFont->ascent,
+ 		width(),
+ 		_additionalTitle.current());
+ }
+diff --git a/ui/layers/box_layer_widget.h b/ui/layers/box_layer_widget.h
+index 00a3455..39c1935 100644
+--- a/ui/layers/box_layer_widget.h
++++ b/ui/layers/box_layer_widget.h
+@@ -13,7 +13,7 @@
+ #include "ui/round_rect.h"
+ #include "ui/rp_widget.h"
+ 
+-class Painter;
++class QPainter;
+ struct TextWithEntities;
+ 
+ namespace anim {
+@@ -115,7 +115,7 @@ protected:
+ private:
+ 	struct LoadingProgress;
+ 
+-	void paintAdditionalTitle(Painter &p);
++	void paintAdditionalTitle(QPainter &p);
+ 	void updateTitlePosition();
+ 
+ 	[[nodiscard]] const style::Box &st() const;
+diff --git a/ui/layers/layer_widget.cpp b/ui/layers/layer_widget.cpp
+index f8b1aa6..851ef86 100644
+--- a/ui/layers/layer_widget.cpp
++++ b/ui/layers/layer_widget.cpp
+@@ -230,7 +230,7 @@ void LayerStackWidget::BackgroundWidget::setLayerBoxes(const QRect &specialLayer
+ }
+ 
+ void LayerStackWidget::BackgroundWidget::paintEvent(QPaintEvent *e) {
+-	Painter p(this);
++	auto p = QPainter(this);
+ 
+ 	_inPaintEvent = true;
+ 	auto guard = gsl::finally([this] {
+@@ -315,7 +315,12 @@ void LayerStackWidget::BackgroundWidget::paintEvent(QPaintEvent *e) {
+ 		p.setOpacity(specialLayerOpacity);
+ 		auto cacheLeft = specialLayerBox.x() - st::boxRoundShadow.extend.left();
+ 		auto cacheTop = specialLayerBox.y() - (specialLayerBox.y() > 0 ? st::boxRoundShadow.extend.top() : 0);
+-		p.drawPixmapLeft(cacheLeft, cacheTop, width(), _specialLayerCache);
++		Ui::DrawPixmapLeft(
++			p,
++			cacheLeft,
++			cacheTop,
++			width(),
++			_specialLayerCache);
+ 	}
+ 	if (!layerBox.isEmpty()) {
+ 		if (!_specialLayerCache.isNull()) {
+@@ -329,14 +334,24 @@ void LayerStackWidget::BackgroundWidget::paintEvent(QPaintEvent *e) {
+ 	}
+ 	if (!_layerCache.isNull() && layerOpacity > 0) {
+ 		p.setOpacity(layerOpacity);
+-		p.drawPixmapLeft(layerBox.topLeft() - QPoint(st::boxRoundShadow.extend.left(), st::boxRoundShadow.extend.top()), width(), _layerCache);
++		const auto &extend = st::boxRoundShadow.extend;
++		Ui::DrawPixmapLeft(
++			p,
++			layerBox.topLeft() - QPoint(extend.left(), extend.top()),
++			width(),
++			_layerCache);
+ 	}
+ 	if (!_mainMenuCache.isNull() && mainMenuRight > 0) {
+ 		p.setOpacity(1.);
+ 		auto shownWidth = mainMenuRight + st::boxRoundShadow.extend.right();
+ 		auto sourceWidth = shownWidth * style::DevicePixelRatio();
+ 		auto sourceRect = style::rtlrect(_mainMenuCache.width() - sourceWidth, 0, sourceWidth, _mainMenuCache.height(), _mainMenuCache.width());
+-		p.drawPixmapLeft(0, 0, shownWidth, height(), width(), _mainMenuCache, sourceRect);
++		Ui::DrawPixmapLeft(
++			p,
++			QRect(0, 0, shownWidth, height()),
++			width(),
++			_mainMenuCache,
++			sourceRect);
+ 	}
+ 	if (!_repaintIssued && !_a_shown.animating()) {
+ 		_repaintIssued = true;
+diff --git a/ui/paint/arcs.h b/ui/paint/arcs.h
+index 27d98bd..8607b98 100644
+--- a/ui/paint/arcs.h
++++ b/ui/paint/arcs.h
+@@ -8,7 +8,7 @@
+ 
+ #include "styles/style_widgets.h"
+ 
+-class Painter;
++class QPainter;
+ 
+ namespace Ui::Paint {
+ 
+diff --git a/ui/paint/blob.cpp b/ui/paint/blob.cpp
+index 42002e7..2692662 100644
+--- a/ui/paint/blob.cpp
++++ b/ui/paint/blob.cpp
+@@ -7,8 +7,8 @@
+ #include "ui/paint/blob.h"
+ 
+ #include "base/random.h"
+-#include "ui/painter.h"
+ 
++#include <QtGui/QPainter>
+ #include <QtGui/QPainterPath>
+ #include <QtCore/QtMath>
+ 
+diff --git a/ui/paint/blob.h b/ui/paint/blob.h
+index 96201d3..f844535 100644
+--- a/ui/paint/blob.h
++++ b/ui/paint/blob.h
+@@ -6,7 +6,7 @@
+ //
+ #pragma once
+ 
+-class Painter;
++class QPainter;
+ 
+ namespace Ui::Paint {
+ 
+diff --git a/ui/paint/blobs.cpp b/ui/paint/blobs.cpp
+index 8d01890..2a4934d 100644
+--- a/ui/paint/blobs.cpp
++++ b/ui/paint/blobs.cpp
+@@ -6,7 +6,7 @@
+ //
+ #include "ui/paint/blobs.h"
+ 
+-#include "ui/painter.h"
++#include <QtGui/QPainter>
+ 
+ namespace Ui::Paint {
+ 
+diff --git a/ui/paint/blobs.h b/ui/paint/blobs.h
+index 83cd626..bc5f21e 100644
+--- a/ui/paint/blobs.h
++++ b/ui/paint/blobs.h
+@@ -9,7 +9,7 @@
+ #include "ui/effects/animation_value.h"
+ #include "ui/paint/blob.h"
+ 
+-class Painter;
++class QPainter;
+ 
+ namespace Ui::Paint {
+ 
+diff --git a/ui/painter.cpp b/ui/painter.cpp
+new file mode 100644
+index 0000000..3c61cfb
+--- /dev/null
++++ b/ui/painter.cpp
+@@ -0,0 +1,107 @@
++// This file is part of Desktop App Toolkit,
++// a set of libraries for developing nice desktop applications.
++//
++// For license and copyright information please follow this link:
++// https://github.com/desktop-app/legal/blob/master/LEGAL
++//
++#include "ui/painter.h"
++
++#include "ui/style/style_core_direction.h"
++#include "ui/style/style_core_font.h"
++
++#include <QtGui/QPixmap>
++
++namespace Ui {
++namespace {
++
++void DrawText(
++		QPainter &p,
++		int x,
++		int y,
++		int outerWidth,
++		const QString &text,
++		int textWidth,
++		bool fromRight) {
++	const auto metrics = p.fontMetrics();
++	if (fromRight) {
++		if (textWidth < 0) {
++			textWidth = metrics.horizontalAdvance(text);
++		}
++		x = outerWidth - x - textWidth;
++	}
++	const auto adjusted = style::FindAdjustResult(p.font());
++	const auto ascent = adjusted ? adjusted->iascent : metrics.ascent();
++	p.drawText(x, y + ascent, text);
++}
++
++void DrawPixmap(
++		QPainter &p,
++		int x,
++		int y,
++		int outerWidth,
++		const QPixmap &pixmap,
++		bool fromRight) {
++	if (fromRight) {
++		x = int(outerWidth - x - pixmap.width() / pixmap.devicePixelRatio());
++	}
++	p.drawPixmap(x, y, pixmap);
++}
++
++} // namespace
++
++void DrawTextLeft(
++		QPainter &p,
++		int x,
++		int y,
++		int outerWidth,
++		const QString &text,
++		int textWidth) {
++	DrawText(p, x, y, outerWidth, text, textWidth, style::RightToLeft());
++}
++
++void DrawTextRight(
++		QPainter &p,
++		int x,
++		int y,
++		int outerWidth,
++		const QString &text,
++		int textWidth) {
++	DrawText(p, x, y, outerWidth, text, textWidth, !style::RightToLeft());
++}
++
++void DrawPixmapLeft(
++		QPainter &p,
++		int x,
++		int y,
++		int outerWidth,
++		const QPixmap &pixmap) {
++	DrawPixmap(p, x, y, outerWidth, pixmap, style::RightToLeft());
++}
++
++void DrawPixmapLeft(
++		QPainter &p,
++		QPoint position,
++		int outerWidth,
++		const QPixmap &pixmap) {
++	DrawPixmapLeft(p, position.x(), position.y(), outerWidth, pixmap);
++}
++
++void DrawPixmapLeft(
++		QPainter &p,
++		QRect target,
++		int outerWidth,
++		const QPixmap &pixmap,
++		QRect source) {
++	p.drawPixmap(style::rtlrect(target, outerWidth), pixmap, source);
++}
++
++void DrawPixmapRight(
++		QPainter &p,
++		int x,
++		int y,
++		int outerWidth,
++		const QPixmap &pixmap) {
++	DrawPixmap(p, x, y, outerWidth, pixmap, !style::RightToLeft());
++}
++
++} // namespace Ui
+diff --git a/ui/painter.h b/ui/painter.h
+index f9e630a..2272229 100644
+--- a/ui/painter.h
++++ b/ui/painter.h
+@@ -6,102 +6,51 @@
+ //
+ #pragma once
+ 
+-#include "styles/style_basic.h"
++#include "base/basic_types.h"
+ 
+-#include <QtCore/QPoint>
+ #include <QtGui/QPainter>
+ 
+-namespace Ui::Text {
+-struct SpoilerMess;
+-} // namespace Ui::Text
+-
+-class Painter : public QPainter {
+-public:
+-	explicit Painter(QPaintDevice *device) : QPainter(device) {
+-	}
+-
+-	void drawTextLeft(int x, int y, int outerw, const QString &text, int textWidth = -1) {
+-		QFontMetrics m(fontMetrics());
+-		if (style::RightToLeft() && textWidth < 0) textWidth = m.horizontalAdvance(text);
+-		const auto result = style::FindAdjustResult(font());
+-		const auto ascent = result ? result->iascent : m.ascent();
+-		drawText(style::RightToLeft() ? (outerw - x - textWidth) : x, y + ascent, text);
+-	}
+-	void drawTextRight(int x, int y, int outerw, const QString &text, int textWidth = -1) {
+-		QFontMetrics m(fontMetrics());
+-		if (!style::RightToLeft() && textWidth < 0) textWidth = m.horizontalAdvance(text);
+-		const auto result = style::FindAdjustResult(font());
+-		const auto ascent = result ? result->iascent : m.ascent();
+-		drawText(style::RightToLeft() ? x : (outerw - x - textWidth), y + ascent, text);
+-	}
+-	void drawPixmapLeft(int x, int y, int outerw, const QPixmap &pix, const QRect &from) {
+-		drawPixmap(QPoint(style::RightToLeft() ? (outerw - x - (from.width() / pix.devicePixelRatio())) : x, y), pix, from);
+-	}
+-	void drawPixmapLeft(const QPoint &p, int outerw, const QPixmap &pix, const QRect &from) {
+-		return drawPixmapLeft(p.x(), p.y(), outerw, pix, from);
+-	}
+-	void drawPixmapLeft(int x, int y, int w, int h, int outerw, const QPixmap &pix, const QRect &from) {
+-		drawPixmap(QRect(style::RightToLeft() ? (outerw - x - w) : x, y, w, h), pix, from);
+-	}
+-	void drawPixmapLeft(const QRect &r, int outerw, const QPixmap &pix, const QRect &from) {
+-		return drawPixmapLeft(r.x(), r.y(), r.width(), r.height(), outerw, pix, from);
+-	}
+-	void drawPixmapLeft(int x, int y, int outerw, const QPixmap &pix) {
+-		drawPixmap(QPoint(style::RightToLeft() ? (outerw - x - (pix.width() / pix.devicePixelRatio())) : x, y), pix);
+-	}
+-	void drawPixmapLeft(const QPoint &p, int outerw, const QPixmap &pix) {
+-		return drawPixmapLeft(p.x(), p.y(), outerw, pix);
+-	}
+-	void drawPixmapRight(int x, int y, int outerw, const QPixmap &pix, const QRect &from) {
+-		drawPixmap(QPoint(style::RightToLeft() ? x : (outerw - x - (from.width() / pix.devicePixelRatio())), y), pix, from);
+-	}
+-	void drawPixmapRight(const QPoint &p, int outerw, const QPixmap &pix, const QRect &from) {
+-		return drawPixmapRight(p.x(), p.y(), outerw, pix, from);
+-	}
+-	void drawPixmapRight(int x, int y, int w, int h, int outerw, const QPixmap &pix, const QRect &from) {
+-		drawPixmap(QRect(style::RightToLeft() ? x : (outerw - x - w), y, w, h), pix, from);
+-	}
+-	void drawPixmapRight(const QRect &r, int outerw, const QPixmap &pix, const QRect &from) {
+-		return drawPixmapRight(r.x(), r.y(), r.width(), r.height(), outerw, pix, from);
+-	}
+-	void drawPixmapRight(int x, int y, int outerw, const QPixmap &pix) {
+-		drawPixmap(QPoint(style::RightToLeft() ? x : (outerw - x - (pix.width() / pix.devicePixelRatio())), y), pix);
+-	}
+-	void drawPixmapRight(const QPoint &p, int outerw, const QPixmap &pix) {
+-		return drawPixmapRight(p.x(), p.y(), outerw, pix);
+-	}
+-
+-	void setTextPalette(const style::TextPalette &palette) {
+-		_textPalette = &palette;
+-	}
+-	void restoreTextPalette() {
+-		_textPalette = nullptr;
+-	}
+-	[[nodiscard]] const style::TextPalette &textPalette() const {
+-		return _textPalette ? *_textPalette : st::defaultTextPalette;
+-	}
+-	void setInactive(bool inactive) {
+-		_inactive = inactive;
+-	}
+-	[[nodiscard]] bool inactive() const {
+-		return _inactive;
+-	}
+-	void setTextSpoilerMess(not_null<Ui::Text::SpoilerMess*> mess) {
+-		_spoilerMess = mess;
+-	}
+-	void restoreTextSpoilerMess() {
+-		_spoilerMess = nullptr;
+-	}
+-	[[nodiscard]] Ui::Text::SpoilerMess *textSpoilerMess() const {
+-		return _spoilerMess;
+-	}
+-
+-private:
+-	const style::TextPalette *_textPalette = nullptr;
+-	Ui::Text::SpoilerMess *_spoilerMess = nullptr;
+-	bool _inactive = false;
+-
+-};
++namespace Ui {
++
++void DrawTextLeft(
++	QPainter &p,
++	int x,
++	int y,
++	int outerWidth,
++	const QString &text,
++	int textWidth = -1);
++void DrawTextRight(
++	QPainter &p,
++	int x,
++	int y,
++	int outerWidth,
++	const QString &text,
++	int textWidth = -1);
++void DrawPixmapLeft(
++	QPainter &p,
++	int x,
++	int y,
++	int outerWidth,
++	const QPixmap &pixmap);
++void DrawPixmapLeft(
++	QPainter &p,
++	QPoint position,
++	int outerWidth,
++	const QPixmap &pixmap);
++void DrawPixmapLeft(
++	QPainter &p,
++	QRect target,
++	int outerWidth,
++	const QPixmap &pixmap,
++	QRect source);
++void DrawPixmapRight(
++	QPainter &p,
++	int x,
++	int y,
++	int outerWidth,
++	const QPixmap &pixmap);
++
++} // namespace Ui
+ 
+ class PainterHighQualityEnabler {
+ public:
+diff --git a/ui/platform/mac/ui_window_mac.mm b/ui/platform/mac/ui_window_mac.mm
+index d9f700e..77f4f1d 100644
+--- a/ui/platform/mac/ui_window_mac.mm
++++ b/ui/platform/mac/ui_window_mac.mm
+@@ -22,6 +22,8 @@
+ #include <QOpenGLWidget>
+ #include <Cocoa/Cocoa.h>
+ 
++#include <optional>
++
+ using FullScreenEvent = Ui::Platform::FullScreenEvent;
+ 
+ @interface WindowObserver : NSObject {
+@@ -67,6 +69,28 @@ using FullScreenEvent = Ui::Platform::FullScreenEvent;
+ namespace Ui::Platform {
+ namespace {
+ 
++bool UseManualWindowDrag() {
++	// https://github.com/warpdotdev/warp/issues/16508
++	static const auto enabled = [] {
++		const auto info = [NSProcessInfo processInfo];
++		const auto version = [info operatingSystemVersion];
++		return version.majorVersion == 27 && version.minorVersion == 2;
++	}();
++	return enabled;
++}
++
++void MoveWindowWithMouse(NSWindow *window, NSPoint mouse, NSPoint offset) {
++	auto origin = NSMakePoint(mouse.x - offset.x, mouse.y - offset.y);
++	for (NSScreen *screen in [NSScreen screens]) {
++		if (NSMouseInRect(mouse, [screen frame], NO)) {
++			origin.y = std::min(origin.y,
++				NSMaxY([screen visibleFrame]) - [window frame].size.height);
++			break;
++		}
++	}
++	[window setFrameOrigin:origin];
++}
++
+ class LayerCreationChecker : public QObject {
+ public:
+ 	LayerCreationChecker(NSView * __weak view, Fn<void()> callback)
+@@ -103,10 +127,10 @@ public:
+ 	}
+ 
+ 	bool nativeEventFilter(
+-			const QByteArray &eventType,
++			const QByteArray &,
+ 			void *message,
+-			native_event_filter_result *result) {
+-		if (NSEvent *e = static_cast<NSEvent*>(message)) {
++			native_event_filter_result *) override {
++		if (const auto e = static_cast<NSEvent*>(message)) {
+ 			if ([e type] == NSEventTypeLeftMouseDown) {
+ 				_dragStarted = _checkStartDrag();
+ 			} else if (([e type] == NSEventTypeLeftMouseDragged)
+@@ -127,6 +151,59 @@ private:
+ 
+ };
+ 
++class ManualDragFilter : public QObject, public QAbstractNativeEventFilter {
++public:
++	ManualDragFilter(
++		not_null<QObject*> parent,
++		Fn<bool(NSEvent*)> canStartDrag)
++	: QObject(parent)
++	, _canStartDrag(std::move(canStartDrag)) {
++	}
++
++	bool nativeEventFilter(
++			const QByteArray &,
++			void *message,
++			native_event_filter_result *) override {
++		if (const auto event = static_cast<NSEvent*>(message)) {
++			if ([event type] == NSEventTypeLeftMouseDown) {
++				_manualDragStarted = false;
++				_press.reset(_canStartDrag(event) ? [event retain] : nil);
++			} else if ([event type] == NSEventTypeLeftMouseUp) {
++				_manualDragStarted = false;
++				_press.reset();
++			} else if ([event type] == NSEventTypeLeftMouseDragged
++					&& _press) {
++				return moveDraggedWindow(event);
++			}
++		}
++		return false;
++	}
++
++private:
++	bool moveDraggedWindow(NSEvent *event) {
++		const auto window = [_press.get() window];
++		if (!window || window != [event window]
++			|| ([window styleMask] & NSWindowStyleMaskFullScreen)) {
++			_press.reset();
++			return false;
++		}
++		const auto offset = [_press.get() locationInWindow];
++		const auto mouse = [NSEvent mouseLocation];
++		if (!std::exchange(_manualDragStarted, true)) {
++			[window makeKeyAndOrderFront:window];
++		}
++		MoveWindowWithMouse(window, mouse, offset);
++		return true;
++	}
++
++	std::unique_ptr<NSEvent, decltype([](NSEvent *event) {
++		[event release];
++	})> _press;
++	bool _manualDragStarted = false;
++	Fn<bool(NSEvent*)> _canStartDrag;
++
++};
++
+ } // namespace
+ 
+ class WindowHelper::Private final {
+@@ -138,6 +215,7 @@ public:
+ 	[[nodiscard]] QRect controlsRect() const;
+ 	[[nodiscard]] bool checkNativeMove(void *nswindow) const;
+ 	void activateBeforeNativeMove();
++	[[nodiscard]] std::optional<QPoint> dragStartPoint(NSEvent *event) const;
+ 	void setStaysOnTop(bool enabled);
+ 	void setNativeTitleVisibility(bool visible);
+ 	void reapplyCustomTitle();
+@@ -215,13 +293,17 @@ QRect WindowHelper::Private::controlsRect() const {
+ bool WindowHelper::Private::checkNativeMove(void *nswindow) const {
+ 	revalidateWeakPointers();
+ 	if (_nativeWindow != nswindow
+-		|| ([_nativeWindow styleMask] & NSWindowStyleMaskFullScreen) == NSWindowStyleMaskFullScreen) {
++		|| ([_nativeWindow styleMask] & NSWindowStyleMaskFullScreen)) {
+ 		return false;
+ 	}
+ 	const auto cgReal = [NSEvent mouseLocation];
+ 	const auto real = QPointF(cgReal.x, cgReal.y);
+ 	const auto cgFrame = [_nativeWindow frame];
+-	const auto frame = QRectF(cgFrame.origin.x, cgFrame.origin.y, cgFrame.size.width, cgFrame.size.height);
++	const auto frame = QRectF(
++		cgFrame.origin.x,
++		cgFrame.origin.y,
++		cgFrame.size.width,
++		cgFrame.size.height);
+ 	const auto border = QMarginsF{ 3., 3., 3., 3. };
+ 	return frame.marginsRemoved(border).contains(real);
+ }
+@@ -231,6 +313,27 @@ void WindowHelper::Private::activateBeforeNativeMove() {
+ 	[_nativeWindow makeKeyAndOrderFront:_nativeWindow];
+ }
+ 
++std::optional<QPoint> WindowHelper::Private::dragStartPoint(
++		NSEvent *event) const {
++	revalidateWeakPointers();
++	if (!_nativeView
++		|| !_nativeWindow
++		|| [event window] != _nativeWindow
++		|| ([_nativeWindow styleMask] & NSWindowStyleMaskFullScreen)) {
++		return std::nullopt;
++	}
++	const auto location = [event locationInWindow];
++	const auto frame = [_nativeWindow frame];
++	const auto border = QMarginsF{ 3., 3., 3., 3. };
++	const auto bounds = QRectF(0., 0., frame.size.width, frame.size.height);
++	const auto windowPoint = QPointF(location.x, location.y);
++	if (!bounds.marginsRemoved(border).contains(windowPoint)) {
++		return std::nullopt;
++	}
++	const auto point = [_nativeView convertPoint:location fromView:nil];
++	return QPointF(point.x, point.y).toPoint();
++}
++
+ void WindowHelper::Private::setStaysOnTop(bool enabled) {
+ 	_owner->BasicWindowHelper::setStaysOnTop(enabled);
+ 	resolveWeakPointers();
+@@ -471,21 +574,40 @@ void WindowHelper::setGeometry(QRect rect) {
+ }
+ 
+ void WindowHelper::setupBodyTitleAreaEvents() {
+-	const auto controls = _private->controlsRect();
+-	qApp->installNativeEventFilter(new EventFilter(window(), [=] {
+-		const auto point = body()->mapFromGlobal(QCursor::pos());
+-		return (bodyTitleAreaHit(point) & WindowTitleHitTestFlag::Move);
+-	}, [=](void *nswindow) {
+-		const auto point = body()->mapFromGlobal(QCursor::pos());
+-		if (_private->checkNativeMove(nswindow)
+-			&& !controls.contains(point)
+-			&& (bodyTitleAreaHit(point) & WindowTitleHitTestFlag::Move)) {
+-			_private->activateBeforeNativeMove();
+-			window()->windowHandle()->startSystemMove();
+-			return true;
++	if (!UseManualWindowDrag()) {
++		const auto controls = _private->controlsRect();
++		const auto checkStartDrag = [=] {
++			const auto point = body()->mapFromGlobal(QCursor::pos());
++			return bodyTitleAreaHit(point) & WindowTitleHitTestFlag::Move;
++		};
++		const auto checkPerformDrag = [=](void *nswindow) {
++			const auto point = body()->mapFromGlobal(QCursor::pos());
++			if (_private->checkNativeMove(nswindow)
++				&& !controls.contains(point)
++				&& (bodyTitleAreaHit(point) & WindowTitleHitTestFlag::Move)) {
++				_private->activateBeforeNativeMove();
++				window()->windowHandle()->startSystemMove();
++				return true;
++			}
++			return false;
++		};
++		qApp->installNativeEventFilter(Ui::CreateChild<EventFilter>(
++			window().get(),
++			checkStartDrag,
++			checkPerformDrag));
++		return;
++	}
++	const auto canStartDrag = [=](NSEvent *event) {
++		const auto point = _private->dragStartPoint(event);
++		if (!point || _private->controlsRect().contains(*point)) {
++			return false;
+ 		}
+-		return false;
+-	}));
++		const auto bodyPoint = body()->mapFrom(window().get(), *point);
++		return bool(bodyTitleAreaHit(bodyPoint)
++			& WindowTitleHitTestFlag::Move);
++	};
++	qApp->installNativeEventFilter(
++		Ui::CreateChild<ManualDragFilter>(window().get(), canStartDrag));
+ }
+ 
+ void WindowHelper::close() {
+diff --git a/ui/platform/mac/ui_window_title_mac.mm b/ui/platform/mac/ui_window_title_mac.mm
+index 1e919f5..484ee9d 100644
+--- a/ui/platform/mac/ui_window_title_mac.mm
++++ b/ui/platform/mac/ui_window_title_mac.mm
+@@ -10,7 +10,6 @@
+ #include "ui/platform/ui_platform_window_title.h"
+ #include "ui/widgets/buttons.h"
+ #include "ui/widgets/shadow.h"
+-#include "ui/painter.h"
+ #include "ui/ui_utility.h"
+ #include "base/debug_log.h"
+ #include "styles/style_widgets.h"
+@@ -116,7 +115,7 @@ void TitleWidget::init(int height) {
+ }
+ 
+ void TitleWidget::paintEvent(QPaintEvent *e) {
+-	Painter p(this);
++	auto p = QPainter(this);
+ 
+ 	const auto active = isActiveWindow();
+ 	p.fillRect(rect(), active ? _st->bgActive : _st->bg);
+diff --git a/ui/platform/ui_platform_window.cpp b/ui/platform/ui_platform_window.cpp
+index 46be176..b529d29 100644
+--- a/ui/platform/ui_platform_window.cpp
++++ b/ui/platform/ui_platform_window.cpp
+@@ -410,7 +410,7 @@ void DefaultWindowHelper::init() {
+ 	) | rpl::filter([=] {
+ 		return !hasShadow() && !resizeArea().isNull();
+ 	}) | rpl::on_next([=] {
+-		Painter p(window());
++		auto p = QPainter(window());
+ 		paintBorders(p);
+ 	}, window()->lifetime());
+ 
+@@ -472,7 +472,7 @@ void DefaultWindowHelper::updateRoundingOverlay() {
+ 				radiusSize
+ 			)) || !rect.contains(clip);
+ 	}) | rpl::on_next([=](QRect clip) {
+-		Painter p(_roundingOverlay);
++		auto p = QPainter(_roundingOverlay);
+ 		const auto skip = resizeArea();
+ 		const auto outer = window()->rect();
+ 
+diff --git a/ui/rhi/rhi_surface.cpp b/ui/rhi/rhi_surface.cpp
+index 732ab81..7484d9f 100644
+--- a/ui/rhi/rhi_surface.cpp
++++ b/ui/rhi/rhi_surface.cpp
+@@ -9,7 +9,6 @@
+ #include "ui/rhi/rhi_renderer.h"
+ #include "ui/rp_widget.h"
+ #include "ui/qt_object_factory.h"
+-#include "ui/painter.h"
+ #include "base/debug_log.h"
+ #include "base/platform/base_platform_info.h"
+ 
+diff --git a/ui/rp_widget.cpp b/ui/rp_widget.cpp
+index 485dce3..ddff609 100644
+--- a/ui/rp_widget.cpp
++++ b/ui/rp_widget.cpp
+@@ -130,6 +130,24 @@ rpl::producer<not_null<QScreen*>> RpWidgetWrap::screenValue() const {
+ 	return stream.events_starting_with(rpWidget()->screen());
+ }
+ 
++rpl::producer<qreal> RpWidgetWrap::dpiValue() const {
++	return screenValue() | rpl::map([](not_null<QScreen*> screen) {
++		return rpl::single(
++			screen->logicalDotsPerInch()
++		) | rpl::then(
++			base::qt_signal_producer(
++				screen.get(),
++				&QScreen::logicalDotsPerInchChanged
++			)
++		);
++	}) | rpl::flatten_latest() | rpl::distinct_until_changed();
++}
++
++rpl::producer<qreal> RpWidgetWrap::dprValue() const {
++	auto &stream = eventStreams().dpr;
++	return stream.events_starting_with(rpWidget()->devicePixelRatioF());
++}
++
+ rpl::producer<bool> RpWidgetWrap::windowActiveValue() const {
+ 	auto &stream = eventStreams().windowActive;
+ 	return stream.events_starting_with(
+@@ -291,6 +309,19 @@ bool RpWidgetWrap::handleEvent(QEvent *event) {
+ 		}
+ 	} break;
+ 
++	case QEvent::DevicePixelRatioChange: {
++		if (streams->dpr.has_consumers()) {
++			const auto dpr = rpWidget()->devicePixelRatioF();
++			if (!allAreObserved) {
++				that = rpWidget();
++			}
++			streams->dpr.fire_copy(dpr);
++			if (!that) {
++				return true;
++			}
++		}
++	} break;
++
+ 	case QEvent::Paint:
+ 		if (streams->paint.has_consumers()) {
+ 			if (!allAreObserved) {
+diff --git a/ui/rp_widget.h b/ui/rp_widget.h
+index e5c00c7..ec1a296 100644
+--- a/ui/rp_widget.h
++++ b/ui/rp_widget.h
+@@ -66,6 +66,8 @@ public:
+ 	[[nodiscard]] virtual rpl::producer<int> desiredHeightValue() const;
+ 	[[nodiscard]] rpl::producer<bool> shownValue() const;
+ 	[[nodiscard]] rpl::producer<not_null<QScreen*>> screenValue() const;
++	[[nodiscard]] rpl::producer<qreal> dpiValue() const;
++	[[nodiscard]] rpl::producer<qreal> dprValue() const;
+ 	[[nodiscard]] rpl::producer<bool> windowActiveValue() const;
+ 	[[nodiscard]] rpl::producer<QRect> paintRequest() const;
+ 	void paintOn(Fn<void(QPainter&)> callback);
+@@ -142,6 +144,9 @@ private:
+ 		rpl::event_stream<> alive;
+ 		uint32 naturalWidth : 31 = kNaturalWidthAny;
+ 		uint32 externalWidthWasSet : 1 = 0;
++		// Keep the flags at their existing offset: RpWidgetBase writes them
++		// from inline code in consumers of this library.
++		rpl::event_stream<qreal> dpr;
+ 	};
+ 	struct Initer {
+ 		Initer(QWidget *parent, bool setZeroGeometry);
+diff --git a/ui/text/custom_emoji_instance.cpp b/ui/text/custom_emoji_instance.cpp
+index 256b889..ee81750 100644
+--- a/ui/text/custom_emoji_instance.cpp
++++ b/ui/text/custom_emoji_instance.cpp
+@@ -10,8 +10,10 @@
+ #include "ui/effects/frame_generator.h"
+ #include "ui/style/style_core_palette.h"
+ #include "ui/dynamic_image.h"
+-#include "ui/ui_utility.h"
+ #include "ui/painter.h"
++#include "ui/ui_utility.h"
++
++#include "styles/style_basic.h"
+ 
+ #include <crl/crl_async.h>
+ #include <lz4.h>
+@@ -410,7 +412,7 @@ PaintFrameResult Cache::paintCurrentFrame(
+ 	PaintScaledImage(p, rect, info, context);
+ 	const auto next = first ? 0 : currentFrameFinishes();
+ 	return {
+-		.painted = true,
++		.paintedRect = rect,
+ 		.next = next,
+ 		.duration = next ? (next - _shown) : 0,
+ 	};
+@@ -558,7 +560,7 @@ void Renderer::finish() {
+ PaintFrameResult Renderer::paint(QPainter &p, const Context &context) {
+ 	const auto result = _cache.paintCurrentFrame(p, context);
+ 	if (_generator
+-		&& (!result.painted
++		&& (!result.paintedRect
+ 			|| _cache.currentFrame() + kPreloadFrames >= _cache.frames())) {
+ 		renderNext(std::move(_generator), std::move(_storage));
+ 	}
+@@ -671,15 +673,16 @@ QString Instance::entityData() const {
+ 	});
+ }
+ 
+-void Instance::paint(QPainter &p, const Context &context) {
++QRect Instance::paint(QPainter &p, const Context &context) {
+ 	context.internal.colorized = _colored;
+ 
+-	v::match(_state, [&](Loading &state) {
++	return v::match(_state, [&](Loading &state) {
+ 		state.paint(p, context);
+ 		load(state);
++		return QRect();
+ 	}, [&](Caching &state) {
+ 		auto result = state.renderer->paint(p, context);
+-		if (!result.painted) {
++		if (!result.paintedRect) {
+ 			state.preview.paint(p, context);
+ 		} else {
+ 			if (!state.preview.isExactImage()) {
+@@ -692,11 +695,13 @@ void Instance::paint(QPainter &p, const Context &context) {
+ 		if (auto cached = state.renderer->ready(state.entityData)) {
+ 			_state = std::move(*cached);
+ 		}
++		return result.paintedRect.value_or(QRect());
+ 	}, [&](Cached &state) {
+ 		const auto result = state.paint(p, context);
+ 		if (result.next > context.now) {
+ 			_repaintLater(this, { result.next, result.duration });
+ 		}
++		return result.paintedRect.value_or(QRect());
+ 	});
+ }
+ 
+@@ -833,14 +838,30 @@ QString Object::entityData() {
+ }
+ 
+ void Object::paint(QPainter &p, const Context &context) {
++	paintWithRepaint(p, context, nullptr);
++}
++
++void Object::paintWithRepaint(
++		QPainter &p,
++		const Context &context,
++		const Fn<bool(QRect)> &repaint) {
++	auto previous = std::move(_areaRepaint);
+ 	if (!_using) {
+ 		_using = true;
+ 		_instance->incrementUsage(this);
+ 	}
+-	_instance->paint(p, context);
++	const auto rect = _instance->paint(p, context);
++	if (repaint && !context.scaled && !rect.isEmpty()) {
++		_areaRepaint = previous
++			? std::move(previous)
++			: std::make_unique<AreaRepaint>();
++		_areaRepaint->rect = rect;
++		_areaRepaint->request = repaint;
++	}
+ }
+ 
+ void Object::unload() {
++	_areaRepaint = nullptr;
+ 	if (_using) {
+ 		_using = false;
+ 		_instance->decrementUsage(this);
+@@ -864,8 +885,15 @@ bool Object::readyInDefaultState() {
+ }
+ 
+ void Object::repaint() {
+-	if (const auto onstack = _repaint) {
+-		onstack();
++	const auto fallback = _repaint;
++	if (_areaRepaint) {
++		const auto [rect, request] = *_areaRepaint;
++		if (request(rect)) {
++			return;
++		}
++	}
++	if (fallback) {
++		fallback();
+ 	}
+ }
+ 
+diff --git a/ui/text/custom_emoji_instance.h b/ui/text/custom_emoji_instance.h
+index 6b6e97d..43eb5a9 100644
+--- a/ui/text/custom_emoji_instance.h
++++ b/ui/text/custom_emoji_instance.h
+@@ -66,7 +66,7 @@ private:
+ };
+ 
+ struct PaintFrameResult {
+-	bool painted = false;
++	std::optional<QRect> paintedRect;
+ 	crl::time next = 0;
+ 	crl::time duration = 0;
+ };
+@@ -234,7 +234,7 @@ public:
+ 	Instance &operator=(const Instance&) = delete;
+ 
+ 	[[nodiscard]] QString entityData() const;
+-	void paint(QPainter &p, const Context &context);
++	[[nodiscard]] QRect paint(QPainter &p, const Context &context);
+ 	[[nodiscard]] bool ready();
+ 	[[nodiscard]] bool readyInDefaultState();
+ 	[[nodiscard]] bool hasImagePreview() const;
+@@ -268,6 +268,10 @@ public:
+ 	int width() override;
+ 	QString entityData() override;
+ 	void paint(QPainter &p, const Context &context) override;
++	void paintWithRepaint(
++		QPainter &p,
++		const Context &context,
++		const Fn<bool(QRect)> &repaint) override;
+ 	void unload() override;
+ 	bool ready() override;
+ 	bool readyInDefaultState() override;
+@@ -275,8 +279,14 @@ public:
+ 	void repaint();
+ 
+ private:
++	struct AreaRepaint {
++		QRect rect;
++		Fn<bool(QRect)> request;
++	};
++
+ 	const not_null<Instance*> _instance;
+ 	Fn<void()> _repaint;
++	std::unique_ptr<AreaRepaint> _areaRepaint;
+ 	const int _width = 0;
+ 	bool _using = false;
+ 
+diff --git a/ui/text/text.cpp b/ui/text/text.cpp
+index 7db1a96..44d45db 100644
+--- a/ui/text/text.cpp
++++ b/ui/text/text.cpp
+@@ -1416,64 +1416,139 @@ std::vector<LetterRect> String::countLetterRects(
+ 	return Renderer(*this).letterRects(range, request);
+ }
+ 
+-void String::draw(Painter &p, int32 left, int32 top, int32 w, style::align align, int32 yFrom, int32 yTo, TextSelection selection, bool fullWidthSelection) const {
++void String::draw(
++		QPainter &p,
++		int32 left,
++		int32 top,
++		int32 w,
++		style::align align,
++		int32 yFrom,
++		int32 yTo,
++		TextSelection selection,
++		bool fullWidthSelection) const {
+ //	p.fillRect(QRect(left, top, w, countHeight(w)), QColor(0, 0, 0, 32)); // debug
+-	Renderer(*this).draw(p, {
+-		.position = { left, top },
+-		.availableWidth = w,
+-		.align = align,
+-		.clip = (yTo >= 0
+-			? QRect(left, top + yFrom, w, yTo - yFrom)
+-			: QRect()),
+-		.palette = &p.textPalette(),
+-		.paused = p.inactive(),
+-		.fullWidthSelection = fullWidthSelection,
+-		.selection = selection,
+-	});
++	draw(
++		p,
++		{
++			.position = { left, top },
++			.availableWidth = w,
++			.align = align,
++			.clip = (yTo >= 0
++				? QRect(left, top + yFrom, w, yTo - yFrom)
++				: QRect()),
++			.fullWidthSelection = fullWidthSelection,
++			.selection = selection,
++		});
+ }
+ 
+-void String::drawElided(Painter &p, int32 left, int32 top, int32 w, int32 lines, style::align align, int32 yFrom, int32 yTo, int32 removeFromEnd, bool breakEverywhere, TextSelection selection) const {
++void String::drawElided(
++		QPainter &p,
++		int32 left,
++		int32 top,
++		int32 w,
++		int32 lines,
++		style::align align,
++		int32 yFrom,
++		int32 yTo,
++		int32 removeFromEnd,
++		bool breakEverywhere,
++		TextSelection selection) const {
+ //	p.fillRect(QRect(left, top, w, countHeight(w)), QColor(0, 0, 0, 32)); // debug
+-	Renderer(*this).draw(p, {
+-		.position = { left, top },
+-		.availableWidth = w,
+-		.align = align,
+-		.clip = (yTo >= 0
+-			? QRect(left, top + yFrom, w, yTo - yFrom)
+-			: QRect()),
+-		.palette = &p.textPalette(),
+-		.paused = p.inactive(),
+-		.selection = selection,
+-		.elisionLines = lines,
+-		.elisionRemoveFromEnd = removeFromEnd,
+-	});
+-}
+-
+-void String::drawLeft(Painter &p, int32 left, int32 top, int32 width, int32 outerw, style::align align, int32 yFrom, int32 yTo, TextSelection selection) const {
+-	Renderer(*this).draw(p, {
+-		.position = { left, top },
+-		//.outerWidth = outerw,
+-		.availableWidth = width,
+-		.align = align,
+-		.clip = (yTo >= 0
+-			? QRect(left, top + yFrom, width, yTo - yFrom)
+-			: QRect()),
+-		.palette = &p.textPalette(),
+-		.paused = p.inactive(),
+-		.selection = selection,
+-	});
+-}
+-
+-void String::drawLeftElided(Painter &p, int32 left, int32 top, int32 width, int32 outerw, int32 lines, style::align align, int32 yFrom, int32 yTo, int32 removeFromEnd, bool breakEverywhere, TextSelection selection) const {
+-	drawElided(p, style::RightToLeft() ? (outerw - left - width) : left, top, width, lines, align, yFrom, yTo, removeFromEnd, breakEverywhere, selection);
++	draw(
++		p,
++		{
++			.position = { left, top },
++			.availableWidth = w,
++			.align = align,
++			.clip = (yTo >= 0
++				? QRect(left, top + yFrom, w, yTo - yFrom)
++				: QRect()),
++			.selection = selection,
++			.elisionLines = lines,
++			.elisionRemoveFromEnd = removeFromEnd,
++		});
+ }
+ 
+-void String::drawRight(Painter &p, int32 right, int32 top, int32 width, int32 outerw, style::align align, int32 yFrom, int32 yTo, TextSelection selection) const {
+-	drawLeft(p, (outerw - right - width), top, width, outerw, align, yFrom, yTo, selection);
++void String::drawLeft(
++		QPainter &p,
++		int32 left,
++		int32 top,
++		int32 width,
++		int32 outerw,
++		style::align align,
++		int32 yFrom,
++		int32 yTo,
++		TextSelection selection) const {
++	draw(p, left, top, width, align, yFrom, yTo, selection);
++}
++
++void String::drawLeftElided(
++		QPainter &p,
++		int32 left,
++		int32 top,
++		int32 width,
++		int32 outerw,
++		int32 lines,
++		style::align align,
++		int32 yFrom,
++		int32 yTo,
++		int32 removeFromEnd,
++		bool breakEverywhere,
++		TextSelection selection) const {
++	const auto x = style::RightToLeft() ? (outerw - left - width) : left;
++	drawElided(
++		p,
++		x,
++		top,
++		width,
++		lines,
++		align,
++		yFrom,
++		yTo,
++		removeFromEnd,
++		breakEverywhere,
++		selection);
+ }
+ 
+-void String::drawRightElided(Painter &p, int32 right, int32 top, int32 width, int32 outerw, int32 lines, style::align align, int32 yFrom, int32 yTo, int32 removeFromEnd, bool breakEverywhere, TextSelection selection) const {
+-	drawLeftElided(p, (outerw - right - width), top, width, outerw, lines, align, yFrom, yTo, removeFromEnd, breakEverywhere, selection);
++void String::drawRight(
++		QPainter &p,
++		int32 right,
++		int32 top,
++		int32 width,
++		int32 outerw,
++		style::align align,
++		int32 yFrom,
++		int32 yTo,
++		TextSelection selection) const {
++	draw(p, outerw - right - width, top, width, align, yFrom, yTo, selection);
++}
++
++void String::drawRightElided(
++		QPainter &p,
++		int32 right,
++		int32 top,
++		int32 width,
++		int32 outerw,
++		int32 lines,
++		style::align align,
++		int32 yFrom,
++		int32 yTo,
++		int32 removeFromEnd,
++		bool breakEverywhere,
++		TextSelection selection) const {
++	drawLeftElided(
++		p,
++		outerw - right - width,
++		top,
++		width,
++		outerw,
++		lines,
++		align,
++		yFrom,
++		yTo,
++		removeFromEnd,
++		breakEverywhere,
++		selection);
+ }
+ 
+ StateResult String::getState(QPoint point, int width, StateRequest request) const {
+diff --git a/ui/text/text.h b/ui/text/text.h
+index 344d36e..ee235c6 100644
+--- a/ui/text/text.h
++++ b/ui/text/text.h
+@@ -17,7 +17,7 @@
+ 
+ #include <any>
+ 
+-class Painter;
++class QPainter;
+ 
+ namespace anim {
+ enum class type : uchar;
+@@ -298,6 +298,8 @@ struct PaintContext {
+ 	bool elisionMiddle = false;
+ 	bool useFullWidth = false; // !(width = min(availableWidth, maxWidth()))
+ 	const LinePostprocess *linePostprocess = nullptr;
++	// Kept by the emoji. Return false to use its original repaint callback.
++	Fn<bool(QRect)> repaintEmoji;
+ };
+ 
+ class String {
+@@ -413,12 +415,74 @@ public:
+ 		TextSelection range,
+ 		const HighlightRectsRequest &request) const;
+ 
+-	void draw(Painter &p, int32 left, int32 top, int32 width, style::align align = style::al_left, int32 yFrom = 0, int32 yTo = -1, TextSelection selection = { 0, 0 }, bool fullWidthSelection = true) const;
+-	void drawElided(Painter &p, int32 left, int32 top, int32 width, int32 lines = 1, style::align align = style::al_left, int32 yFrom = 0, int32 yTo = -1, int32 removeFromEnd = 0, bool breakEverywhere = false, TextSelection selection = { 0, 0 }) const;
+-	void drawLeft(Painter &p, int32 left, int32 top, int32 width, int32 outerw, style::align align = style::al_left, int32 yFrom = 0, int32 yTo = -1, TextSelection selection = { 0, 0 }) const;
+-	void drawLeftElided(Painter &p, int32 left, int32 top, int32 width, int32 outerw, int32 lines = 1, style::align align = style::al_left, int32 yFrom = 0, int32 yTo = -1, int32 removeFromEnd = 0, bool breakEverywhere = false, TextSelection selection = { 0, 0 }) const;
+-	void drawRight(Painter &p, int32 right, int32 top, int32 width, int32 outerw, style::align align = style::al_left, int32 yFrom = 0, int32 yTo = -1, TextSelection selection = { 0, 0 }) const;
+-	void drawRightElided(Painter &p, int32 right, int32 top, int32 width, int32 outerw, int32 lines = 1, style::align align = style::al_left, int32 yFrom = 0, int32 yTo = -1, int32 removeFromEnd = 0, bool breakEverywhere = false, TextSelection selection = { 0, 0 }) const;
++	void draw(
++		QPainter &p,
++		int32 left,
++		int32 top,
++		int32 width,
++		style::align align = style::al_left,
++		int32 yFrom = 0,
++		int32 yTo = -1,
++		TextSelection selection = { 0, 0 },
++		bool fullWidthSelection = true) const;
++	void drawElided(
++		QPainter &p,
++		int32 left,
++		int32 top,
++		int32 width,
++		int32 lines = 1,
++		style::align align = style::al_left,
++		int32 yFrom = 0,
++		int32 yTo = -1,
++		int32 removeFromEnd = 0,
++		bool breakEverywhere = false,
++		TextSelection selection = { 0, 0 }) const;
++	void drawLeft(
++		QPainter &p,
++		int32 left,
++		int32 top,
++		int32 width,
++		int32 outerw,
++		style::align align = style::al_left,
++		int32 yFrom = 0,
++		int32 yTo = -1,
++		TextSelection selection = { 0, 0 }) const;
++	void drawLeftElided(
++		QPainter &p,
++		int32 left,
++		int32 top,
++		int32 width,
++		int32 outerw,
++		int32 lines = 1,
++		style::align align = style::al_left,
++		int32 yFrom = 0,
++		int32 yTo = -1,
++		int32 removeFromEnd = 0,
++		bool breakEverywhere = false,
++		TextSelection selection = { 0, 0 }) const;
++	void drawRight(
++		QPainter &p,
++		int32 right,
++		int32 top,
++		int32 width,
++		int32 outerw,
++		style::align align = style::al_left,
++		int32 yFrom = 0,
++		int32 yTo = -1,
++		TextSelection selection = { 0, 0 }) const;
++	void drawRightElided(
++		QPainter &p,
++		int32 right,
++		int32 top,
++		int32 width,
++		int32 outerw,
++		int32 lines = 1,
++		style::align align = style::al_left,
++		int32 yFrom = 0,
++		int32 yTo = -1,
++		int32 removeFromEnd = 0,
++		bool breakEverywhere = false,
++		TextSelection selection = { 0, 0 }) const;
+ 
+ 	[[nodiscard]] StateResult getState(QPoint point, int width, StateRequest request = StateRequest()) const;
+ 	[[nodiscard]] StateResult getStateLeft(QPoint point, int width, int outerw, StateRequest request = StateRequest()) const;
+diff --git a/ui/text/text_custom_emoji.cpp b/ui/text/text_custom_emoji.cpp
+index de16f62..76a7b73 100644
+--- a/ui/text/text_custom_emoji.cpp
++++ b/ui/text/text_custom_emoji.cpp
+@@ -46,6 +46,13 @@ int AdjustCustomEmojiSize(int emojiSize) {
+ 	return base::SafeRound(emojiSize * 1.12);
+ }
+ 
++void CustomEmoji::paintWithRepaint(
++		QPainter &p,
++		const Context &context,
++		const Fn<bool(QRect)> &repaint) {
++	paint(p, context);
++}
++
+ ShiftedEmoji::ShiftedEmoji(
+ 	std::unique_ptr<Ui::Text::CustomEmoji> wrapped,
+ 	QPoint shift)
+@@ -182,6 +189,13 @@ CustomEmojiSemantics LimitedLoopsEmoji::semantics() {
+ }
+ 
+ void LimitedLoopsEmoji::paint(QPainter &p, const Context &context) {
++	paintWithRepaint(p, context, nullptr);
++}
++
++void LimitedLoopsEmoji::paintWithRepaint(
++		QPainter &p,
++		const Context &context,
++		const Fn<bool(QRect)> &repaint) {
+ 	if (_played < _limit) {
+ 		if (_wrapped->readyInDefaultState()) {
+ 			if (_inLoop) {
+@@ -198,16 +212,16 @@ void LimitedLoopsEmoji::paint(QPainter &p, const Context &context) {
+ 		(_stopOnLast
+ 			? context.internal.forceLastFrame
+ 			: context.internal.forceFirstFrame) = true;
+-		_wrapped->paint(p, context);
++		_wrapped->paintWithRepaint(p, context, repaint);
+ 		context.internal.forceFirstFrame = wasFirst;
+ 		context.internal.forceLastFrame = wasLast;
+ 	} else if (_played + 1 == _limit && _inLoop && _stopOnLast) {
+ 		const auto wasLast = context.internal.overrideFirstWithLastFrame;
+ 		context.internal.overrideFirstWithLastFrame = true;
+-		_wrapped->paint(p, context);
++		_wrapped->paintWithRepaint(p, context, repaint);
+ 		context.internal.overrideFirstWithLastFrame = wasLast;
+ 	} else {
+-		_wrapped->paint(p, context);
++		_wrapped->paintWithRepaint(p, context, repaint);
+ 	}
+ }
+ 
+diff --git a/ui/text/text_custom_emoji.h b/ui/text/text_custom_emoji.h
+index 3ad51fc..dd94ec2 100644
+--- a/ui/text/text_custom_emoji.h
++++ b/ui/text/text_custom_emoji.h
+@@ -97,6 +97,10 @@ public:
+ 
+ 	using Context = CustomEmojiPaintContext;
+ 	virtual void paint(QPainter &p, const Context &context) = 0;
++	virtual void paintWithRepaint(
++		QPainter &p,
++		const Context &context,
++		const Fn<bool(QRect)> &repaint);
+ 	virtual void unload() = 0;
+ 	[[nodiscard]] virtual bool ready() = 0;
+ 	[[nodiscard]] virtual bool readyInDefaultState() = 0;
+@@ -161,6 +165,10 @@ public:
+ 	EntitiesInText replacementEntities() override;
+ 	CustomEmojiSemantics semantics() override;
+ 	void paint(QPainter &p, const Context &context) override;
++	void paintWithRepaint(
++		QPainter &p,
++		const Context &context,
++		const Fn<bool(QRect)> &repaint) override;
+ 	void unload() override;
+ 	bool ready() override;
+ 	bool readyInDefaultState() override;
+diff --git a/ui/text/text_renderer.cpp b/ui/text/text_renderer.cpp
+index 979a5cb..418e373 100644
+--- a/ui/text/text_renderer.cpp
++++ b/ui/text/text_renderer.cpp
+@@ -190,6 +190,7 @@ void Renderer::draw(QPainter &p, const PaintContext &context) {
+ 	}
+ 
+ 	_p = &p;
++	_repaintEmoji = context.repaintEmoji ? &context.repaintEmoji : nullptr;
+ 	_p->setFont(_t->_st->font);
+ 	_palette = context.palette ? context.palette : &st::defaultTextPalette;
+ 	_colors = context.colors;
+@@ -739,6 +740,7 @@ bool Renderer::drawLinePostprocessed(
+ 	cache.fill(Qt::transparent);
+ 
+ 	auto savedP = _p;
++	const auto savedRepaintEmoji = base::take(_repaintEmoji);
+ 	auto cachePainter = QPainter(&cache);
+ 	cachePainter.setFont(savedP->font());
+ 	cachePainter.setPen(savedP->pen());
+@@ -750,6 +752,7 @@ bool Renderer::drawLinePostprocessed(
+ 	cachePainter.end();
+ 
+ 	_p = savedP;
++	_repaintEmoji = savedRepaintEmoji;
+ 
+ 	postprocess(cache);
+ 
+@@ -1229,7 +1232,14 @@ bool Renderer::drawLine(uint16 lineEnd, Blocks::const_iterator blocksEnd) {
+ 								: QPoint(
+ 									ex + _customEmojiSkip,
+ 									ey + _customEmojiSkip);
+-							custom->paint(*_p, *_customEmojiContext);
++							if (_repaintEmoji) {
++								custom->paintWithRepaint(
++									*_p,
++									*_customEmojiContext,
++									*_repaintEmoji);
++							} else {
++								custom->paint(*_p, *_customEmojiContext);
++							}
+ 						}
+ 						if (showFallbackText) {
+ 							_p->save();
+diff --git a/ui/text/text_renderer.h b/ui/text/text_renderer.h
+index 936cc67..dab292e 100644
+--- a/ui/text/text_renderer.h
++++ b/ui/text/text_renderer.h
+@@ -190,6 +190,7 @@ private:
+ 	QVarLengthArray<QRect, kSpoilersRectsSize> _highlightRects;
+ 
+ 	std::optional<CustomEmoji::Context> _customEmojiContext;
++	const Fn<bool(QRect)> *_repaintEmoji = nullptr;
+ 	int _customEmojiSkip = 0;
+ 	int _indexOfElidedBlock = -1; // For spoilers.
+ 
+diff --git a/ui/widgets/buttons.cpp b/ui/widgets/buttons.cpp
+index bac6449..efd3151 100644
+--- a/ui/widgets/buttons.cpp
++++ b/ui/widgets/buttons.cpp
+@@ -73,7 +73,7 @@ LinkButton::LinkButton(
+ }
+ 
+ void LinkButton::paintEvent(QPaintEvent *e) {
+-	Painter p(this);
++	auto p = QPainter(this);
+ 
+ 	const auto &font = (isOver() ? _st.overFont : _st.font);
+ 	const auto pen = _textFgOverride.has_value()
+@@ -476,7 +476,7 @@ int RoundButton::contentWidth() const {
+ }
+ 
+ void RoundButton::paintEvent(QPaintEvent *e) {
+-	Painter p(this);
++	auto p = QPainter(this);
+ 
+ 	auto innerWidth = contentWidth();
+ 	auto rounded = rect().marginsRemoved(_st.padding);
+@@ -646,7 +646,7 @@ float64 IconButton::iconOverOpacity() const {
+ }
+ 
+ void IconButton::paintEvent(QPaintEvent *e) {
+-	Painter p(this);
++	auto p = QPainter(this);
+ 
+ 	paintRipple(p, _st.rippleAreaPosition, _rippleColorOverride ? &(*_rippleColorOverride)->c : nullptr);
+ 
+@@ -990,7 +990,7 @@ int SettingsButton::fullTextWidth() const {
+ }
+ 
+ void SettingsButton::paintEvent(QPaintEvent *e) {
+-	Painter p(this);
++	auto p = QPainter(this);
+ 
+ 	const auto paintOver = (isOver() || isDown()) && !isDisabled();
+ 	paintBg(p, e->rect(), paintOver);
+@@ -1005,11 +1005,14 @@ void SettingsButton::paintEvent(QPaintEvent *e) {
+ 	}
+ }
+ 
+-void SettingsButton::paintBg(Painter &p, const QRect &rect, bool over) const {
++void SettingsButton::paintBg(
++		QPainter &p,
++		const QRect &rect,
++		bool over) const {
+ 	p.fillRect(rect, over ? _st.textBgOver : _st.textBg);
+ }
+ 
+-void SettingsButton::paintText(Painter &p, bool over, int outerw) const {
++void SettingsButton::paintText(QPainter &p, bool over, int outerw) const {
+ 	const auto available = textAvailableWidth(outerw);
+ 	if (available <= 0) {
+ 		return;
+@@ -1035,7 +1038,7 @@ int SettingsButton::textAvailableWidth(int outerw) const {
+ 		- (_toggle ? (_st.toggleSkip + _toggle->getSize().width()) : 0);
+ }
+ 
+-void SettingsButton::paintToggle(Painter &p, int outerw) const {
++void SettingsButton::paintToggle(QPainter &p, int outerw) const {
+ 	if (_toggle) {
+ 		auto rect = toggleRect();
+ 		_toggle->paint(p, rect.left(), rect.top(), outerw);
+diff --git a/ui/widgets/buttons.h b/ui/widgets/buttons.h
+index ce40933..1b65178 100644
+--- a/ui/widgets/buttons.h
++++ b/ui/widgets/buttons.h
+@@ -15,7 +15,7 @@
+ #include <cstddef>
+ #include <memory>
+ 
+-class Painter;
++class QPainter;
+ 
+ namespace st {
+ extern const style::SettingsButton &defaultSettingsButton;
+@@ -350,9 +350,9 @@ protected:
+ 
+ 	void paintEvent(QPaintEvent *e) override;
+ 
+-	void paintBg(Painter &p, const QRect &rect, bool over) const;
+-	void paintText(Painter &p, bool over, int outerw) const;
+-	void paintToggle(Painter &p, int outerw) const;
++	void paintBg(QPainter &p, const QRect &rect, bool over) const;
++	void paintText(QPainter &p, bool over, int outerw) const;
++	void paintToggle(QPainter &p, int outerw) const;
+ 
+ 	[[nodiscard]] QRect maybeToggleRect() const;
+ 
+diff --git a/ui/widgets/checkbox.cpp b/ui/widgets/checkbox.cpp
+index 8515f13..502602d 100644
+--- a/ui/widgets/checkbox.cpp
++++ b/ui/widgets/checkbox.cpp
+@@ -721,7 +721,7 @@ void Checkbox::updateNaturalWidth() {
+ }
+ 
+ void Checkbox::paintEvent(QPaintEvent *e) {
+-	Painter p(this);
++	auto p = QPainter(this);
+ 
+ 	auto check = checkRect();
+ 	auto active = _check->currentAnimationValue();
+@@ -735,7 +735,12 @@ void Checkbox::paintEvent(QPaintEvent *e) {
+ 	auto realCheckRect = myrtlrect(check);
+ 	if (realCheckRect.intersects(e->rect())) {
+ 		if (isDisabled()) {
+-			p.drawPixmapLeft(check.left(), check.top(), width(), _checkCache);
++			Ui::DrawPixmapLeft(
++				p,
++				check.left(),
++				check.top(),
++				width(),
++				_checkCache);
+ 		} else {
+ 			_check->paint(p, check.left(), check.top(), width());
+ 		}
+@@ -898,7 +903,7 @@ QPixmap Checkbox::grabCheckCache() const {
+ 	image.fill(Qt::transparent);
+ 	image.setDevicePixelRatio(style::DevicePixelRatio());
+ 	{
+-		Painter p(&image);
++		auto p = QPainter(&image);
+ 		_check->paint(p, 0, 0, checkSize.width());
+ 	}
+ 	return PixmapFromImage(std::move(image));
+diff --git a/ui/widgets/checkbox.h b/ui/widgets/checkbox.h
+index d351629..1ffaff4 100644
+--- a/ui/widgets/checkbox.h
++++ b/ui/widgets/checkbox.h
+@@ -12,7 +12,6 @@
+ #include "styles/style_widgets.h"
+ 
+ class QPainter;
+-class Painter;
+ 
+ namespace Ui {
+ 
+diff --git a/ui/widgets/fields/input_field.h b/ui/widgets/fields/input_field.h
+index 3ca9f27..180fb3b 100644
+--- a/ui/widgets/fields/input_field.h
++++ b/ui/widgets/fields/input_field.h
+@@ -24,7 +24,7 @@ class QMenu;
+ class QShortcut;
+ class QTextEdit;
+ class QContextMenuEvent;
+-class Painter;
++class QPainter;
+ 
+ namespace Ui::Text {
+ struct MarkedContext;
+diff --git a/ui/widgets/labels.cpp b/ui/widgets/labels.cpp
+index f7f6a80..662c4e2 100644
+--- a/ui/widgets/labels.cpp
++++ b/ui/widgets/labels.cpp
+@@ -195,11 +195,11 @@ void LabelSimple::setText(const QString &value, bool *outTextChanged) {
+ }
+ 
+ void LabelSimple::paintEvent(QPaintEvent *e) {
+-	Painter p(this);
++	auto p = QPainter(this);
+ 
+ 	p.setFont(_st.font);
+ 	p.setPen(_st.textFg);
+-	p.drawTextLeft(0, 0, width(), _text, _textWidth);
++	Ui::DrawTextLeft(p, 0, 0, width(), _text, _textWidth);
+ }
+ 
+ FlatLabel::FlatLabel(
+@@ -1087,14 +1087,13 @@ void FlatLabel::paintEvent(QPaintEvent *e) {
+ 		return;
+ 	}
+ 
+-	Painter p(this);
++	auto p = QPainter(this);
+ 	p.setOpacity(_opacity);
+ 	if (_textColorOverride) {
+ 		p.setPen(*_textColorOverride);
+ 	} else {
+ 		p.setPen(_st.textFg);
+ 	}
+-	p.setTextPalette(_st.palette);
+ 	const auto textWidth = _textWidth
+ 		? _textWidth
+ 		: (width() - _st.margin.left() - _st.margin.right());
+diff --git a/ui/widgets/menu/menu_action.cpp b/ui/widgets/menu/menu_action.cpp
+index 2fd7376..be4f859 100644
+--- a/ui/widgets/menu/menu_action.cpp
++++ b/ui/widgets/menu/menu_action.cpp
+@@ -105,7 +105,7 @@ QAccessible::State Action::accessibilityChildState(int index) const {
+ }
+ 
+ void Action::paintEvent(QPaintEvent *e) {
+-	Painter p(this);
++	auto p = QPainter(this);
+ 	paint(p);
+ }
+ 
+@@ -118,7 +118,7 @@ void Action::paintBackground(QPainter &p, bool selected) {
+ 		selected ? _st.itemBgOver : _st.itemBg);
+ }
+ 
+-void Action::paintText(Painter &p) {
++void Action::paintText(QPainter &p) {
+ 	_text.drawLeftElided(
+ 		p,
+ 		_st.itemPadding.left(),
+@@ -127,7 +127,7 @@ void Action::paintText(Painter &p) {
+ 		width());
+ }
+ 
+-void Action::paint(Painter &p) {
++void Action::paint(QPainter &p) {
+ 	const auto enabled = isEnabled();
+ 	const auto selected = isSelected();
+ 	paintBackground(p, selected);
+@@ -157,7 +157,8 @@ void Action::paint(Painter &p) {
+ 		p.setPen(selected
+ 			? _st.itemFgShortcutOver
+ 			: (enabled ? _st.itemFgShortcut : _st.itemFgShortcutDisabled));
+-		p.drawTextRight(
++		Ui::DrawTextRight(
++			p,
+ 			_st.itemPadding.right(),
+ 			_st.itemPadding.top(),
+ 			width(),
+diff --git a/ui/widgets/menu/menu_action.h b/ui/widgets/menu/menu_action.h
+index 53568bf..40cf57b 100644
+--- a/ui/widgets/menu/menu_action.h
++++ b/ui/widgets/menu/menu_action.h
+@@ -10,7 +10,7 @@
+ #include "ui/widgets/menu/menu_item_base.h"
+ #include "styles/style_widgets.h"
+ 
+-class Painter;
++class QPainter;
+ 
+ namespace Ui::Menu {
+ 
+@@ -59,12 +59,12 @@ protected:
+ 	int contentHeight() const override;
+ 
+ 	void paintBackground(QPainter &p, bool selected);
+-	void paintText(Painter &p);
++	void paintText(QPainter &p);
+ 
+ private:
+ 	void updateTextWidth();
+ 	void changeEvent(QEvent *e) override;
+-	void paint(Painter &p);
++	void paint(QPainter &p);
+ 
+ 	std::shared_ptr<Fn<void()>> _queuedCallback;
+ 	Text::String _text;
+diff --git a/ui/widgets/menu/menu_separator.cpp b/ui/widgets/menu/menu_separator.cpp
+index e3c6fc5..e60b554 100644
+--- a/ui/widgets/menu/menu_separator.cpp
++++ b/ui/widgets/menu/menu_separator.cpp
+@@ -6,9 +6,10 @@
+ //
+ #include "ui/widgets/menu/menu_separator.h"
+ 
+-#include "ui/painter.h"
+ #include "styles/style_widgets.h"
+ 
++#include <QtGui/QPainter>
++
+ namespace Ui::Menu {
+ 
+ Separator::Separator(
+@@ -25,7 +26,7 @@ Separator::Separator(
+ 	fitToMenuWidth();
+ 	paintRequest(
+ 	) | rpl::on_next([=] {
+-		Painter p(this);
++		auto p = QPainter(this);
+ 
+ 		p.fillRect(0, 0, width(), _height, _bg);
+ 		p.fillRect(
+diff --git a/ui/widgets/menu/menu_separator.h b/ui/widgets/menu/menu_separator.h
+index e533d55..1844ab0 100644
+--- a/ui/widgets/menu/menu_separator.h
++++ b/ui/widgets/menu/menu_separator.h
+@@ -8,8 +8,6 @@
+ 
+ #include "ui/widgets/menu/menu_item_base.h"
+ 
+-class Painter;
+-
+ namespace style {
+ struct Menu;
+ struct MenuSeparator;
+diff --git a/ui/widgets/separate_panel.cpp b/ui/widgets/separate_panel.cpp
+index b80de8c..bdbf9f9 100644
+--- a/ui/widgets/separate_panel.cpp
++++ b/ui/widgets/separate_panel.cpp
+@@ -234,7 +234,7 @@ SeparatePanel::FullScreenButton::FullScreenButton(
+ }
+ 
+ void SeparatePanel::FullScreenButton::paintEvent(QPaintEvent *e) {
+-	Painter p(this);
++	auto p = QPainter(this);
+ 
+ 	auto hq = PainterHighQualityEnabler(p);
+ 	p.setBrush(st::radialBg);
+diff --git a/ui/widgets/separate_panel.h b/ui/widgets/separate_panel.h
+index bcabc03..3b058b9 100644
+--- a/ui/widgets/separate_panel.h
++++ b/ui/widgets/separate_panel.h
+@@ -18,7 +18,7 @@
+ 
+ #include <optional>
+ 
+-class Painter;
++class QPainter;
+ 
+ namespace style {
+ struct IconButton;
+diff --git a/ui/widgets/side_bar_button.cpp b/ui/widgets/side_bar_button.cpp
+index 141fe0e..b630fc9 100644
+--- a/ui/widgets/side_bar_button.cpp
++++ b/ui/widgets/side_bar_button.cpp
+@@ -171,7 +171,7 @@ int SideBarButton::resizeGetHeight(int newWidth) {
+ }
+ 
+ void SideBarButton::paintEvent(QPaintEvent *e) {
+-	auto p = Painter(this);
++	auto p = QPainter(this);
+ 	const auto clip = e->rect();
+ 
+ 	const auto &bg = _active ? _st.textBgActive : _st.textBg;
+diff --git a/ui/widgets/side_bar_button.h b/ui/widgets/side_bar_button.h
+index ac677dd..5dd4bb6 100644
+--- a/ui/widgets/side_bar_button.h
++++ b/ui/widgets/side_bar_button.h
+@@ -118,7 +118,6 @@ private:
+ //		int height = 0;
+ //	};
+ //	void setup();
+-//	void paint(Painter &p, QRect clip) const;
+ //	[[nodiscard]] int countContentHeight(int width, int outerHeight);
+ //
+ //	void mouseMove(QPoint position);
+diff --git a/ui/widgets/tooltip.cpp b/ui/widgets/tooltip.cpp
+index 42e9d7a..6b55d38 100644
+--- a/ui/widgets/tooltip.cpp
++++ b/ui/widgets/tooltip.cpp
+@@ -175,7 +175,7 @@ void Tooltip::popup(const QPoint &m, const QString &text, const style::Tooltip *
+ }
+ 
+ void Tooltip::paintEvent(QPaintEvent *e) {
+-	Painter p(this);
++	auto p = QPainter(this);
+ 
+ 	if (_useTransparency) {
+ 		p.setPen(_st->textBorder);
+@@ -403,7 +403,7 @@ QRect ImportantTooltip::countInner() const {
+ }
+ 
+ void ImportantTooltip::paintEvent(QPaintEvent *e) {
+-	Painter p(this);
++	auto p = QPainter(this);
+ 
+ 	auto inner = countInner();
+ 	if (!_cache.isNull()) {
+diff --git a/ui/wrap/fade_wrap.cpp b/ui/wrap/fade_wrap.cpp
+index d5ec5b2..2f6e6b8 100644
+--- a/ui/wrap/fade_wrap.cpp
++++ b/ui/wrap/fade_wrap.cpp
+@@ -6,9 +6,12 @@
+ //
+ #include "ui/wrap/fade_wrap.h"
+ 
+-#include "ui/widgets/shadow.h"
+-#include "ui/painter.h"
+ #include "styles/palette.h"
++#include "ui/widgets/shadow.h"
++
++#include "styles/style_basic.h"
++
++#include <QtGui/QPainter>
+ 
+ namespace Ui {
+ 
+@@ -104,7 +107,7 @@ FadeWrap<RpWidget> *FadeWrap<RpWidget>::toggleOn(
+ }
+ 
+ void FadeWrap<RpWidget>::paintEvent(QPaintEvent *e) {
+-	Painter p(this);
++	auto p = QPainter(this);
+ 	if (_animation.paint(p)) {
+ 		if (!_animation.animating()
+ 			&& _animation.visible()
