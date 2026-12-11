@@ -336,10 +336,17 @@ class Plugin(BasePlugin):
         chat = controller.getChat(77)
         request = TLRPC.TL_channels_getFullChannel()
         request.channel = controller.getInputChannel(77)
+        input_peer = controller.getInputPeer(-77)
+        input_user = controller.getInputUser(88)
+        self_input_user = controller.getInputUser(controller.getInputPeer(9))
         self.set_setting("observed", {
             "is_channel": ChatObject.isChannel(chat),
             "input_channel": request.channel.channel_id,
             "access_hash": request.channel.access_hash,
+            "input_peer_kind": input_peer.kind,
+            "input_peer_channel": input_peer.channel_id,
+            "input_user_id": input_user.user_id,
+            "self_input_user": self_input_user.kind,
             "dialog_id": params.peer,
             "self_user_id": UserConfig.getInstance(account).getClientUserId(),
             "is_secret": DialogObject.isEncryptedDialog(params.peer),
@@ -354,12 +361,18 @@ class Plugin(BasePlugin):
             "chat": {"id": 77, "title": "Example", "is_channel": True,
                 "access_hash": 456, "participants_count": 12,
                 "megagroup": True, "gigagroup": False},
+            "user": {"id": 88, "username": "example_user",
+                "access_hash": 789},
         }
         self.runtime.send_message(3, "hello", peer_context)
         self.assertEqual(self.runtime._plugins["telegram_shims"][0].get_setting("observed"), {
             "is_channel": True,
             "input_channel": 77,
             "access_hash": 456,
+            "input_peer_kind": "channel",
+            "input_peer_channel": 77,
+            "input_user_id": 88,
+            "self_input_user": "self",
             "dialog_id": -77,
             "self_user_id": 9,
             "is_secret": False,

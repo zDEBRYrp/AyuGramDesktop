@@ -681,6 +681,50 @@ class MessagesController:
 			return None
 		return InputChannel(channel_id, getattr(chat, "access_hash", 0))
 
+	def getInputPeer(self, dialog_id):
+		if isinstance(dialog_id, bool) or not isinstance(dialog_id, int):
+			return None
+		context = get_peer_context()
+		if dialog_id == context.get("self_user_id"):
+			return _InputPeerSelf()
+		if dialog_id < 0:
+			chat = self.getChat(-dialog_id)
+			if chat is None:
+				return None
+			if getattr(chat, "is_channel", False):
+				return _InputPeerChannel(chat.id, getattr(chat, "access_hash", 0))
+			return _InputPeerChat(chat.id)
+		user = self.getUser(dialog_id)
+		if user is None:
+			return None
+		return _InputPeerUser(user.id, getattr(user, "access_hash", 0))
+
+	def getInputUser(self, user):
+		if isinstance(user, InputPeer):
+			if user.kind == "self":
+				return _InputUserSelf()
+			if user.kind != "user":
+				return None
+			user_id = user.id
+			access_hash = user.access_hash
+		elif isinstance(user, int) and not isinstance(user, bool):
+			user_id = user
+			access_hash = None
+		elif hasattr(user, "id"):
+			user_id = user.id
+			access_hash = getattr(user, "access_hash", 0)
+		else:
+			return None
+		context = get_peer_context()
+		if user_id == context.get("self_user_id"):
+			return _InputUserSelf()
+		if access_hash is None:
+			user = self.getUser(user_id)
+			if user is None:
+				return None
+			access_hash = getattr(user, "access_hash", 0)
+		return InputUser(user_id, access_hash)
+
 	def openByUserName(self, username, fragment=None, type=1, progress=None):
 		if fragment is None:
 			return False
