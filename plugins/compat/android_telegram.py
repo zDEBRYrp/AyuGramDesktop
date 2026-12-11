@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 import weakref
 from types import SimpleNamespace
 
@@ -643,6 +644,17 @@ class ConnectionsManager:
 
 	def getConnectionState(self):
 		return self._states.get(self.account, self.ConnectionStateWaitingForNetwork)
+
+	def getCurrentTime(self):
+		"""Return the account's latest server-time sample, advanced locally."""
+		context = get_account_context(self.account)
+		server_time = context.get("server_time")
+		received_at = context.get("server_time_monotonic")
+		if (isinstance(server_time, bool) or not isinstance(server_time, (int, float))
+				or isinstance(received_at, bool)
+				or not isinstance(received_at, (int, float))):
+			return int(time.time())
+		return int(server_time + max(time.monotonic() - received_at, 0))
 
 	def sendRequest(self, request, delegate, flags=0):
 		if isinstance(flags, bool) or not isinstance(flags, int):

@@ -43,6 +43,27 @@ class Hello(BasePlugin):
         self.runtime.unload("hello")
         self.assertEqual(self.runtime.send_message(0, ".hello Alice")["message"], ".hello Alice")
 
+    def test_connections_manager_returns_account_server_time(self):
+        from android_telegram import ConnectionsManager
+        from unittest.mock import patch
+
+        with patch("client_utils.monotonic", return_value=200):
+            self.runtime.set_account_context(5, {"server_time": 1_700_000_000})
+        with patch("android_telegram.time.monotonic", return_value=200):
+            self.assertEqual(ConnectionsManager.getInstance(5).getCurrentTime(),
+                1_700_000_000)
+        with patch("android_telegram.time.monotonic", return_value=205.9):
+            self.assertEqual(ConnectionsManager.getInstance(5).getCurrentTime(),
+                1_700_000_005)
+
+    def test_connections_manager_current_time_falls_back_without_context(self):
+        from android_telegram import ConnectionsManager
+        from unittest.mock import patch
+
+        with patch("android_telegram.time.time", return_value=1_700_000_123.9):
+            self.assertEqual(ConnectionsManager.getInstance(6).getCurrentTime(),
+                1_700_000_123)
+
     def test_order_and_final(self):
         first = self.plugin("first", '''
 class First(BasePlugin):

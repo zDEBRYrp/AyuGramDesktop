@@ -9,6 +9,7 @@ from functools import partial
 from itertools import count
 import math
 from threading import Lock, Timer
+from time import monotonic
 from types import SimpleNamespace
 
 STAGE_QUEUE = "stageQueue"
@@ -103,7 +104,11 @@ def set_account_context(account, context):
 	_validate_account(account)
 	if not isinstance(context, dict):
 		raise TypeError("Telegram account context must be a dictionary")
-	_account_contexts[account] = dict(context)
+	stored = dict(context)
+	if isinstance(stored.get("server_time"), (int, float)) and not isinstance(
+			stored.get("server_time"), bool):
+		stored["server_time_monotonic"] = monotonic()
+	_account_contexts[account] = stored
 	return True
 
 

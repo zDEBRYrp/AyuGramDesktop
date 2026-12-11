@@ -2,6 +2,7 @@
 
 #include "ayu/plugins/plugin_manager.h"
 #include "core/application.h"
+#include "base/unixtime.h"
 #include "data/data_channel.h"
 #include "data/data_peer_id.h"
 #include "data/data_chat.h"
@@ -199,6 +200,8 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 
 QJsonObject BuildAccountContext(Main::Session &session) {
 	auto result = BuildPeerContext(session, nullptr);
+	result.insert(QStringLiteral("server_time"),
+		double(base::unixtime::now()));
 	auto contacts = QJsonArray();
 	auto contactUsers = QJsonArray();
 	for (const auto &row : session.data().contactsList()->all()) {
