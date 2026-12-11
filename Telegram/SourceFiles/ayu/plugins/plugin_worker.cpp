@@ -701,6 +701,73 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();
+	} else if (method == QStringLiteral("messages.sendMessage")) {
+		const auto peer = params.value(QStringLiteral("peer")).toObject();
+		const auto peerId = SafeJsonInteger(peer.value(QStringLiteral("id")));
+		const auto kind = peer.value(QStringLiteral("kind")).toString();
+		const auto message = params.value(QStringLiteral("message"));
+		bool hashValid = false;
+		const auto accessHash = peer.value(QStringLiteral("access_hash"))
+			.toString().toLongLong(&hashValid);
+		bool randomIdValid = false;
+		const auto randomId = params.value(QStringLiteral("random_id"))
+			.toString().toLongLong(&randomIdValid);
+		if (!peerId || *peerId <= 0 || !hashValid || !message.isString()
+			|| message.toString().isEmpty() || !randomIdValid || !randomId
+			|| (kind != QStringLiteral("user")
+				&& kind != QStringLiteral("chat")
+				&& kind != QStringLiteral("channel"))) {
+			complete({}, QStringLiteral("SEND_MESSAGE_PARAMS_INVALID"));
+			return;
+		}
+		const auto peerInput = (kind == QStringLiteral("user"))
+			? MTPInputPeer(MTP_inputPeerUser(MTP_long(*peerId), MTP_long(accessHash)))
+			: (kind == QStringLiteral("chat"))
+			? MTPInputPeer(MTP_inputPeerChat(MTP_long(*peerId)))
+			: MTPInputPeer(MTP_inputPeerChannel(MTP_long(*peerId), MTP_long(accessHash)));
+		auto replyTo = MTPInputReplyTo();
+		auto sendFlags = MTPmessages_sendMessage::Flags();
+		const auto replyValue = params.value(QStringLiteral("reply_to_msg_id"));
+		if (!replyValue.isUndefined()) {
+			const auto replyId = SafeJsonInteger(replyValue);
+			const auto topId = SafeJsonInteger(params.value(QStringLiteral("top_msg_id")));
+			if (!replyId || *replyId <= 0 || !topId || *topId < 0
+				|| *replyId > INT_MAX || *topId > INT_MAX) {
+				complete({}, QStringLiteral("REPLY_PARAMS_INVALID"));
+				return;
+			}
+			replyTo = MTP_inputReplyToMessage(
+				MTP_flags(0), MTP_int(int(*replyId)), MTP_int(int(*topId)),
+				MTPInputPeer(), MTP_string(QString()),
+				MTPVector<MTPMessageEntity>(), MTP_int(0), MTPInputPeer(),
+				MTP_int(0), MTP_bytes(QByteArray()), MTPVector<MTPRichText>());
+			sendFlags |= MTPmessages_sendMessage::Flag::f_reply_to;
+		}
+		session->api().request(MTPmessages_SendMessage(
+			MTP_flags(sendFlags),
+			peerInput,
+			replyTo,
+			MTP_string(message.toString()),
+			MTP_long(randomId),
+			MTPReplyMarkup(),
+			MTPVector<MTPMessageEntity>(),
+			MTP_int(0), MTP_int(0), MTP_inputPeerEmpty(),
+			MTPInputQuickReplyShortcut(), MTP_long(0), MTP_long(0),
+			MTPSuggestedPost(), MTPInputRichMessage()
+		)).done([complete, session](const MTPUpdates &result) {
+			session->api().applyUpdates(result);
+			mtpBuffer serialized;
+			result.write(serialized);
+			if (serialized.isEmpty()) {
+				complete({}, QStringLiteral("EMPTY_RESPONSE"));
+				return;
+			}
+			const auto *from = serialized.constData();
+			complete(QJsonObject{{QStringLiteral("__tl_dump__"),
+				MTP::details::DumpToText(from, from + serialized.size())}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
 	} else if (method == QStringLiteral("messages.deleteMessages")) {
 		const auto values = params.value(QStringLiteral("id")).toArray();
 		if (values.isEmpty() || values.size() > 100

@@ -254,6 +254,42 @@ def send_request(request, callback):
 				raise ValueError("messages.getDialogs offset_peer must be a valid InputPeer")
 			params["offset_peer"] = {"kind": peer_kind, "id": peer_id,
 				"access_hash": str(getattr(offset_peer, "access_hash", 0))}
+	elif request.method == "messages.sendMessage":
+		peer = request.peer
+		peer_kind = getattr(peer, "kind", None)
+		peer_id = getattr(peer, "id", None)
+		if peer_kind == "user":
+			peer_id = getattr(peer, "user_id", peer_id)
+		elif peer_kind == "chat":
+			peer_id = getattr(peer, "chat_id", peer_id)
+		elif peer_kind == "channel":
+			peer_id = getattr(peer, "channel_id", peer_id)
+		if peer is None or peer_kind not in {"user", "chat", "channel"}:
+			raise ValueError("messages.sendMessage requires an InputPeer user, chat, or channel")
+		if isinstance(peer_id, bool) or not isinstance(peer_id, int) or peer_id <= 0:
+			raise ValueError("messages.sendMessage requires a positive peer id")
+		message = getattr(request, "message", None)
+		if not isinstance(message, str) or not message:
+			raise ValueError("messages.sendMessage requires non-empty text")
+		random_id = getattr(request, "random_id", 0)
+		if isinstance(random_id, bool) or not isinstance(random_id, int):
+			raise ValueError("messages.sendMessage random_id must be an integer")
+		if random_id == 0:
+			import secrets
+			random_id = secrets.randbits(63) or 1
+		params = {"peer": {"kind": peer_kind, "id": peer_id,
+			"access_hash": str(getattr(peer, "access_hash", 0))},
+			"message": message, "random_id": str(random_id)}
+		reply_to = getattr(request, "reply_to", None)
+		if reply_to is not None:
+			reply_id = getattr(reply_to, "reply_to_msg_id", 0)
+			top_id = getattr(reply_to, "top_msg_id", 0)
+			if (isinstance(reply_id, bool) or not isinstance(reply_id, int)
+					or reply_id <= 0 or isinstance(top_id, bool)
+				or not isinstance(top_id, int) or top_id < 0):
+				raise ValueError("messages.sendMessage reply_to is invalid")
+			params["reply_to_msg_id"] = reply_id
+			params["top_msg_id"] = top_id
 	elif request.method in {"messages.deleteMessages", "channels.deleteMessages"}:
 		ids = list(request.id)
 		if not ids or len(ids) > 100 or any(isinstance(item, bool)

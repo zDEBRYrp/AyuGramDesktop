@@ -602,6 +602,58 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime._plugins["get_dialogs"][0]
             .get_setting("result"), ("dialogs", "dialog", None))
 
+    def test_raw_send_message_request_applies_response_callback_shape(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("raw_send_message", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_messages_sendMessage()
+        request.peer = TLRPC.TL_inputPeerChannel(77, 123456)
+        request.message = "sent by raw TL"
+        request.random_id = 123456789
+        request.reply_to = TLRPC.TL_inputReplyToMessage()
+        request.reply_to.reply_to_msg_id = 40
+        request.reply_to.top_msg_id = 30
+        send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", (response.__tl_type__,
+            response.updates[0].__tl_type__, getattr(error, "text", None)))
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "check", {})
+        self.assertEqual(effects[0]["method"], "messages.sendMessage")
+        self.assertEqual(effects[0]["params"], {
+            "peer": {"kind": "channel", "id": 77, "access_hash": "123456"},
+            "message": "sent by raw TL", "random_id": "123456789",
+            "reply_to_msg_id": 40, "top_msg_id": 30})
+        dump = '''{ updates
+  updates: [ vector<0x00000000> (1)
+    { updateNewMessage
+      message: { message
+        id: 9 [INT],
+        message: "sent by raw TL" [STRING]
+      }
+    },
+  ],
+  users: [ vector<0x00000000> (0) ],
+  chats: [ vector<0x00000000> (0) ],
+  date: 50 [INT],
+  seq: 0 [INT]
+}'''
+        with collect_effects():
+            dispatch(self.runtime, {"op": "request_result",
+                "request_id": effects[0]["request_id"],
+                "response": {"__tl_dump__": dump}})
+        self.assertEqual(self.runtime._plugins["raw_send_message"][0]
+            .get_setting("result"), ("updates", "updateNewMessage", None))
+
     def test_text_setting_click_callback_runs_in_plugin_scope(self):
         path = self.plugin("text_action", '''
 from base_plugin import BasePlugin

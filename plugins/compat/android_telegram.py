@@ -181,6 +181,23 @@ class _GetDialogs(TLRequest):
 		self.hash = 0
 
 
+class _InputReplyToMessage:
+	def __init__(self, reply_to_msg_id=0, top_msg_id=0):
+		self.reply_to_msg_id = int(reply_to_msg_id)
+		self.top_msg_id = int(top_msg_id)
+
+
+class _SendMessage(TLRequest):
+	method = "messages.sendMessage"
+
+	def __init__(self):
+		super().__init__()
+		self.peer = None
+		self.message = ""
+		self.random_id = 0
+		self.reply_to = None
+
+
 class _DeleteMessages(TLRequest):
 	method = "messages.deleteMessages"
 
@@ -234,6 +251,8 @@ def install_modules():
 		TL_messages_search=_SearchMessages,
 		TL_messages_getReplies=_GetReplies,
 		TL_messages_getDialogs=_GetDialogs,
+		TL_messages_sendMessage=_SendMessage,
+		TL_inputReplyToMessage=_InputReplyToMessage,
 		TL_messages_deleteMessages=_DeleteMessages,
 		TL_channels_deleteMessages=_DeleteChannelMessages,
 		TL_inputChannel=InputChannel,
