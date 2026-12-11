@@ -100,7 +100,9 @@ class Clipboard(BasePlugin):
             self.assertTrue(responses[0]["ok"])
             self.assertTrue(responses[1]["ok"], responses[1])
             self.assertEqual(responses[1]["effects"], [
-                {"type": "clipboard", "text": "copied"}])
+                {"type": "clipboard", "text": "copied"},
+                {"type": "bulletin", "text": "Text copied to clipboard",
+                    "kind": "success", "duration": 2500}])
 
     def test_text_setting_action_round_trips_through_worker_protocol(self):
         with tempfile.TemporaryDirectory() as directory:

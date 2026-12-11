@@ -17,6 +17,8 @@ def copy_to_clipboard(text):
 		raise TypeError("Clipboard text must be a string")
 	from desktop_effects import emit_effect
 	emit_effect({"type": "clipboard", "text": text})
+	emit_effect({"type": "bulletin", "text": "Text copied to clipboard",
+		"kind": "success", "duration": 2500})
 
 
 def run_on_ui_thread(callback, delay=0):

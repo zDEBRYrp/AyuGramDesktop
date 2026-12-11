@@ -2,6 +2,7 @@ import threading
 import unittest
 
 from android_utils import copy_to_clipboard, run_on_ui_thread
+from desktop_effects import collect_effects
 
 
 class AndroidUtilsTests(unittest.TestCase):
@@ -27,9 +28,16 @@ class AndroidUtilsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             run_on_ui_thread(lambda: None, delay=float("inf"))
 
-    def test_clipboard_helper_validates_text_and_requires_host_dispatch(self):
+    def test_clipboard_helper_emits_copy_and_success_bulletin(self):
         with self.assertRaises(TypeError):
             copy_to_clipboard(123)
+        with collect_effects() as effects:
+            copy_to_clipboard("text")
+        self.assertEqual(effects, [
+            {"type": "clipboard", "text": "text"},
+            {"type": "bulletin", "text": "Text copied to clipboard",
+                "kind": "success", "duration": 2500},
+        ])
         with self.assertRaisesRegex(RuntimeError, "outside a host callback"):
             copy_to_clipboard("text")
 
