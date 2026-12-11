@@ -457,6 +457,45 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime._plugins["get_chats"][0]
             .get_setting("result"), ("chats", 1234567890123, "Test group", None))
 
+    def test_get_users_accepts_self_and_decodes_tl_response(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("get_users", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_users_getUsers()
+        request.id.add(TLRPC.TL_inputUser(42, 123456))
+        request.id.add(TLRPC.TL_inputUserSelf())
+        send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", (len(response), response[0].id,
+            response[0].first_name, getattr(error, "text", None)))
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "check", {})
+        self.assertEqual(effects[0]["method"], "users.getUsers")
+        self.assertEqual(effects[0]["params"], {"id": [
+            {"kind": "user", "id": 42, "access_hash": "123456"},
+            {"kind": "self"}]})
+        dump = '''[ vector<0x00000000> (1)
+  { user
+    id: 42 [LONG],
+    first_name: "Alice" [STRING]
+  },
+]'''
+        with collect_effects():
+            dispatch(self.runtime, {"op": "request_result",
+                "request_id": effects[0]["request_id"],
+                "response": {"__tl_dump__": dump}})
+        self.assertEqual(self.runtime._plugins["get_users"][0]
+            .get_setting("result"), (1, 42, "Alice", None))
+
     def test_get_history_sends_input_peer_and_decodes_nested_response(self):
         from desktop_effects import collect_effects
         from worker import dispatch

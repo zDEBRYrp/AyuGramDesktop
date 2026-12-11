@@ -67,6 +67,20 @@ class _InputPeerSelf(InputPeer):
 		super().__init__("self", 0)
 
 
+class InputUser:
+	def __init__(self, user_id=0, access_hash=0):
+		self.kind = "user"
+		self.id = int(user_id)
+		self.user_id = self.id
+		self.access_hash = int(access_hash)
+
+
+class _InputUserSelf(InputUser):
+	def __init__(self):
+		super().__init__()
+		self.kind = "self"
+
+
 class MessagesController:
 	def getChat(self, chat_id):
 		chat = get_peer_context().get("chat")
@@ -127,6 +141,14 @@ class _GetMessages(TLRequest):
 
 class _GetChats(TLRequest):
 	method = "messages.getChats"
+
+	def __init__(self):
+		super().__init__()
+		self.id = _MutableVector()
+
+
+class _GetUsers(TLRequest):
+	method = "users.getUsers"
 
 	def __init__(self):
 		super().__init__()
@@ -322,8 +344,11 @@ def install_modules():
 		TL_channels_getParticipant=_GetChannelParticipant,
 		TL_inputChannel=InputChannel,
 		TL_inputPeerSelf=_InputPeerSelf,
+		TL_inputUser=InputUser,
+		TL_inputUserSelf=_InputUserSelf,
 		TL_messages_getMessages=_GetMessages,
 		TL_messages_getChats=_GetChats,
+		TL_users_getUsers=_GetUsers,
 		TL_messages_readMessageContents=_ReadMessageContents,
 		TL_inputPeerUser=_InputPeerUser,
 		TL_inputPeerChat=_InputPeerChat,

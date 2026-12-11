@@ -162,6 +162,26 @@ def send_request(request, callback):
 				or item > 9223372036854775807 for item in ids):
 			raise ValueError("messages.getChats requires 1 to 100 positive chat ids")
 		params = {"id": ids}
+	elif request.method == "users.getUsers":
+		users = list(request.id)
+		if not users or len(users) > 100:
+			raise ValueError("users.getUsers requires 1 to 100 InputUser values")
+		params_users = []
+		for user in users:
+			kind = getattr(user, "kind", None)
+			if kind == "self":
+				params_users.append({"kind": "self"})
+				continue
+			user_id = getattr(user, "user_id", getattr(user, "id", None))
+			access_hash = getattr(user, "access_hash", None)
+			if (kind != "user" or isinstance(user_id, bool)
+					or not isinstance(user_id, int) or user_id <= 0
+					or isinstance(access_hash, bool)
+					or not isinstance(access_hash, int)):
+				raise ValueError("users.getUsers requires valid InputUser values")
+			params_users.append({"kind": "user", "id": user_id,
+				"access_hash": str(access_hash)})
+		params = {"id": params_users}
 	elif request.method == "messages.getHistory":
 		peer = request.peer
 		peer_kind = getattr(peer, "kind", None)

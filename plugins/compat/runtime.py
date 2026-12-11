@@ -184,7 +184,8 @@ class _TlDumpParser:
 
     def parse(self):
         self._skip()
-        value = self._object()
+        value = self._vector() if self.position < len(self.source) \
+            and self.source[self.position] == "[" else self._object()
         self._skip()
         if self.position != len(self.source):
             raise ValueError("Trailing data after TL object")
@@ -199,6 +200,8 @@ def _decode_tl_dump(payload):
         result = _TlDumpParser(dump).parse()
     except (ValueError, RecursionError):
         return payload
+    if isinstance(result, list):
+        return result
     result.update((key, value) for key, value in payload.items()
         if key != "__tl_dump__")
     result["__tl_dump__"] = dump
