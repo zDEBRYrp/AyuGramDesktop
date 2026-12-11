@@ -52,7 +52,7 @@ bool Manager::enable(const QString &id, Callback callback) {
 				invalidateHookCache();
 			}
 			callback(std::move(response));
-		}, 20000);
+		}, 240000);
 }
 
 bool Manager::disable(const QString &id, Callback callback) {
@@ -78,7 +78,7 @@ bool Manager::restore(Callback callback) {
 				invalidateHookCache();
 			}
 			callback(std::move(response));
-		}, 30000);
+		}, 300000);
 }
 
 bool Manager::settings(const QString &id, Callback callback) {

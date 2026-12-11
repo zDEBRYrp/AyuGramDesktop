@@ -94,7 +94,8 @@ def main():
     if registry is not None:
         from file_utils import configure
         configure(registry.path.parent / "data")
-    runtime = PluginRuntime()
+    runtime = PluginRuntime(
+        registry.path.parent / "libs" if registry is not None else None)
     output = sys.stdout
     try:
         for line in sys.stdin:

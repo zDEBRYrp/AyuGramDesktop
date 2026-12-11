@@ -58,7 +58,11 @@ class PluginRegistry:
             entry["enabled"] = False
             self.save()
             raise ValueError("Plugin file changed; review and register it again")
-        runtime.load(Path(entry["path"]), entry["settings"], expected_sha256=entry["sha256"])
+        requirements = self._requirements_for(
+            {plugin_id for plugin_id, item in self.entries.items() if item.get("enabled")}
+            | {plugin_id})
+        runtime.load(Path(entry["path"]), entry["settings"],
+            expected_sha256=entry["sha256"], dependency_requirements=requirements)
         entry["enabled"] = True
         try:
             self.sync_runtime_settings(runtime)
@@ -101,13 +105,32 @@ class PluginRegistry:
             if temporary and runtime.is_loaded(plugin_id):
                 runtime.unload(plugin_id)
 
-    @staticmethod
-    def _load_entry(plugin_id, entry, runtime, notify_start=False):
+    def _requirements_for(self, plugin_ids):
+        from dependencies import normalize_requirements
+        values = []
+        for plugin_id in plugin_ids:
+            entry = self.entries.get(plugin_id, {})
+            metadata = entry.get("metadata", {})
+            requirement = metadata.get("requirements")
+            if requirement is None:
+                continue
+            if isinstance(requirement, str):
+                values.append(requirement)
+            elif isinstance(requirement, (list, tuple)):
+                values.extend(requirement)
+            else:
+                raise ValueError(f"Invalid requirements metadata for plugin {plugin_id!r}")
+        return normalize_requirements(values)
+
+    def _load_entry(self, plugin_id, entry, runtime, notify_start=False):
         inspection = inspect_source(Path(entry["path"]))
         if inspection.sha256 != entry["sha256"]:
             raise ValueError("Plugin file changed; review and register it again")
+        enabled = {key for key, value in self.entries.items() if value.get("enabled")}
+        enabled.add(plugin_id)
         runtime.load(Path(entry["path"]), entry.get("settings", {}),
-            expected_sha256=entry["sha256"], notify_start=notify_start)
+            expected_sha256=entry["sha256"], notify_start=notify_start,
+            dependency_requirements=self._requirements_for(enabled))
 
     def sync_runtime_settings(self, runtime):
         """Persist changes made through the SDK's plugin_settings facade."""
@@ -124,6 +147,14 @@ class PluginRegistry:
 
     def restore(self, runtime):
         errors = {}
+        enabled_ids = {plugin_id for plugin_id, entry in self.entries.items()
+            if entry.get("enabled")}
+        try:
+            requirements = self._requirements_for(enabled_ids)
+            runtime.ensure_dependencies(requirements)
+        except Exception as error:
+            return {plugin_id: f"{type(error).__name__}: {error}"
+                for plugin_id in enabled_ids}
         for plugin_id, entry in self.entries.items():
             if not entry.get("enabled"):
                 continue
@@ -131,7 +162,8 @@ class PluginRegistry:
                 inspection = inspect_source(Path(entry["path"]))
                 if inspection.sha256 != entry["sha256"]:
                     raise ValueError("Plugin file changed; review and register it again")
-                runtime.load(Path(entry["path"]), entry.get("settings", {}), expected_sha256=entry["sha256"])
+                runtime.load(Path(entry["path"]), entry.get("settings", {}),
+                    expected_sha256=entry["sha256"], dependency_requirements=requirements)
             except Exception as error:
                 entry["enabled"] = False
                 errors[plugin_id] = f"{type(error).__name__}: {error}"

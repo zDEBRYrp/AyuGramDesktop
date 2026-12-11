@@ -293,9 +293,23 @@ private:
 		if (!item) return;
 		const auto entry = item->data(Qt::UserRole).toJsonObject();
 		const auto name = entry.value(QStringLiteral("name")).toString();
-		const auto prompt = QStringLiteral("Установить «%1» от %2?\n\nПлагин — исполняемый код. Устанавливайте только плагины, которым доверяете.\nSHA-256: %3")
+		auto prompt = QStringLiteral("Установить «%1» от %2?\n\nПлагин — исполняемый код. Устанавливайте только плагины, которым доверяете.\nSHA-256: %3")
 			.arg(name, entry.value(QStringLiteral("author")).toString(QStringLiteral("неизвестный автор")),
 				entry.value(QStringLiteral("sha256")).toString());
+		QStringList requirements;
+		const auto requirementValue = entry.value(QStringLiteral("requirements"));
+		if (requirementValue.isArray()) {
+			for (const auto &requirement : requirementValue.toArray()) {
+				if (requirement.isString()) requirements.push_back(requirement.toString());
+			}
+		} else if (requirementValue.isString()) {
+			requirements = requirementValue.toString().split(',', Qt::SkipEmptyParts);
+			for (auto &requirement : requirements) requirement = requirement.trimmed();
+		}
+		if (!requirements.isEmpty()) {
+			prompt += QStringLiteral("\n\nЗависимости PyPI, которые runtime загрузит при включении (только pure-Python wheels):\n• ")
+				+ requirements.join(QStringLiteral("\n• "));
+		}
 		const auto url = QUrl(item->data(Qt::UserRole + 1).toString());
 		const auto expectedSize = entry.value(QStringLiteral("size")).toVariant().toLongLong();
 		const auto suffix = QFileInfo(url.path()).suffix().toLower();
@@ -389,7 +403,7 @@ private:
 				if (!guard->_manager->registerPlugin(path, [guard](QJsonObject registered) {
 					if (!guard || !guard->check(registered)) return;
 					QMessageBox::information(guard, QStringLiteral("Плагины"),
-						QStringLiteral("Плагин установлен. Включите его в списке плагинов."));
+						QStringLiteral("Плагин установлен. Включите его в списке плагинов; при необходимости runtime загрузит заявленные pure-Python зависимости."));
 					if (guard->_installed) guard->_installed();
 				})) guard->showError(QStringLiteral("Процесс плагинов не запущен."));
 			})) {

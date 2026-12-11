@@ -348,17 +348,28 @@ def _menu_condition_matches(expression, context):
 
 
 class PluginRuntime:
-    def __init__(self):
+    def __init__(self, dependency_dir=None):
         self._plugins = {}
         self._managed_import_paths = set()
         self._app_started = False
         self._extracts = {}
         self._plugin_packages = {}
         self._plugin_local_modules = {}
+        self._dependency_dir = Path(dependency_dir) if dependency_dir is not None else None
         from android_telegram import install_modules
         self._android_telegram_modules = install_modules()
 
-    def load(self, path: Path, settings=None, expected_sha256=None, notify_start=True):
+    def ensure_dependencies(self, requirements):
+        requirements = requirements or []
+        if not requirements:
+            return
+        if self._dependency_dir is None:
+            raise RuntimeError("Plugin dependencies need the managed plugin library directory")
+        from dependencies import install_requirements
+        install_requirements(requirements, self._dependency_dir)
+
+    def load(self, path: Path, settings=None, expected_sha256=None, notify_start=True,
+             dependency_requirements=None):
         inspection = inspect_source(path)
         if expected_sha256 is not None and inspection.sha256 != expected_sha256:
             raise ValueError("Plugin file changed; review and register it again")
@@ -368,6 +379,9 @@ class PluginRuntime:
             raise ValueError("Plugin needs literal __id__ and __name__")
         if plugin_id in self._plugins:
             raise ValueError(f"Plugin {plugin_id!r} is already loaded")
+        self.ensure_dependencies(
+            inspection.metadata.get("requirements", [])
+            if dependency_requirements is None else dependency_requirements)
         extraction = None
         plugin_source = path
         if Path(path).suffix.lower() in {".elyx", ".eaf"}:

@@ -60,7 +60,7 @@ class Probe(BasePlugin):
         self.write_archive()
         runtime = PluginRuntime()
         try:
-            runtime.load(self.archive)
+            runtime.load(self.archive, dependency_requirements=[])
             self.assertEqual(runtime.send_message(0, "hello")["message"], "hello from elyx")
             extracted = runtime._extracts["elyx_probe"]
             self.assertTrue(extracted.joinpath("src", "main.py").is_file())
@@ -76,7 +76,7 @@ class Probe(BasePlugin):
         self.assertEqual(result.metadata["id"], "elyx_probe")
         runtime = PluginRuntime()
         try:
-            runtime.load(self.archive)
+            runtime.load(self.archive, dependency_requirements=[])
             self.assertEqual(runtime.send_message(0, "hello")["message"],
                 "hello from elyx")
             extracted = runtime._extracts["elyx_probe"]
