@@ -53,19 +53,54 @@ def run_on_ui_thread_async(callback, *args, **kwargs):
 	return future
 
 
-class R:
+class _Listener:
+	def __init__(self, callback):
+		if not callable(callback):
+			raise TypeError("Listener callback must be callable")
+		from extera_utils.lifecycle import bind_task
+		self.callback = bind_task(callback)
+
+	def jrelease(self):
+		return self.callback.cancel()
+
+
+class R(_Listener):
 	"""Runnable adapter for SDK plugins using ``R(lambda: ...)``."""
 	def __init__(self, callback):
-		self.callback = callback
+		super().__init__(callback)
 
 	def run(self):
 		return self.callback()
+
+	__call__ = run
+
+
+class OnClickListener(_Listener):
+	"""Python-backed desktop counterpart of View.OnClickListener."""
+	def onClick(self, view):
+		return self.callback(view)
+
+	__call__ = onClick
+
+
+class OnLongClickListener(_Listener):
+	"""Python-backed desktop counterpart of View.OnLongClickListener."""
+	def onLongClick(self, view):
+		if self.callback.cancelled:
+			return False
+		result = self.callback(view)
+		if not isinstance(result, bool):
+			raise TypeError("OnLongClickListener callback must return bool")
+		return result
+
+	__call__ = onLongClick
 
 
 def __getattr__(name):
 	if name.startswith("__"):
 		raise AttributeError(name)
-	if name in {"run_on_ui_thread", "run_on_ui_thread_async", "log", "copy_to_clipboard", "R"}:
+	if name in {"run_on_ui_thread", "run_on_ui_thread_async", "log", "copy_to_clipboard",
+			"R", "OnClickListener", "OnLongClickListener"}:
 		return globals()[name]
 	raise NotImplementedError(
 		f"android_utils.{name} requires Android and is unavailable in AyuGram Desktop"

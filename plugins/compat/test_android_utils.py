@@ -1,8 +1,11 @@
 import threading
 import unittest
 
-from android_utils import copy_to_clipboard, run_on_ui_thread
+from android_utils import (
+    OnClickListener, OnLongClickListener, R, copy_to_clipboard, run_on_ui_thread,
+)
 from desktop_effects import collect_effects
+from extera_utils import lifecycle
 
 
 class AndroidUtilsTests(unittest.TestCase):
@@ -27,6 +30,38 @@ class AndroidUtilsTests(unittest.TestCase):
             run_on_ui_thread(lambda: None, delay=True)
         with self.assertRaises(ValueError):
             run_on_ui_thread(lambda: None, delay=float("inf"))
+
+    def test_listener_adapters_dispatch_expected_arguments_and_results(self):
+        clicks = []
+        click = OnClickListener(clicks.append)
+        click.onClick("view")
+        self.assertEqual(clicks, ["view"])
+
+        self.assertTrue(OnLongClickListener(lambda _view: True).onLongClick("view"))
+        self.assertFalse(OnLongClickListener(lambda _view: False).onLongClick("view"))
+        with self.assertRaises(TypeError):
+            OnLongClickListener(lambda _view: None).onLongClick("view")
+        with self.assertRaises(TypeError):
+            OnClickListener(None)
+        with self.assertRaises(TypeError):
+            OnLongClickListener(lambda _view: 1).onLongClick("view")
+
+    def test_runnable_and_listeners_stop_with_plugin_scope(self):
+        plugin_id = "listener_lifecycle_test"
+        lifecycle.begin(plugin_id)
+        seen = []
+        with lifecycle.plugin_context(plugin_id):
+            runnable = R(lambda: seen.append("run"))
+            click = OnClickListener(lambda view: seen.append(view))
+            long_click = OnLongClickListener(lambda _view: True)
+        runnable.run()
+        click.onClick("first")
+        self.assertTrue(long_click.onLongClick("view"))
+        lifecycle.stop(plugin_id)
+        runnable.run()
+        click.onClick("after-unload")
+        self.assertFalse(long_click.onLongClick("view"))
+        self.assertEqual(seen, ["run", "first"])
 
     def test_clipboard_helper_emits_copy_and_success_bulletin(self):
         with self.assertRaises(TypeError):
