@@ -5,6 +5,9 @@ from __future__ import annotations
 import inspect
 import itertools
 import logging
+import ast
+import textwrap
+import uuid
 from dataclasses import dataclass
 from functools import wraps
 
@@ -13,6 +16,7 @@ _logger = logging.getLogger("ayugram.plugin.hooks")
 _targets = {}
 _field_targets = {}
 _field_classes = {}
+_string_targets = {}
 _tokens = itertools.count(1)
 
 
@@ -337,6 +341,171 @@ def _dispatch_call_sites(key, this_object, args, invoke_original):
     return proceed(0, tuple(args))
 
 
+def _dispatch_string_constant(key, value, occurrence, this_object):
+    state = _string_targets.get(key)
+    records = [record for record in state["records"]
+        if record.text == value and
+        (record.occurrence == -1 or record.occurrence == occurrence)] if state else []
+    if not records:
+        return value
+    records.sort(key=lambda record: (-record.priority, record.handle.token))
+
+    def proceed(index, args):
+        if index >= len(records):
+            return args[0]
+        record = records[index]
+        chain = PartialChain(this_object, args,
+            lambda replacement: proceed(index + 1, replacement))
+        return record.callback(chain)
+
+    return proceed(0, (value,))
+
+
+def _target_function(key):
+    descriptor = _targets[key]["descriptor"]
+    return descriptor.__func__ if isinstance(descriptor,
+        (staticmethod, classmethod)) else descriptor
+
+
+def _cleanup_target(key):
+    target = _targets.get(key)
+    if target is None or target["records"] or target["partial_records"] \
+            or target["call_site_records"]:
+        return
+    if _string_targets.get(key, {}).get("records"):
+        return
+    setattr(key[0], key[1], target["base_descriptor"])
+    _targets.pop(key, None)
+
+
+def _rebuild_string_method(key):
+    state = _string_targets[key]
+    target = _targets[key]
+    original_descriptor = target["base_descriptor"]
+    original = original_descriptor.__func__ if isinstance(original_descriptor,
+        (staticmethod, classmethod)) else original_descriptor
+    if not inspect.isfunction(original) or original.__closure__:
+        raise NotImplementedError(
+            "String constant hooks require a Python method with source and no closure")
+    try:
+        source = textwrap.dedent(inspect.getsource(original))
+        tree = ast.parse(source)
+    except (OSError, TypeError, IndentationError, SyntaxError) as error:
+        raise NotImplementedError(
+            "String constant hooks require inspectable Python source") from error
+    function_node = next((node for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == original.__name__), None)
+    if function_node is None or not isinstance(function_node, ast.FunctionDef):
+        raise NotImplementedError("Only regular Python methods can use string constant hooks")
+    helper_name = state["helper_name"]
+    hooked_texts = {record.text for record in state["records"]}
+    occurrences = {}
+
+    class RewriteConstants(ast.NodeTransformer):
+        def visit_FunctionDef(self, node):
+            if node is not function_node:
+                return node
+            node.decorator_list = []
+            node.returns = None
+            if (node.body and isinstance(node.body[0], ast.Expr)
+                    and isinstance(node.body[0].value, ast.Constant)
+                    and isinstance(node.body[0].value.value, str)):
+                node.body.pop(0)
+            for argument in (*node.args.posonlyargs, *node.args.args,
+                    *node.args.kwonlyargs):
+                argument.annotation = None
+            node.args.defaults = []
+            node.args.kw_defaults = [None for _ in node.args.kwonlyargs]
+            return self.generic_visit(node)
+
+        def visit_Constant(self, node):
+            if not isinstance(node.value, str) or node.value not in hooked_texts:
+                return node
+            occurrence = occurrences.get(node.value, 0)
+            occurrences[node.value] = occurrence + 1
+            first_arg = original.__code__.co_varnames[0] if original.__code__.co_argcount else None
+            this_object = (ast.Constant(None) if isinstance(original_descriptor, staticmethod)
+                or first_arg is None else ast.Name(first_arg, ast.Load()))
+            replacement = ast.Call(ast.Name(helper_name, ast.Load()),
+                [ast.Constant(node.value), ast.Constant(occurrence), this_object], [])
+            return ast.copy_location(replacement, node)
+
+    module = ast.Module(body=[RewriteConstants().visit(function_node)], type_ignores=[])
+    ast.fix_missing_locations(module)
+    namespace = {}
+    exec(compile(module, original.__code__.co_filename, "exec"),
+        original.__globals__, namespace)
+    rewritten = namespace[original.__name__]
+    rewritten.__code__ = rewritten.__code__.replace(
+        co_firstlineno=original.__code__.co_firstlineno)
+    rewritten.__defaults__ = original.__defaults__
+    rewritten.__kwdefaults__ = original.__kwdefaults__
+    rewritten.__annotations__ = dict(original.__annotations__)
+    rewritten.__dict__.update(original.__dict__)
+    rewritten.__module__ = original.__module__
+    rewritten.__qualname__ = original.__qualname__
+    rewritten.__doc__ = original.__doc__
+    if isinstance(original_descriptor, staticmethod):
+        target["descriptor"] = staticmethod(rewritten)
+    elif isinstance(original_descriptor, classmethod):
+        target["descriptor"] = classmethod(rewritten)
+    else:
+        target["descriptor"] = rewritten
+    return occurrences
+
+
+def hook_string_constant(plugin, in_method, text, callback, occurrence=-1, priority=0):
+    if not isinstance(in_method, MethodReference):
+        raise TypeError("hook_string_constant expects a reflection method")
+    if not isinstance(text, str):
+        raise TypeError("string constant must be a string")
+    if not callable(callback):
+        raise TypeError("partial hook callback must be callable")
+    if isinstance(occurrence, bool) or not isinstance(occurrence, int):
+        raise TypeError("occurrence must be an integer")
+    if occurrence < -1:
+        raise ValueError("occurrence must be -1 or a non-negative integer")
+    if isinstance(priority, bool) or not isinstance(priority, int):
+        raise TypeError("Hook priority must be an integer")
+    key = _install_target(in_method.owner, in_method.name)
+    state = _string_targets.get(key)
+    if state is None:
+        helper_name = "_ayugram_string_hook_" + uuid.uuid4().hex
+        state = {"records": [], "helper_name": helper_name,
+            "globals": _target_function(key).__globals__}
+        state["globals"][helper_name] = lambda value, index, this_object, _key=key: \
+            _dispatch_string_constant(_key, value, index, this_object)
+        _string_targets[key] = state
+    token = next(_tokens)
+    handle = HookHandle(in_method.owner, in_method.name, token)
+    record = _StringRecord(handle, plugin, callback, priority, text, occurrence)
+    state["records"].append(record)
+    try:
+        occurrences = _rebuild_string_method(key)
+        if occurrence >= 0 and occurrences.get(text, 0) <= occurrence:
+            state["records"].remove(record)
+            if state["records"]:
+                _rebuild_string_method(key)
+            else:
+                state["globals"].pop(state["helper_name"], None)
+                _string_targets.pop(key, None)
+                target = _targets.get(key)
+                if target is not None:
+                    target["descriptor"] = target["base_descriptor"]
+                    _cleanup_target(key)
+            raise LookupError(f"String constant {text!r} occurrence {occurrence} not found")
+    except BaseException:
+        state["records"].remove(record)
+        if not state["records"]:
+            state["globals"].pop(state["helper_name"], None)
+            _string_targets.pop(key, None)
+            _cleanup_target(key)
+        raise
+    plugin._partial_hook_handles.append(handle)
+    return handle
+
+
 def _dispatch_field_access(instance, name, kind, invoke_original):
     caller = inspect.currentframe().f_back.f_back
     owner = type(instance)
@@ -458,10 +627,10 @@ def _install_target(owner, name):
         @wraps(original)
         def wrapper(*args, **kwargs):
             if kwargs:
-                return original(*args, **kwargs)
+                return _target_function(key)(*args, **kwargs)
             return _dispatch_call_sites(key, None, args,
                 lambda values: _dispatch(key, None, values,
-                    lambda final: original(*final)))
+                    lambda final: _target_function(key)(*final)))
 
         patched = staticmethod(wrapper)
     elif isinstance(descriptor, classmethod):
@@ -470,10 +639,10 @@ def _install_target(owner, name):
         @wraps(original)
         def wrapper(cls, *args, **kwargs):
             if kwargs:
-                return original(cls, *args, **kwargs)
+                return _target_function(key)(cls, *args, **kwargs)
             return _dispatch_call_sites(key, cls, args,
                 lambda values: _dispatch(key, cls, values,
-                    lambda final: original(cls, *final)))
+                    lambda final: _target_function(key)(cls, *final)))
 
         patched = classmethod(wrapper)
     elif inspect.isfunction(descriptor):
@@ -482,15 +651,16 @@ def _install_target(owner, name):
         @wraps(original)
         def wrapper(this_object, *args, **kwargs):
             if kwargs:
-                return original(this_object, *args, **kwargs)
+                return _target_function(key)(this_object, *args, **kwargs)
             return _dispatch_call_sites(key, this_object, args,
                 lambda values: _dispatch(key, this_object, values,
-                    lambda final: original(this_object, *final)))
+                    lambda final: _target_function(key)(this_object, *final)))
 
         patched = wrapper
     else:
         raise TypeError(f"{owner.__name__}.{name} is not a hookable Python method")
-    _targets[key] = {"descriptor": descriptor, "records": [],
+    _targets[key] = {"descriptor": descriptor, "base_descriptor": descriptor,
+        "records": [],
         "partial_records": [], "call_site_records": []}
     setattr(owner, name, patched)
     return key
@@ -593,9 +763,7 @@ def unhook_method(plugin, handle):
     records.remove(match)
     if handle in plugin._method_hook_handles:
         plugin._method_hook_handles.remove(handle)
-    if not records and not target["partial_records"] and not target["call_site_records"]:
-        setattr(handle.owner, handle.name, target["descriptor"])
-        _targets.pop(key, None)
+    _cleanup_target(key)
     return True
 
 
@@ -622,6 +790,16 @@ class _CallSiteRecord:
     callback: object
     priority: int
     caller_code: object
+
+
+@dataclass
+class _StringRecord:
+    handle: HookHandle
+    plugin: object
+    callback: object
+    priority: int
+    text: str
+    occurrence: int
 
 
 def hook_call_site(plugin, in_method, callee, callback, occurrence=-1, priority=0):
@@ -688,9 +866,23 @@ def unhook_partial(plugin, handle):
             selected.remove(match)
             if handle in plugin._partial_hook_handles:
                 plugin._partial_hook_handles.remove(handle)
-            if not records and not call_site_records and not target["records"]:
-                setattr(handle.owner, handle.name, target["descriptor"])
-                _targets.pop(key, None)
+            _cleanup_target(key)
+            return True
+    string_state = _string_targets.get(key)
+    if string_state is not None:
+        match = next((record for record in string_state["records"]
+            if record.handle == handle and record.plugin is plugin), None)
+        if match is not None:
+            string_state["records"].remove(match)
+            if handle in plugin._partial_hook_handles:
+                plugin._partial_hook_handles.remove(handle)
+            if string_state["records"]:
+                _rebuild_string_method(key)
+            else:
+                string_state["globals"].pop(string_state["helper_name"], None)
+                _string_targets.pop(key, None)
+                target["descriptor"] = target["base_descriptor"]
+                _cleanup_target(key)
             return True
     field_target = _field_targets.get(key)
     if field_target is None:

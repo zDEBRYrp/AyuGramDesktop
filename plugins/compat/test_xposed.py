@@ -147,6 +147,22 @@ class Plugin(BasePlugin):
         self.assertTrue(plugin.unhook_partial(plugin.write_hook))
         self.assertEqual(plugin.target.read_value(), 100)
 
+    def test_string_constant_partial_hook_and_unload_restore_source(self):
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from hook_utils import get_method
+class Plugin(BasePlugin):
+    def format_count(self, count):
+        return f"{count}K"
+    def on_plugin_load(self):
+        self.partial = self.hook_string_constant(
+            get_method(Plugin, "format_count"), "K",
+            lambda chain: chain.proceed("к"))
+''')
+        self.assertEqual(plugin.format_count(12), "12к")
+        self.assertTrue(plugin.unhook_partial(plugin.partial))
+        self.assertEqual(plugin.format_count(12), "12K")
+
     def test_hook_load_failure_restores_patched_method(self):
         from org.telegram.messenger import ChatObject
 

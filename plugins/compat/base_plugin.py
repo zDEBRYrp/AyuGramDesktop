@@ -357,6 +357,10 @@ class BasePlugin:
         from xposed import hook_field_write
         return hook_field_write(self, in_method, field, callback, occurrence, priority)
 
+    def hook_string_constant(self, in_method, text, callback, occurrence=-1, priority=0):
+        from xposed import hook_string_constant
+        return hook_string_constant(self, in_method, text, callback, occurrence, priority)
+
     def unhook_partial(self, handle):
         from xposed import unhook_partial
         return unhook_partial(self, handle)
@@ -378,7 +382,6 @@ class BasePlugin:
         # can be hooked; Android app/JVM methods are not present on Desktop.
         return False
 
-    hook_string_constant = _unsupported_android_hook
 
     def client(self, account=None):
         """Return the SDK's account-bound client helper facade."""
