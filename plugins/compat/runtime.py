@@ -28,7 +28,8 @@ def _plugin_scope(plugin, account=None):
     # helpers. Bind those calls to the plugin currently being invoked.
     from client_utils import account_scope
     from plugin_settings import bind_plugin
-    with bind_plugin(plugin), account_scope(account):
+    from extera_utils.lifecycle import plugin_context
+    with plugin_context(plugin.id), bind_plugin(plugin), account_scope(account):
         yield
 
 
@@ -438,6 +439,8 @@ class PluginRuntime:
             plugin.version = str(inspection.metadata.get("version", ""))
             from log_utils import Logger
             plugin.logger = Logger("plugin." + plugin_id)
+            from extera_utils.lifecycle import begin
+            module.__dict__["__extera_plugin_scope__"] = begin(plugin_id, plugin)
             if settings is not None:
                 plugin.import_settings(settings)
             with _plugin_scope(plugin):
@@ -455,6 +458,8 @@ class PluginRuntime:
                     plugin.logger.exception("Plugin failed during app START event")
             return inspection
         except BaseException:
+            from extera_utils.lifecycle import stop
+            stop(plugin_id)
             if "plugin" in locals():
                 try:
                     plugin.unhook_all()
@@ -494,6 +499,8 @@ class PluginRuntime:
             with _plugin_scope(plugin):
                 plugin.on_plugin_unload()
         finally:
+            from extera_utils.lifecycle import stop
+            stop(plugin_id)
             try:
                 plugin.unhook_all()
             except Exception:

@@ -33,11 +33,14 @@ def run_on_ui_thread(callback, delay=0):
 		raise TypeError("UI callback delay must be a number of milliseconds")
 	if not math.isfinite(delay):
 		raise ValueError("UI callback delay must be finite")
+	from extera_utils.lifecycle import bind_task
+	callback = bind_task(callback)
 	if delay <= 0:
 		return callback()
 	timer = Timer(delay / 1000, callback)
 	timer.daemon = True
 	timer.start()
+	callback.set_cancel(timer.cancel)
 	return timer
 
 

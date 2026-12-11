@@ -84,6 +84,8 @@ def run_on_queue(fn, queue_name=PLUGINS_QUEUE, delay=0):
 		raise TypeError("Queue delay must be a number of milliseconds")
 	if not math.isfinite(delay):
 		raise ValueError("Queue delay must be finite")
+	from extera_utils.lifecycle import bind_task
+	fn = bind_task(fn)
 	context = copy_context()
 	if delay <= 0:
 		return get_queue_by_name(queue_name).submit(context.run, fn)
@@ -109,6 +111,8 @@ def run_on_queue(fn, queue_name=PLUGINS_QUEUE, delay=0):
 	timer = Timer(delay / 1000, submit_after_delay)
 	timer.daemon = True
 	timer.start()
+	if hasattr(fn, "set_cancel"):
+		fn.set_cancel(lambda: (timer.cancel(), future.cancel()))
 	return future
 
 

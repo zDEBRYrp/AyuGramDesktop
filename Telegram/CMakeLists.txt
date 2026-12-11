@@ -98,6 +98,7 @@ set_target_properties(Telegram PROPERTIES AUTOMOC ON)
 set(ayu_plugin_worker_dir "${CMAKE_CURRENT_SOURCE_DIR}/../plugins/compat")
 add_custom_command(TARGET Telegram POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:Telegram>/modules/plugins/compat/ui"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:Telegram>/modules/plugins/compat/extera_utils"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${ayu_plugin_worker_dir}/base_plugin.py"
         "${ayu_plugin_worker_dir}/android_telegram.py"
@@ -120,6 +121,10 @@ add_custom_command(TARGET Telegram POST_BUILD
         "${ayu_plugin_worker_dir}/ui/bulletin.py"
         "${ayu_plugin_worker_dir}/ui/alert.py"
         "$<TARGET_FILE_DIR:Telegram>/modules/plugins/compat/ui"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${ayu_plugin_worker_dir}/extera_utils/__init__.py"
+        "${ayu_plugin_worker_dir}/extera_utils/lifecycle.py"
+        "$<TARGET_FILE_DIR:Telegram>/modules/plugins/compat/extera_utils"
     VERBATIM
 )
 
