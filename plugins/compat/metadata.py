@@ -132,6 +132,9 @@ def _plugin_compatibility_warnings(references: set[str], metadata: dict[str, Any
 	version_warning = sdk_version_warning(metadata)
 	if version_warning:
 		warnings.append(version_warning)
+	app_warning = app_version_warning(metadata)
+	if app_warning:
+		warnings.append(app_warning)
 	return sorted(warnings)
 
 
@@ -157,6 +160,19 @@ def validate_sdk_version(metadata: dict[str, Any]) -> None:
 	warning = sdk_version_warning(metadata)
 	if warning:
 		raise ValueError(warning)
+
+
+def app_version_warning(metadata: dict[str, Any]) -> str | None:
+	requirement = metadata.get("app_version")
+	if requirement in (None, ""):
+		return None
+	try:
+		from pip._vendor.packaging.specifiers import SpecifierSet
+		SpecifierSet(requirement)
+	except (ImportError, TypeError, ValueError) as error:
+		return f"Invalid __app_version__ requirement {requirement!r}: {error}"
+	return (f"Cannot verify __app_version__ requirement {requirement!r}: "
+		"AyuGram Desktop has no exteraGram Android app-version identity")
 
 
 def _safe_member(name: str) -> str:

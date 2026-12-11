@@ -31,8 +31,21 @@ class MetadataTests(unittest.TestCase):
             self.assertEqual(result.metadata["app_version"], ">=12.0")
             self.assertEqual(result.imports, ["android.widget", "base_plugin"])
             self.assertEqual(result.warnings, [])
-            self.assertEqual(len(result.compatibility_warnings), 1)
-            self.assertIn("android.widget", result.compatibility_warnings[0])
+            self.assertEqual(len(result.compatibility_warnings), 2)
+            self.assertTrue(any("android.widget" in warning
+                for warning in result.compatibility_warnings))
+            self.assertTrue(any("Cannot verify __app_version__" in warning
+                for warning in result.compatibility_warnings))
+
+    def test_invalid_app_version_requirement_is_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bad_app_version.plugin"
+            path.write_text(
+                '__id__ = "bad_app_version"\n__name__ = "Bad version"\n'
+                '__app_version__ = "banana"\n', encoding="utf-8")
+            result = inspect_source(path)
+            self.assertTrue(any("Invalid __app_version__" in warning
+                for warning in result.compatibility_warnings))
 
     def test_android_class_lookups_are_reported_as_unsupported(self):
         with tempfile.TemporaryDirectory() as directory:
