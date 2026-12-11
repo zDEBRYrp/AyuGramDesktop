@@ -126,6 +126,7 @@ add_custom_command(TARGET Telegram POST_BUILD
         "${ayu_plugin_worker_dir}/extera_utils/lifecycle.py"
         "${ayu_plugin_worker_dir}/extera_utils/get_caller.py"
         "${ayu_plugin_worker_dir}/extera_utils/metadata_parser.py"
+        "${ayu_plugin_worker_dir}/extera_utils/text_formatting.py"
         "$<TARGET_FILE_DIR:Telegram>/modules/plugins/compat/extera_utils"
     VERBATIM
 )
