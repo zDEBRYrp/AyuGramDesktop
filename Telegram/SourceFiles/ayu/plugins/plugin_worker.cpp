@@ -497,6 +497,70 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();
+	} else if (method == QStringLiteral("messages.deleteMessages")) {
+		const auto values = params.value(QStringLiteral("id")).toArray();
+		if (values.isEmpty() || values.size() > 100
+			|| !params.value(QStringLiteral("revoke")).isBool()) {
+			complete({}, QStringLiteral("MESSAGE_IDS_INVALID"));
+			return;
+		}
+		auto ids = QVector<MTPint>();
+		ids.reserve(values.size());
+		for (const auto &value : values) {
+			const auto id = SafeJsonInteger(value);
+			if (!id || *id <= 0 || *id > INT_MAX) {
+				complete({}, QStringLiteral("MESSAGE_IDS_INVALID"));
+				return;
+			}
+			ids.push_back(MTP_int(int(*id)));
+		}
+		using Flag = MTPmessages_DeleteMessages::Flag;
+		const auto flags = params.value(QStringLiteral("revoke")).toBool()
+			? MTP_flags(Flag::f_revoke)
+			: MTP_flags(Flag(0));
+		session->api().request(MTPmessages_DeleteMessages(
+			flags, MTP_vector<MTPint>(std::move(ids))
+		)).done([complete](const MTPmessages_AffectedMessages &result) {
+			const auto &data = result.c_messages_affectedMessages();
+			complete(QJsonObject{
+				{QStringLiteral("pts"), data.vpts().v},
+				{QStringLiteral("pts_count"), data.vpts_count().v}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
+	} else if (method == QStringLiteral("channels.deleteMessages")) {
+		const auto values = params.value(QStringLiteral("id")).toArray();
+		const auto channelId = SafeJsonInteger(
+			params.value(QStringLiteral("channel_id")));
+		bool hashValid = false;
+		const auto accessHash = params.value(QStringLiteral("access_hash"))
+			.toString().toLongLong(&hashValid);
+		if (values.isEmpty() || values.size() > 100
+			|| !channelId || *channelId <= 0 || !hashValid) {
+			complete({}, QStringLiteral("CHANNEL_INVALID"));
+			return;
+		}
+		auto ids = QVector<MTPint>();
+		ids.reserve(values.size());
+		for (const auto &value : values) {
+			const auto id = SafeJsonInteger(value);
+			if (!id || *id <= 0 || *id > INT_MAX) {
+				complete({}, QStringLiteral("MESSAGE_IDS_INVALID"));
+				return;
+			}
+			ids.push_back(MTP_int(int(*id)));
+		}
+		session->api().request(MTPchannels_DeleteMessages(
+			MTP_inputChannel(MTP_long(*channelId), MTP_long(accessHash)),
+			MTP_vector<MTPint>(std::move(ids))
+		)).done([complete](const MTPmessages_AffectedMessages &result) {
+			const auto &data = result.c_messages_affectedMessages();
+			complete(QJsonObject{
+				{QStringLiteral("pts"), data.vpts().v},
+				{QStringLiteral("pts_count"), data.vpts_count().v}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
 	} else {
 		complete({}, QStringLiteral("REQUEST_UNSUPPORTED"));
 	}

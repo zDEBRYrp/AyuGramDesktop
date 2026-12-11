@@ -135,6 +135,24 @@ class _GetHistory(TLRequest):
 		self.hash = 0
 
 
+class _DeleteMessages(TLRequest):
+	method = "messages.deleteMessages"
+
+	def __init__(self):
+		super().__init__()
+		self.id = _MutableVector()
+		self.revoke = True
+
+
+class _DeleteChannelMessages(TLRequest):
+	method = "channels.deleteMessages"
+
+	def __init__(self):
+		super().__init__()
+		self.channel = None
+		self.id = _MutableVector()
+
+
 class _MutableVector(list):
 	def add(self, value):
 		self.append(value)
@@ -167,6 +185,9 @@ def install_modules():
 		TL_channels_getFullChannel=_GetFullChannel,
 		TL_messages_getFullChat=_GetFullChat,
 		TL_messages_getHistory=_GetHistory,
+		TL_messages_deleteMessages=_DeleteMessages,
+		TL_channels_deleteMessages=_DeleteChannelMessages,
+		TL_inputChannel=InputChannel,
 		TL_messages_getMessages=_GetMessages,
 		TL_messages_readMessageContents=_ReadMessageContents,
 		TL_inputPeerUser=_InputPeerUser,

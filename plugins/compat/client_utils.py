@@ -178,6 +178,29 @@ def send_request(request, callback):
 			params[field] = value
 		if not 1 <= params["limit"] <= 100:
 			raise ValueError("messages.getHistory limit must be between 1 and 100")
+	elif request.method in {"messages.deleteMessages", "channels.deleteMessages"}:
+		ids = list(request.id)
+		if not ids or len(ids) > 100 or any(isinstance(item, bool)
+				or not isinstance(item, int) or item <= 0 or item > 2147483647
+				for item in ids):
+			raise ValueError(f"{request.method} requires 1 to 100 positive message ids")
+		params = {"id": ids}
+		if request.method == "messages.deleteMessages":
+			if type(request.revoke) is not bool:
+				raise ValueError("messages.deleteMessages revoke must be a boolean")
+			params["revoke"] = request.revoke
+		else:
+			channel = request.channel
+			if channel is None:
+				raise ValueError("channels.deleteMessages requires channel")
+			channel_id = getattr(channel, "channel_id", None)
+			access_hash = getattr(channel, "access_hash", None)
+			if (isinstance(channel_id, bool) or not isinstance(channel_id, int)
+					or channel_id <= 0 or isinstance(access_hash, bool)
+					or not isinstance(access_hash, int)):
+				raise ValueError("channels.deleteMessages requires a valid InputChannel")
+			params["channel_id"] = channel_id
+			params["access_hash"] = str(access_hash)
 	else:
 		raise NotImplementedError(f"MTProto request {request.method!r} is not supported yet")
 	from plugin_settings import _plugin

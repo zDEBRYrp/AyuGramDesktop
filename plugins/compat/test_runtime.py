@@ -421,6 +421,45 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime._plugins["get_history"][0]
             .get_setting("result"), ("messages", 89, "history result", None))
 
+    def test_delete_message_requests_build_and_deliver_results(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("delete_messages", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        basic = TLRPC.TL_messages_deleteMessages()
+        basic.id.add(17)
+        basic.revoke = False
+        send_request(basic, self.on_result)
+        channel = TLRPC.TL_channels_deleteMessages()
+        channel.channel = TLRPC.TL_inputChannel(77, 123456)
+        channel.id.add(19)
+        send_request(channel, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", (response.pts, response.pts_count,
+            getattr(error, "text", None)))
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "check", {})
+        self.assertEqual([item["method"] for item in effects], [
+            "messages.deleteMessages", "channels.deleteMessages"])
+        self.assertEqual(effects[0]["params"], {"id": [17], "revoke": False})
+        self.assertEqual(effects[1]["params"], {"id": [19],
+            "channel_id": 77, "access_hash": "123456"})
+        with collect_effects():
+            for item in effects:
+                dispatch(self.runtime, {"op": "request_result",
+                    "request_id": item["request_id"],
+                    "response": {"pts": 50, "pts_count": 1}})
+        self.assertEqual(self.runtime._plugins["delete_messages"][0]
+            .get_setting("result"), (50, 1, None))
+
     def test_text_setting_click_callback_runs_in_plugin_scope(self):
         path = self.plugin("text_action", '''
 from base_plugin import BasePlugin
