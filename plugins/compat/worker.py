@@ -47,6 +47,13 @@ def dispatch(runtime, request, registry=None):
         return runtime.set_setting(request["id"], request["key"], request["value"])
     if operation == "invoke_setting_action":
         return runtime.invoke_setting_action(request["id"], request["row_index"])
+    if operation == "alert_dialog_action":
+        from ui.alert import dispatch_action
+        return dispatch_action(request["dialog_id"], request["which"])
+    if operation == "alert_dialog_closed":
+        from ui.alert import dispatch_closed
+        return dispatch_closed(request["dialog_id"], request.get("cancelled", False),
+            request.get("back", False))
     if operation == "send_message":
         return runtime.send_message(request["account"], request["message"],
             request.get("peer_context"))
@@ -105,6 +112,7 @@ def main():
                     if registry is not None and request.get("op") in {
                         "send_message", "request_result", "plugin_hook", "invoke_menu_item",
                         "invoke_setting_action", "app_event", "open_file",
+                        "alert_dialog_action", "alert_dialog_closed",
                     }:
                         registry.sync_runtime_settings(runtime)
                 response = {"request_id": request_id, "ok": True, "result": result}

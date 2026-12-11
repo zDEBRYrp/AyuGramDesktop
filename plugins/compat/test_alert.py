@@ -1,0 +1,92 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from desktop_effects import collect_effects
+from runtime import PluginRuntime
+from worker import dispatch
+
+
+class AlertDialogTests(unittest.TestCase):
+	def setUp(self):
+		self.temp = tempfile.TemporaryDirectory()
+		self.path = Path(self.temp.name) / "dialog.plugin"
+		self.path.write_text('''
+from base_plugin import BasePlugin
+from ui.alert import AlertDialogBuilder
+from ui.settings import Text
+__id__ = "dialog"
+__name__ = "Dialog"
+class Dialog(BasePlugin):
+    def create_settings(self):
+        return [Text(text="Show", on_click=self.show_dialog)]
+    def show_dialog(self, view):
+        self.builder = AlertDialogBuilder(None)
+        self.builder.set_title("Title").set_message("Message")
+        self.builder.set_positive_button("OK", self.accepted)
+        self.builder.set_negative_button("Cancel", self.cancelled)
+        self.builder.set_on_cancel_listener(lambda builder: self.set_setting("cancel", True))
+        self.builder.set_on_back_button_listener(lambda builder, which: self.set_setting("back", which))
+        self.builder.set_on_dismiss_listener(lambda builder: self.set_setting("dismissed", True))
+        self.builder.show()
+    def accepted(self, builder, which): self.set_setting("choice", which)
+    def cancelled(self, builder, which): self.set_setting("choice", which)
+''', encoding="utf-8")
+		self.runtime = PluginRuntime()
+		self.runtime.load(self.path)
+
+	def tearDown(self):
+		self.runtime.close()
+		self.temp.cleanup()
+
+	def _show(self):
+		with collect_effects() as effects:
+			self.runtime.invoke_setting_action("dialog", 0)
+		self.assertEqual(len(effects), 1)
+		return effects[0]
+
+	def test_message_buttons_route_callback_and_dismiss_callbacks(self):
+		effect = self._show()
+		self.assertEqual(effect["type"], "alert_dialog")
+		self.assertEqual(effect["title"], "Title")
+		self.assertEqual(effect["message"], "Message")
+		self.assertEqual([button["text"] for button in effect["buttons"]], ["OK", "Cancel"])
+		with collect_effects() as effects:
+			dispatch(self.runtime, {"op": "alert_dialog_action",
+				"dialog_id": effect["dialog_id"], "which": -1})
+		self.assertEqual(self.runtime._plugins["dialog"][0].get_setting("choice"), -1)
+		self.assertEqual(effects, [])
+		dispatch(self.runtime, {"op": "alert_dialog_closed",
+			"dialog_id": effect["dialog_id"], "cancelled": False})
+		plugin = self.runtime._plugins["dialog"][0]
+		self.assertTrue(plugin.get_setting("dismissed"))
+		self.assertIsNone(plugin.get_setting("cancel"))
+
+	def test_cancel_routes_cancel_and_dismiss_listeners(self):
+		effect = self._show()
+		dispatch(self.runtime, {"op": "alert_dialog_action",
+			"dialog_id": effect["dialog_id"], "which": -2})
+		dispatch(self.runtime, {"op": "alert_dialog_closed",
+			"dialog_id": effect["dialog_id"], "cancelled": True, "back": True})
+		plugin = self.runtime._plugins["dialog"][0]
+		self.assertEqual(plugin.get_setting("choice"), -2)
+		self.assertTrue(plugin.get_setting("cancel"))
+		self.assertEqual(plugin.get_setting("back"), -2)
+		self.assertTrue(plugin.get_setting("dismissed"))
+
+	def test_unloading_plugin_emits_dialog_dismiss_effect(self):
+		self._show()
+		with collect_effects() as effects:
+			self.runtime.unload("dialog")
+		self.assertEqual(effects[0]["type"], "dismiss_alert_dialog")
+
+	def test_progress_dialogs_fail_explicitly_on_desktop(self):
+		from ui.alert import AlertDialogBuilder
+		with self.assertRaises(NotImplementedError):
+			AlertDialogBuilder(None, AlertDialogBuilder.ALERT_TYPE_SPINNER)
+		with self.assertRaises(NotImplementedError):
+			AlertDialogBuilder(None).set_progress(50)
+
+
+if __name__ == "__main__":
+	unittest.main()

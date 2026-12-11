@@ -29,11 +29,15 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonParseError>
+#include <QtCore/QHash>
 #include <QtCore/QPointer>
 #include <QtCore/QFileInfo>
 #include <QtCore/QTimer>
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
+#include <QtWidgets/QMessageBox>
+#include <QtWidgets/QAbstractButton>
+#include <QtWidgets/QPushButton>
 
 #include <climits>
 #include <cmath>
@@ -123,6 +127,8 @@ bool AppendTextEntities(TextWithTags &text, const QJsonArray &entities) {
 }
 
 void ApplyBulletinEffect(const QJsonObject &effect);
+void ApplyAlertDialogEffect(Worker *worker, const QJsonObject &effect);
+void DismissAlertDialogEffect(const QJsonObject &effect);
 void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect);
 void ApplySendMessageEffect(const QJsonObject &effect);
 void ApplySendMediaEffect(const QJsonObject &effect);
@@ -140,6 +146,10 @@ void ApplyEffects(Worker *worker, const QJsonObject &response) {
 			}
 		} else if (type == QStringLiteral("bulletin")) {
 			ApplyBulletinEffect(effect);
+		} else if (type == QStringLiteral("alert_dialog")) {
+			ApplyAlertDialogEffect(worker, effect);
+		} else if (type == QStringLiteral("dismiss_alert_dialog")) {
+			DismissAlertDialogEffect(effect);
 		} else if (type == QStringLiteral("rpc_request")) {
 			ApplyRpcRequestEffect(worker, effect);
 		} else if (type == QStringLiteral("send_text")
@@ -152,6 +162,121 @@ void ApplyEffects(Worker *worker, const QJsonObject &response) {
 			ApplyEditMessageEffect(effect);
 		}
 	}
+}
+
+namespace {
+
+QHash<qint64, QPointer<QMessageBox>> &AlertDialogs() {
+	static auto dialogs = QHash<qint64, QPointer<QMessageBox>>();
+	return dialogs;
+}
+
+void RequestAlertDialogCallback(
+		QPointer<Worker> worker,
+		qint64 dialogId,
+		const QString &operation,
+		int which = 0,
+		bool cancelled = false,
+		bool back = false) {
+	if (!worker) return;
+	auto request = QJsonObject{
+		{QStringLiteral("op"), operation},
+		{QStringLiteral("dialog_id"), double(dialogId)},
+	};
+	if (operation == QStringLiteral("alert_dialog_action")) {
+		request.insert(QStringLiteral("which"), which);
+	} else {
+		request.insert(QStringLiteral("cancelled"), cancelled);
+		request.insert(QStringLiteral("back"), back);
+	}
+	worker->request(std::move(request), [](QJsonObject response) {
+		if (!response.value(QStringLiteral("ok")).toBool()) {
+			qWarning() << "Plugin alert dialog callback failed:"
+				<< response.value(QStringLiteral("error")).toString();
+		}
+	}, 30000);
+}
+
+} // namespace
+
+void ApplyAlertDialogEffect(Worker *worker, const QJsonObject &effect) {
+	const auto dialogIdValue = SafeJsonInteger(
+		effect.value(QStringLiteral("dialog_id")));
+	const auto title = effect.value(QStringLiteral("title"));
+	const auto message = effect.value(QStringLiteral("message"));
+	const auto buttons = effect.value(QStringLiteral("buttons")).toArray();
+	if (!dialogIdValue || *dialogIdValue <= 0 || !title.isString()
+		|| !message.isString() || buttons.size() > 100) {
+		return;
+	}
+	const auto dialogId = *dialogIdValue;
+	if (AlertDialogs().contains(dialogId) && AlertDialogs().value(dialogId)) {
+		return;
+	}
+	auto parent = Core::App().activeWindow();
+	auto parentWidget = parent ? parent->widget().get() : nullptr;
+	auto dialog = new QMessageBox(QMessageBox::Information,
+		title.toString(), message.toString(), QMessageBox::NoButton,
+		parentWidget);
+	dialog->setAttribute(Qt::WA_DeleteOnClose);
+	const auto cancelable = effect.value(QStringLiteral("cancelable")).toBool(true);
+	dialog->setWindowFlag(Qt::WindowCloseButtonHint, cancelable);
+	if (buttons.isEmpty()) {
+		dialog->addButton(QMessageBox::Ok)->setProperty(
+			"ayugramWhich", -1);
+	}
+	for (const auto &value : buttons) {
+		if (!value.isObject()) continue;
+		const auto button = value.toObject();
+		const auto text = button.value(QStringLiteral("text"));
+		const auto which = SafeJsonInteger(button.value(QStringLiteral("which")));
+		const auto roleName = button.value(QStringLiteral("role")).toString();
+		if (!text.isString() || !which || *which < INT_MIN || *which > INT_MAX) {
+			continue;
+		}
+		const auto role = roleName == QStringLiteral("negative")
+			? QMessageBox::RejectRole
+			: QMessageBox::ActionRole;
+		auto abstractButton = dialog->addButton(text.toString(), role);
+		abstractButton->setProperty("ayugramWhich", int(*which));
+	}
+	AlertDialogs().insert(dialogId, dialog);
+	const auto workerGuard = QPointer<Worker>(worker);
+	QObject::connect(dialog, &QMessageBox::buttonClicked, dialog,
+		[workerGuard, dialogId, dialog](QAbstractButton *button) {
+			if (!button) return;
+			const auto which = button->property("ayugramWhich");
+			if (!which.isValid()) return;
+			dialog->setProperty("ayugramButtonClicked", true);
+			dialog->setProperty("ayugramCancelled",
+				which.toInt() == -2);
+			RequestAlertDialogCallback(workerGuard, dialogId,
+				QStringLiteral("alert_dialog_action"), which.toInt());
+		});
+	QObject::connect(dialog, &QDialog::rejected, dialog,
+		[dialog] {
+			if (!dialog->property("ayugramButtonClicked").toBool()) {
+				dialog->setProperty("ayugramBack", true);
+			}
+		});
+	QObject::connect(dialog, &QMessageBox::finished, dialog,
+		[workerGuard, dialogId, dialog](int) {
+			AlertDialogs().remove(dialogId);
+			RequestAlertDialogCallback(workerGuard, dialogId,
+				QStringLiteral("alert_dialog_closed"), 0,
+				!dialog->property("ayugramButtonClicked").toBool()
+					|| dialog->property("ayugramCancelled").toBool(),
+				dialog->property("ayugramBack").toBool());
+		});
+	dialog->open();
+}
+
+void DismissAlertDialogEffect(const QJsonObject &effect) {
+	const auto dialogId = SafeJsonInteger(
+		effect.value(QStringLiteral("dialog_id")));
+	if (!dialogId) return;
+	const auto dialog = AlertDialogs().value(*dialogId);
+	if (dialog) dialog->close();
 }
 
 void ApplyBulletinEffect(const QJsonObject &effect) {

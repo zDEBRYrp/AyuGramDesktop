@@ -1,8 +1,184 @@
-"""Import-compatible placeholder for Android AlertDialogBuilder."""
+"""Desktop-backed implementation of exteraGram's AlertDialogBuilder."""
+
+from __future__ import annotations
+
+from itertools import count
+
+from desktop_effects import emit_effect
+
+ALERT_TYPE_MESSAGE = 0
+ALERT_TYPE_LOADING = 1
+ALERT_TYPE_SPINNER = 2
+BUTTON_POSITIVE = -1
+BUTTON_NEGATIVE = -2
+BUTTON_NEUTRAL = -3
+
+_ids = count(1)
+_dialogs = {}
 
 
 class AlertDialogBuilder:
-	def __init__(self, *args, **kwargs):
-		raise NotImplementedError(
-			"AlertDialogBuilder creates an Android dialog unavailable in AyuGram Desktop"
-		)
+	ALERT_TYPE_MESSAGE = ALERT_TYPE_MESSAGE
+	ALERT_TYPE_LOADING = ALERT_TYPE_LOADING
+	ALERT_TYPE_SPINNER = ALERT_TYPE_SPINNER
+	BUTTON_POSITIVE = BUTTON_POSITIVE
+	BUTTON_NEGATIVE = BUTTON_NEGATIVE
+	BUTTON_NEUTRAL = BUTTON_NEUTRAL
+
+	def __init__(self, context=None, progress_style=ALERT_TYPE_MESSAGE,
+			resources_provider=None):
+		if progress_style not in (ALERT_TYPE_MESSAGE, ALERT_TYPE_LOADING,
+				ALERT_TYPE_SPINNER):
+			raise ValueError("Unknown AlertDialogBuilder progress style")
+		if progress_style != ALERT_TYPE_MESSAGE:
+			raise NotImplementedError("Progress dialogs are not available in AyuGram Desktop")
+		self.title = ""
+		self.message = ""
+		self.items = []
+		self.item_listener = None
+		self.buttons = {}
+		self.on_dismiss_listener = None
+		self.on_cancel_listener = None
+		self.on_back_listener = None
+		self.cancelable = True
+		self._dialog_id = None
+		self._progress = 0
+
+	def set_title(self, title):
+		self.title = str(title)
+		return self
+
+	def set_message(self, message):
+		self.message = str(message)
+		return self
+
+	def set_items(self, items, listener=None, icons=None):
+		if not isinstance(items, (list, tuple)) or any(not isinstance(item, str) for item in items):
+			raise TypeError("items must be a list of strings")
+		if listener is not None and not callable(listener):
+			raise TypeError("items listener must be callable or None")
+		self.items = list(items)
+		self.item_listener = listener
+		return self
+
+	def _set_button(self, which, text, listener):
+		if listener is not None and not callable(listener):
+			raise TypeError("button listener must be callable or None")
+		self.buttons[which] = {"text": str(text), "listener": listener}
+		return self
+
+	def set_positive_button(self, text, listener=None):
+		return self._set_button(BUTTON_POSITIVE, text, listener)
+
+	def set_negative_button(self, text, listener=None):
+		return self._set_button(BUTTON_NEGATIVE, text, listener)
+
+	def set_neutral_button(self, text, listener=None):
+		return self._set_button(BUTTON_NEUTRAL, text, listener)
+
+	def set_on_dismiss_listener(self, listener=None):
+		if listener is not None and not callable(listener):
+			raise TypeError("dismiss listener must be callable or None")
+		self.on_dismiss_listener = listener
+		return self
+
+	def set_on_cancel_listener(self, listener=None):
+		if listener is not None and not callable(listener):
+			raise TypeError("cancel listener must be callable or None")
+		self.on_cancel_listener = listener
+		return self
+
+	def set_on_back_button_listener(self, listener=None):
+		if listener is not None and not callable(listener):
+			raise TypeError("back listener must be callable or None")
+		self.on_back_listener = listener
+		return self
+
+	def set_cancelable(self, cancelable):
+		if type(cancelable) is not bool:
+			raise TypeError("cancelable must be a boolean")
+		self.cancelable = cancelable
+		return self
+
+	def set_canceled_on_touch_outside(self, cancel):
+		return self.set_cancelable(cancel)
+
+	def set_progress(self, progress):
+		raise NotImplementedError("Progress dialogs are not available in AyuGram Desktop")
+
+	def create(self):
+		return self
+
+	def show(self):
+		from plugin_settings import _plugin
+		plugin = _plugin()
+		if plugin is None:
+			raise RuntimeError("AlertDialogBuilder must be shown from a plugin callback")
+		if self._dialog_id is not None:
+			raise RuntimeError("A dismissed dialog builder cannot be shown again")
+		self._dialog_id = next(_ids)
+		_dialogs[self._dialog_id] = (plugin, self)
+		buttons = []
+		for which, data in self.buttons.items():
+			buttons.append({"which": which, "text": data["text"],
+				"role": "negative" if which == BUTTON_NEGATIVE else "action"})
+		for index, text in enumerate(self.items):
+			buttons.append({"which": index, "text": text, "role": "item"})
+		emit_effect({"type": "alert_dialog", "dialog_id": self._dialog_id,
+			"title": self.title, "message": self.message, "buttons": buttons,
+			"cancelable": self.cancelable})
+		return self
+
+	def dismiss(self):
+		if self._dialog_id is not None:
+			emit_effect({"type": "dismiss_alert_dialog", "dialog_id": self._dialog_id})
+		return self
+
+	def get_dialog(self):
+		return self if self._dialog_id in _dialogs else None
+
+	def get_button(self, button_type):
+		return self.buttons.get(button_type)
+
+
+def dispatch_action(dialog_id, which):
+	entry = _dialogs.get(dialog_id)
+	if entry is None:
+		return {"delivered": False}
+	plugin, builder = entry
+	from runtime import _plugin_scope
+	with _plugin_scope(plugin):
+		if which in (BUTTON_POSITIVE, BUTTON_NEGATIVE, BUTTON_NEUTRAL):
+			listener = builder.buttons.get(which, {}).get("listener")
+		else:
+			listener = builder.item_listener
+		if listener:
+			listener(builder, which)
+	return {"delivered": True}
+
+
+def dispatch_closed(dialog_id, cancelled=False, back=False):
+	entry = _dialogs.pop(dialog_id, None)
+	if entry is None:
+		return {"delivered": False}
+	plugin, builder = entry
+	builder._dialog_id = None
+	from runtime import _plugin_scope
+	with _plugin_scope(plugin):
+		if back and builder.on_back_listener:
+			builder.on_back_listener(builder, BUTTON_NEGATIVE)
+		if cancelled and builder.on_cancel_listener:
+			builder.on_cancel_listener(builder)
+		if builder.on_dismiss_listener:
+			builder.on_dismiss_listener(builder)
+	return {"delivered": True}
+
+
+def remove_plugin_dialogs(plugin):
+	removed = []
+	for dialog_id, (owner, builder) in tuple(_dialogs.items()):
+		if owner is plugin:
+			_dialogs.pop(dialog_id, None)
+			builder._dialog_id = None
+			removed.append(dialog_id)
+	return removed

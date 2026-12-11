@@ -457,6 +457,14 @@ class PluginRuntime:
         plugin, module_name = self._plugins.pop(plugin_id)
         from client_utils import cancel_plugin_requests
         cancel_plugin_requests(plugin)
+        from ui.alert import remove_plugin_dialogs
+        from desktop_effects import emit_effect
+        for dialog_id in remove_plugin_dialogs(plugin):
+            try:
+                emit_effect({"type": "dismiss_alert_dialog", "dialog_id": dialog_id})
+            except RuntimeError:
+                # Direct shutdown outside a worker request has no effect collector.
+                pass
         module = sys.modules.get(module_name)
         plugin_directory = (str(Path(module.__file__).resolve().parent)
                             if module and getattr(module, "__file__", None) else None)
