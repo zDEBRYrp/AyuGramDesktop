@@ -707,6 +707,37 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();
+	} else if (method == QStringLiteral("contacts.getBlocked")) {
+		const auto offset = SafeJsonInteger(params.value(QStringLiteral("offset")));
+		const auto limit = SafeJsonInteger(params.value(QStringLiteral("limit")));
+		const auto myStoriesFromValue = params.value(QStringLiteral("my_stories_from"));
+		if (!offset || *offset < 0 || *offset > INT_MAX
+			|| !limit || *limit < 1 || *limit > 100
+			|| !myStoriesFromValue.isBool()) {
+			complete({}, QStringLiteral("BLOCKED_PEERS_PARAMS_INVALID"));
+			return;
+		}
+		using Flag = MTPcontacts_GetBlocked::Flag;
+		const auto flags = myStoriesFromValue.toBool()
+			? Flag::f_my_stories_from
+			: Flag();
+		session->api().request(MTPcontacts_GetBlocked(
+			MTP_flags(flags),
+			MTP_int(int(*offset)),
+			MTP_int(int(*limit))
+		)).done([complete](const MTPcontacts_Blocked &result) {
+			mtpBuffer serialized;
+			result.write(serialized);
+			if (serialized.isEmpty()) {
+				complete({}, QStringLiteral("EMPTY_RESPONSE"));
+				return;
+			}
+			const auto *from = serialized.constData();
+			complete(QJsonObject{{QStringLiteral("__tl_dump__"),
+				MTP::details::DumpToText(from, from + serialized.size())}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
 	} else if (method == QStringLiteral("messages.readMessageContents")) {
 		const auto values = params.value(QStringLiteral("id")).toArray();
 		if (values.isEmpty() || values.size() > 100) {

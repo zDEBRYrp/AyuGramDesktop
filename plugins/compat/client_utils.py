@@ -258,6 +258,20 @@ def send_request(request, callback, *, account=None):
 		if not isinstance(phone, str) or not phone.strip():
 			raise ValueError("contacts.resolvePhone phone must not be empty")
 		params = {"phone": phone.strip()}
+	elif request.method == "contacts.getBlocked":
+		offset = getattr(request, "offset", None)
+		limit = getattr(request, "limit", None)
+		my_stories_from = getattr(request, "my_stories_from", False)
+		if (isinstance(offset, bool) or not isinstance(offset, int)
+				or not 0 <= offset <= 2147483647):
+			raise ValueError("contacts.getBlocked offset must be non-negative")
+		if (isinstance(limit, bool) or not isinstance(limit, int)
+				or not 1 <= limit <= 100):
+			raise ValueError("contacts.getBlocked limit must be between 1 and 100")
+		if type(my_stories_from) is not bool:
+			raise ValueError("contacts.getBlocked my_stories_from must be a boolean")
+		params = {"offset": offset, "limit": limit,
+			"my_stories_from": my_stories_from}
 	elif request.method == "users.getFullUser":
 		user = getattr(request, "id", None)
 		kind = getattr(user, "kind", None)

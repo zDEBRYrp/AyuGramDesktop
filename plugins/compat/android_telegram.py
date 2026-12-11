@@ -1095,6 +1095,16 @@ class _ResolvePhone(TLRequest):
 		self.phone = ""
 
 
+class _GetBlocked(TLRequest):
+	method = "contacts.getBlocked"
+
+	def __init__(self):
+		super().__init__()
+		self.offset = 0
+		self.limit = 100
+		self.my_stories_from = False
+
+
 class _ReadMessageContents(TLRequest):
 	method = "messages.readMessageContents"
 
@@ -2107,6 +2117,7 @@ def install_modules():
 		TL_contacts_search=_SearchContacts,
 		TL_contacts_resolveUsername=_ResolveUsername,
 		TL_contacts_resolvePhone=_ResolvePhone,
+		TL_contacts_getBlocked=_GetBlocked,
 		TL_messages_getHistory=_GetHistory,
 		TL_messages_search=_SearchMessages,
 		TL_messages_getReplies=_GetReplies,
