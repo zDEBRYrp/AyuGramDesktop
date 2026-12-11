@@ -45,6 +45,39 @@ class AccountEvent(BasePlugin):
                 "type": "bulletin", "text": "-1:3",
                 "kind": "info", "duration": 2500}])
 
+    def test_media_hook_paths_round_trip_through_worker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "media_hook.plugin"
+            path.write_text('''
+from base_plugin import BasePlugin, MethodHook
+from hook_utils import find_class
+__id__ = "media_hook"
+__name__ = "Media hook"
+class RewritePath(MethodHook):
+    def before_hooked_method(self, param):
+        param.args[0] = param.args[0] + ".clean"
+class MediaHook(BasePlugin):
+    def on_plugin_load(self):
+        self.hook_all_methods(
+            find_class("org.telegram.messenger.SendMessagesHelper"),
+            "prepareSendingPhoto", RewritePath())
+''', encoding="utf-8")
+            requests = [
+                {"request_id": 1, "op": "set_selected_account", "account": 2},
+                {"request_id": 2, "op": "load", "path": str(path)},
+                {"request_id": 3, "op": "prepare_media_paths", "account": 2,
+                    "method": "prepareSendingPhoto", "paths": ["photo.jpg"]},
+                {"request_id": 4, "op": "shutdown"},
+            ]
+            worker = Path(__file__).with_name("worker.py")
+            result = subprocess.run([sys.executable, str(worker)],
+                input="".join(json.dumps(item) + "\n" for item in requests),
+                text=True, capture_output=True, timeout=10, check=True)
+            responses = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertTrue(all(response["ok"] for response in responses), responses)
+            self.assertEqual(responses[2]["result"], {
+                "paths": ["photo.jpg.clean"]})
+
     def test_connection_state_event_updates_sdk_shim_before_notification(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "connection_state.plugin"

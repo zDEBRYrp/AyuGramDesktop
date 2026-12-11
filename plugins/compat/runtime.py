@@ -799,6 +799,40 @@ class PluginRuntime:
                 params = proposed
         return {"cancelled": False, "message": params.message}
 
+    def prepare_media_paths(self, paths, method="prepareSendingMedia", account=None):
+        if not isinstance(paths, list) or any(not isinstance(path, str) for path in paths):
+            raise TypeError("Media paths must be a list of strings")
+        methods = {
+            "prepareSendingMedia",
+            "prepareSendingDocuments",
+            "prepareSendingDocument",
+            "prepareSendingDocumentInternal",
+            "prepareSendingPhoto",
+            "prepareSendingVideo",
+        }
+        if method not in methods:
+            raise ValueError(f"Unsupported media preparation method: {method}")
+        from android_telegram import _MutableVector
+        from client_utils import account_scope
+        from hook_utils import find_class
+
+        helper = find_class("org.telegram.messenger.SendMessagesHelper")
+        if helper is None:
+            raise RuntimeError("SendMessagesHelper compatibility shim is unavailable")
+        with account_scope(account):
+            if method in {"prepareSendingMedia", "prepareSendingDocuments"}:
+                mutable_paths = _MutableVector(paths)
+                getattr(helper, method)(mutable_paths)
+                result = list(mutable_paths)
+            else:
+                result = []
+                for path in paths:
+                    rewritten = getattr(helper, method)(path)
+                    result.append(rewritten if isinstance(rewritten, str) else path)
+        if any(not isinstance(path, str) for path in result):
+            raise TypeError("Media hooks must leave a list of string paths")
+        return {"paths": result}
+
     def dispatch_event_hook(self, kind, event_name, account, payload, error=None):
         """Deliver a named SDK hook from a desktop event bridge.
 

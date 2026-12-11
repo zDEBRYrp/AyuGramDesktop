@@ -775,6 +775,9 @@ def hook_method(plugin, method, xposed_hook=None, priority=None, *, before=None,
 
 
 def hook_all_methods(plugin, owner, method_name, xposed_hook=None, priority=None, **options):
+    from android_telegram import _JavaClassAdapter
+    if isinstance(owner, _JavaClassAdapter):
+        owner = owner._target
     if not isinstance(owner, type):
         raise TypeError("hook_all_methods expects a Python-backed class")
     result = []
@@ -788,6 +791,9 @@ def hook_all_methods(plugin, owner, method_name, xposed_hook=None, priority=None
 
 
 def hook_all_constructors(plugin, owner, xposed_hook=None, priority=None, **options):
+    from android_telegram import _JavaClassAdapter
+    if isinstance(owner, _JavaClassAdapter):
+        owner = owner._target
     if not isinstance(owner, type):
         raise TypeError("hook_all_constructors expects a Python-backed class")
     return hook_method(plugin, MethodReference(owner, "__init__"),

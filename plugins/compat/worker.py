@@ -66,6 +66,9 @@ def dispatch(runtime, request, registry=None):
     if operation == "send_message":
         return runtime.send_message(request["account"], request["message"],
             request.get("peer_context"))
+    if operation == "prepare_media_paths":
+        return runtime.prepare_media_paths(request["paths"],
+            request.get("method", "prepareSendingMedia"), request.get("account"))
     if operation == "request_result":
         from client_utils import dispatch_request_result
         return dispatch_request_result(request["request_id"],

@@ -139,6 +139,16 @@ bool Manager::sendMessage(int account, QJsonObject peerContext,
 		}, 1000);
 }
 
+bool Manager::prepareMediaPaths(int account, const QStringList &paths,
+		const QString &method, Callback callback) {
+	auto jsonPaths = QJsonArray();
+	for (const auto &path : paths) {
+		jsonPaths.push_back(path);
+	}
+	return _worker.request({{"op", "prepare_media_paths"}, {"account", account},
+		{"paths", jsonPaths}, {"method", method}}, std::move(callback), 15000);
+}
+
 bool Manager::menuItems(const QString &menuType, Callback callback,
 		QJsonObject context) {
 	auto request = QJsonObject{{"op", "menu_items"}};

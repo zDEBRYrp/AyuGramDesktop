@@ -1083,6 +1083,33 @@ class _MutableVector(list):
 		return _JavaArray(self)
 
 
+class _SendMessagesHelper:
+	"""Hook targets used by plugins that intercept Android media preparation."""
+	@staticmethod
+	def prepareSendingMedia(paths, *args, **kwargs):
+		return paths
+
+	@staticmethod
+	def prepareSendingDocuments(paths, *args, **kwargs):
+		return paths
+
+	@staticmethod
+	def prepareSendingDocument(path, *args, **kwargs):
+		return path
+
+	@staticmethod
+	def prepareSendingDocumentInternal(path, *args, **kwargs):
+		return path
+
+	@staticmethod
+	def prepareSendingPhoto(path, *args, **kwargs):
+		return path
+
+	@staticmethod
+	def prepareSendingVideo(path, *args, **kwargs):
+		return path
+
+
 class _JavaIterator:
 	def __init__(self, values):
 		self._values = iter(values)
@@ -1776,6 +1803,7 @@ def install_modules():
 	messenger.NotificationCenterDelegate = NotificationCenterDelegate
 	messenger.NotificationCenter = NotificationCenter
 	messenger.MessagesController = MessagesController
+	messenger.SendMessagesHelper = _SendMessagesHelper
 	ui.LaunchActivity = LaunchActivity
 	tgnet.ConnectionsManager = ConnectionsManager
 	tgnet.TLRPC = SimpleNamespace(

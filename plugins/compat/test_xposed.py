@@ -94,6 +94,46 @@ class Plugin(BasePlugin):
         self.runtime.unload("xposed_test")
         self.assertFalse(ChatObject.isChannel(SimpleNamespace(is_channel=False)))
 
+    def test_java_class_adapter_installs_media_method_hooks(self):
+        self.runtime
+        plugin = self._plugin('''
+from base_plugin import BasePlugin, MethodHook
+from hook_utils import find_class
+class RewritePath(MethodHook):
+    def before_hooked_method(self, param):
+        param.args[0] = param.args[0] + ".clean"
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        helper = find_class("org.telegram.messenger.SendMessagesHelper")
+        self.handles = self.hook_all_methods(
+            helper, "prepareSendingPhoto", RewritePath())
+''')
+        self.assertEqual(len(plugin.handles), 1)
+        self.assertEqual(self.runtime.prepare_media_paths(
+            ["photo.jpg"], "prepareSendingPhoto", 0),
+            {"paths": ["photo.jpg.clean"]})
+        self.runtime.unload("xposed_test")
+        self.assertEqual(self.runtime.prepare_media_paths(
+            ["photo.jpg"], "prepareSendingPhoto", 0),
+            {"paths": ["photo.jpg"]})
+
+    def test_media_path_hook_rejects_non_string_results(self):
+        self.runtime
+        self._plugin('''
+from base_plugin import BasePlugin, MethodHook
+from hook_utils import find_class
+class InvalidPath(MethodHook):
+    def before_hooked_method(self, param):
+        param.args[0].set(0, 7)
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.hook_all_methods(
+            find_class("org.telegram.messenger.SendMessagesHelper"),
+            "prepareSendingMedia", InvalidPath())
+''')
+        with self.assertRaisesRegex(TypeError, "string paths"):
+            self.runtime.prepare_media_paths(["photo.jpg"], account=0)
+
     def test_replacement_and_manual_unhook(self):
         from org.telegram.messenger import ChatObject
 

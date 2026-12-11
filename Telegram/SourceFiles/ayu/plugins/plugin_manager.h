@@ -5,6 +5,7 @@
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonValue>
 #include <QtCore/QSet>
+#include <QtCore/QStringList>
 
 namespace Ayu::Plugins {
 
@@ -29,6 +30,8 @@ public:
 	bool invokeSettingAction(const QString &id, int rowIndex, Callback callback);
 	bool sendMessage(int account, QJsonObject peerContext,
 		const QString &text, Callback callback);
+	bool prepareMediaPaths(int account, const QStringList &paths,
+		const QString &method, Callback callback);
 	bool menuItems(const QString &menuType, Callback callback,
 		QJsonObject context = {});
 	bool invokeMenuItem(const QString &pluginId, const QString &itemId,

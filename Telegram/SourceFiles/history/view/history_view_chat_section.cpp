@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/application.h"
 #include "ayu/plugins/plugin_manager.h"
 #include "ayu/plugins/plugin_service.h"
+#include <QtCore/QJsonArray>
 #include "core/click_handler_types.h"
 #include "core/mime_type.h"
 #include "core/shortcuts.h"
@@ -4494,6 +4495,55 @@ bool ChatWidget::insertTextAtCursor(const QString &text) {
 bool ChatWidget::confirmSendingFiles(
 		const QStringList &files,
 		const QString &insertTextOnCancel) {
+	if (Ayu::Plugins::HasEnabledPlugins(cWorkingDir())) {
+		const auto manager = Ayu::Plugins::Instance();
+		auto accountIndex = -1;
+		for (const auto &entry : session().account().domain().accounts()) {
+			if (entry.account.get() == &session().account()) {
+				accountIndex = entry.index;
+				break;
+			}
+		}
+		if (!manager->active() || accountIndex < 0) {
+			controller()->showToast(u"Плагины недоступны. Файлы не отправлены."_q);
+			return false;
+		}
+		const auto history = _history;
+		const auto peer = _peer;
+		const auto accepted = manager->prepareMediaPaths(accountIndex, files,
+			u"prepareSendingMedia"_q, crl::guard(this, [=](QJsonObject response) {
+			if (_history != history || _peer != peer) {
+				controller()->showToast(u"Чат изменился. Файлы не отправлены."_q);
+				return;
+			}
+			if (!response.value(QStringLiteral("ok")).toBool()) {
+				controller()->showToast(u"Ошибка плагина. Файлы не отправлены."_q);
+				return;
+			}
+			const auto paths = response.value(QStringLiteral("result")).toObject()
+				.value(QStringLiteral("paths")).toArray();
+			if (paths.isEmpty()) {
+				controller()->showToast(u"Плагин вернул пустой список файлов."_q);
+				return;
+			}
+			auto preparedPaths = QStringList();
+			for (const auto &path : paths) {
+				if (!path.isString()) {
+					controller()->showToast(u"Плагин вернул некорректный путь."_q);
+					return;
+				}
+				preparedPaths.push_back(path.toString());
+			}
+			const auto premium = controller()->session().user()->isPremium();
+			auto list = Storage::PrepareMediaList(
+				preparedPaths, st::sendMediaPreviewSize, premium);
+			confirmSendingFiles(std::move(list), insertTextOnCancel);
+		}));
+		if (!accepted) {
+			controller()->showToast(u"Не удалось запустить обработку файлов плагинами."_q);
+		}
+		return accepted;
+	}
 	const auto premium = controller()->session().user()->isPremium();
 	return confirmSendingFiles(
 		Storage::PrepareMediaList(files, st::sendMediaPreviewSize, premium),
