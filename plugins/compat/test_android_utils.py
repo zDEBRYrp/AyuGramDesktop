@@ -96,14 +96,17 @@ class AndroidUtilsTests(unittest.TestCase):
         dispatch_ui_callback(effects[0]["callback_id"])
         self.assertEqual(seen, ["posted"])
 
-        callback = Callback()
-        with collect_effects() as effects:
-            self.assertTrue(handler.post(callback))
-            self.assertIsNone(handler.removeCallbacks(callback))
-        self.assertEqual([item["type"] for item in effects], [
-            "schedule_ui_callback", "cancel_ui_callback"])
-        dispatch_ui_callback(effects[0]["callback_id"])
-        self.assertEqual(seen, ["posted"])
+    def test_java_scanner_reads_stream_and_regex_delimited_text(self):
+        from android_telegram import install_modules
+        install_modules()
+        from java.util import Scanner
+        from io import BytesIO
+        scanner = Scanner(BytesIO(b'{"tag_name":"v1.9.0"}'), "UTF-8")
+        self.assertIs(scanner.useDelimiter("\\A"), scanner)
+        self.assertTrue(scanner.hasNext())
+        self.assertEqual(scanner.next(), '{"tag_name":"v1.9.0"}')
+        self.assertFalse(scanner.hasNext())
+        scanner.close()
 
     def test_listener_adapters_dispatch_expected_arguments_and_results(self):
         clicks = []

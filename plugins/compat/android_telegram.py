@@ -2503,6 +2503,29 @@ class _DesktopFile:
 	def getAbsolutePath(self):
 		return os.path.abspath(self.path)
 
+	def exists(self):
+		return os.path.exists(self.path)
+
+	def isDirectory(self):
+		return os.path.isdir(self.path)
+
+	def mkdirs(self):
+		try:
+			os.makedirs(self.path, exist_ok=True)
+			return True
+		except OSError:
+			return False
+
+	def delete(self):
+		try:
+			os.remove(self.path)
+			return True
+		except FileNotFoundError:
+			return False
+
+	def getName(self):
+		return os.path.basename(self.path.rstrip(os.sep))
+
 	def __fspath__(self):
 		return self.path
 
@@ -2683,6 +2706,8 @@ class _DesktopPluginsController:
 
 	def __init__(self):
 		self.plugins = _DesktopPluginMap()
+		from file_utils import get_plugins_dir
+		self.pluginsDir = _DesktopFile(get_plugins_dir())
 
 	@classmethod
 	def getInstance(cls):
@@ -2783,19 +2808,51 @@ class _DesktopHandler:
 
 class _JavaScanner:
 	def __init__(self, source, *_args):
-		self._lines = iter(str(source).splitlines())
-		self._next = None
+		self._text = source.read() if callable(getattr(source, "read", None)) else source
+		if isinstance(self._text, bytes):
+			encoding = _args[0] if _args and isinstance(_args[0], str) else "utf-8"
+			self._text = self._text.decode(encoding)
+		else:
+			self._text = str(self._text)
+		self._delimiter = "\\n"
+		self._tokens = None
+		self._index = 0
 
-	def hasNextLine(self):
-		if self._next is None:
-			self._next = next(self._lines, None)
+	def useDelimiter(self, delimiter):
+		if not isinstance(delimiter, str):
+			raise TypeError("Scanner delimiter must be a string")
+		self._delimiter = delimiter
+		self._whole_input = delimiter == "\\A"
+		self._tokens = None
+		self._index = 0
+		return self
+
+	def _ensure_tokens(self):
+		if self._tokens is None:
+			import re
+			values = ([self._text] if self._whole_input
+				else re.split(self._delimiter, self._text))
+			self._tokens = iter(values)
+			self._index = 0
+
+	def hasNext(self):
+		self._ensure_tokens()
+		if hasattr(self, "_next") and self._next is not None:
+			return True
+		self._next = next(self._tokens, None)
 		return self._next is not None
 
-	def nextLine(self):
-		if not self.hasNextLine():
+	def next(self):
+		if not self.hasNext():
 			raise StopIteration
 		result, self._next = self._next, None
 		return result
+
+	def hasNextLine(self):
+		return self.hasNext()
+
+	def nextLine(self):
+		return self.next()
 
 	def close(self):
 		return None
@@ -2842,6 +2899,11 @@ class _DesktopHttpConnection:
 	def setReadTimeout(self, timeout):
 		self.timeout = max(0, int(timeout)) / 1000
 
+	def setRequestMethod(self, method):
+		if method != "GET":
+			raise NotImplementedError("Only GET requests are supported by the plugin bridge")
+		self.method = method
+
 	def connect(self):
 		request = urllib.request.Request(self.url, headers=self.headers)
 		self._response = urllib.request.urlopen(request, timeout=self.timeout)
@@ -2858,6 +2920,11 @@ class _DesktopHttpConnection:
 
 	def getErrorStream(self):
 		return None
+
+	def getResponseMessage(self):
+		if self._response is None:
+			self.connect()
+		return str(self._response.reason)
 
 	def disconnect(self):
 		if self._response is not None:
@@ -2943,9 +3010,20 @@ class _DesktopIntent:
 
 class _DesktopFileOutputStream:
 	def __init__(self, path):
+		if isinstance(path, _DesktopFile):
+			path = path.path
 		self._stream = open(os.fspath(path), "wb")
 
-	def write(self, data):
+	def write(self, data, offset=None, length=None):
+		if offset is not None or length is not None:
+			if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+				raise ValueError("FileOutputStream byte offset must be non-negative")
+			if isinstance(length, bool) or not isinstance(length, int) or length < 0:
+				raise ValueError("FileOutputStream byte length must be non-negative")
+			buffer = memoryview(data)
+			if offset + length > len(buffer):
+				raise ValueError("FileOutputStream byte range is out of bounds")
+			data = buffer[offset:offset + length]
 		return self._stream.write(data)
 
 	def flush(self):
