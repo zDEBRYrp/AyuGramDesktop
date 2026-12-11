@@ -787,7 +787,7 @@ class PluginRuntime:
             # in-place mutations therefore remain visible for DEFAULT too.
             proposed = MessageParams(params.message, params.peer)
             from client_utils import peer_scope
-            with _plugin_scope(plugin, account), peer_scope(peer_context):
+            with _plugin_scope(plugin, account), peer_scope(peer_context, account):
                 result = plugin.on_send_message_hook(account, proposed)
             if not isinstance(result, HookResult) or not isinstance(result.strategy, HookStrategy):
                 raise TypeError(f"Plugin {plugin.id!r} returned an invalid hook result")

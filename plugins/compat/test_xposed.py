@@ -436,10 +436,51 @@ class Plugin(BasePlugin):
             self.assertIs(client.get_user_config(), config)
             self.assertIs(client.get_notification_center(),
                 account_instance.getNotificationCenter())
-            with self.assertRaises(ValueError):
-                MessagesController.getInstance(5)
-            with self.assertRaises(ValueError):
-                get_account_instance(5)
+            self.assertEqual(MessagesController.getInstance(5).account, 5)
+            self.assertEqual(get_account_instance(5).account, 5)
+
+    def test_explicit_account_adapters_do_not_reuse_another_accounts_peer(self):
+        from client_utils import (get_account_instance, get_messages_controller,
+            get_user_config, peer_scope)
+        from android_telegram import DesktopFragment
+        from org.telegram.messenger import (AccountInstance, MessagesController,
+            UserConfig)
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+class Plugin(BasePlugin):
+    pass
+''')
+        context = {
+            "chat": {"id": 12, "title": "sample"},
+            "user": {"id": 13, "username": "sample_user"},
+            "dialog_id": 12,
+            "self_user_id": 13,
+        }
+        with _plugin_scope(plugin, account=4), peer_scope(context, account=4):
+            controller = get_messages_controller(5)
+            config = get_user_config(5)
+            instance = get_account_instance(5)
+            self.assertEqual(controller.account, 5)
+            self.assertIs(controller, MessagesController.getInstance(5))
+            self.assertEqual(config.account, 5)
+            self.assertIs(config, UserConfig.getInstance(5))
+            self.assertEqual(instance.account, 5)
+            self.assertIs(instance, AccountInstance.getInstance(5))
+            self.assertIsNone(controller.getChat(12))
+            self.assertIsNone(controller.getUser(13))
+            self.assertEqual(config.getClientUserId(), 0)
+            self.assertIsNone(config.getCurrentUser())
+            self.assertEqual(DesktopFragment.getInstance(5).getDialogId(), 0)
+
+            own_controller = get_messages_controller(4)
+            self.assertEqual(own_controller.getChat(12).title, "sample")
+            self.assertEqual(get_user_config(4).getClientUserId(), 13)
+
+            for invalid in (-1, True, "5"):
+                with self.assertRaises(ValueError):
+                    get_messages_controller(invalid)
+                with self.assertRaises(ValueError):
+                    get_user_config(invalid)
 
     def test_java_boolean_and_arraylist_adapters(self):
         plugin = self._plugin('''

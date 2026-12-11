@@ -75,8 +75,18 @@ def _resolve_account(account):
 	return _selected_account if account is None else account
 
 
+def _validate_account(account):
+	if isinstance(account, bool) or not isinstance(account, int) or account < 0:
+		raise ValueError("Telegram account must be a non-negative integer")
+	return account
+
+
 @contextmanager
-def peer_scope(context):
+def peer_scope(context, account=None):
+	if isinstance(context, dict):
+		context = dict(context)
+		if account is not None:
+			context["_ayu_account"] = _validate_account(account)
 	token = _peer_context.set(context if isinstance(context, dict) else None)
 	try:
 		yield
@@ -703,15 +713,13 @@ class AccountClient:
 def get_client(account=None):
 	if account is None:
 		account = get_selected_account()
-	return AccountClient(account)
+	return AccountClient(_validate_account(account))
 
 
 def get_messages_controller(account=None):
-	selected = get_selected_account()
 	if account is None:
-		account = selected
-	elif account != selected:
-		raise ValueError("MessagesController account does not match the current plugin callback")
+		account = get_selected_account()
+	_validate_account(account)
 	from android_telegram import MessagesController
 	return MessagesController.getInstance(account)
 
@@ -737,8 +745,7 @@ def get_account_instance(account=None):
 		account = get_hook_account()
 	if account is None:
 		account = get_selected_account()
-	if account != get_selected_account():
-		raise ValueError("AccountInstance account does not match the current plugin callback")
+	_validate_account(account)
 	from android_telegram import AccountInstance
 	return AccountInstance.getInstance(account)
 
@@ -748,8 +755,7 @@ def get_user_config(account=None):
 		account = get_hook_account()
 	if account is None:
 		account = get_selected_account()
-	if account != get_selected_account():
-		raise ValueError("UserConfig account does not match the current plugin callback")
+	_validate_account(account)
 	from android_telegram import UserConfig
 	return UserConfig.getInstance(account)
 

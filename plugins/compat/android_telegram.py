@@ -5,9 +5,28 @@ from __future__ import annotations
 import os
 from types import SimpleNamespace
 
-from client_utils import get_peer_context, get_selected_account
+from client_utils import get_hook_account, get_peer_context, get_selected_account
 
 _java_class_names = {}
+
+
+def _validate_account(account, adapter):
+	if isinstance(account, bool) or not isinstance(account, int) or account < 0:
+		raise ValueError(f"{adapter} account must be a non-negative integer")
+	return account
+
+
+def _peer_context_for_account(account):
+	context = get_peer_context()
+	context_account = context.get("_ayu_account")
+	if context_account is None:
+		context_account = get_hook_account()
+	if context_account is None:
+		try:
+			context_account = get_selected_account()
+		except RuntimeError:
+			return {}
+	return context if context_account == account else {}
 
 # Generated from exteraGram NotificationCenter.java at b4d852f.
 _NOTIFICATION_NAMES = (
@@ -544,18 +563,20 @@ class UserConfig:
 
 	@staticmethod
 	def getInstance(account):
-		if account != get_selected_account():
-			raise ValueError("UserConfig account does not match the current plugin callback")
+		_validate_account(account, "UserConfig")
 		return UserConfig._instances.setdefault(account, UserConfig(account))
 
 	def __init__(self, account):
 		self.account = account
 
 	def getClientUserId(self):
-		return get_peer_context().get("self_user_id", 0)
+		context = _peer_context_for_account(self.account)
+		value = context.get("self_user_id", 0)
+		return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 	def getCurrentUser(self):
-		user = get_peer_context().get("self_user") or get_peer_context().get("user")
+		context = _peer_context_for_account(self.account)
+		user = context.get("self_user") or context.get("user")
 		return SimpleNamespace(**user) if isinstance(user, dict) else None
 
 
@@ -567,11 +588,9 @@ class AccountInstance:
 
 	@classmethod
 	def getInstance(cls, account=None):
-		selected = get_selected_account()
 		if account is None:
-			account = selected
-		if isinstance(account, bool) or not isinstance(account, int) or account != selected:
-			raise ValueError("AccountInstance account does not match the current plugin callback")
+			account = get_selected_account()
+		_validate_account(account, "AccountInstance")
 		return cls._instances.setdefault(account, cls(account))
 
 	def getMessagesController(self):
@@ -645,33 +664,31 @@ class MessagesController:
 
 	@classmethod
 	def getInstance(cls, account=None):
-		selected = get_selected_account()
 		if account is None:
-			account = selected
-		if isinstance(account, bool) or not isinstance(account, int) or account != selected:
-			raise ValueError("MessagesController account does not match the current plugin callback")
+			account = get_selected_account()
+		_validate_account(account, "MessagesController")
 		return cls._instances.setdefault(account, cls(account))
 
 	def getChat(self, chat_id):
-		chat = get_peer_context().get("chat")
+		chat = _peer_context_for_account(self.account).get("chat")
 		if not isinstance(chat, dict) or chat.get("id") != chat_id:
 			return None
 		return SimpleNamespace(**chat)
 
 	def getUser(self, user_id):
-		user = get_peer_context().get("user")
+		user = _peer_context_for_account(self.account).get("user")
 		if not isinstance(user, dict) or user.get("id") != user_id:
 			return None
 		return SimpleNamespace(**user)
 
 	def getDialog(self, dialog_id):
-		dialog = get_peer_context().get("dialog")
+		dialog = _peer_context_for_account(self.account).get("dialog")
 		if not isinstance(dialog, dict) or dialog.get("id") != dialog_id:
 			return None
 		return SimpleNamespace(**dialog)
 
 	def getEncryptedChat(self, chat_id):
-		encrypted = get_peer_context().get("encrypted_chat")
+		encrypted = _peer_context_for_account(self.account).get("encrypted_chat")
 		if not isinstance(encrypted, dict) or encrypted.get("id") != chat_id:
 			return None
 		return SimpleNamespace(**encrypted)
@@ -685,7 +702,7 @@ class MessagesController:
 	def getInputPeer(self, dialog_id):
 		if isinstance(dialog_id, bool) or not isinstance(dialog_id, int):
 			return None
-		context = get_peer_context()
+		context = _peer_context_for_account(self.account)
 		if dialog_id == context.get("self_user_id"):
 			return _InputPeerSelf()
 		if dialog_id < 0:
@@ -716,7 +733,7 @@ class MessagesController:
 			access_hash = getattr(user, "access_hash", 0)
 		else:
 			return None
-		context = get_peer_context()
+		context = _peer_context_for_account(self.account)
 		if user_id == context.get("self_user_id"):
 			return _InputUserSelf()
 		if access_hash is None:
@@ -752,23 +769,24 @@ class DesktopFragment:
 
 	@classmethod
 	def getInstance(cls, account):
+		_validate_account(account, "DesktopFragment")
 		return cls._instances.setdefault(account, cls(account))
 
 	def getDialogId(self):
-		value = get_peer_context().get("dialog_id", 0)
+		value = _peer_context_for_account(self.account).get("dialog_id", 0)
 		return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 	def getTopicId(self):
-		context = get_peer_context()
+		context = _peer_context_for_account(self.account)
 		value = context.get("topic_id", context.get("thread_id", 0))
 		return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 	def getCurrentChat(self):
-		chat = get_peer_context().get("chat")
+		chat = _peer_context_for_account(self.account).get("chat")
 		return SimpleNamespace(**chat) if isinstance(chat, dict) else None
 
 	def getCurrentEncryptedChat(self):
-		chat = get_peer_context().get("encrypted_chat")
+		chat = _peer_context_for_account(self.account).get("encrypted_chat")
 		return SimpleNamespace(**chat) if isinstance(chat, dict) else None
 
 	def getChatMode(self):
