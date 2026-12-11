@@ -1087,6 +1087,14 @@ class _ResolveUsername(TLRequest):
 		self.referer = None
 
 
+class _ResolvePhone(TLRequest):
+	method = "contacts.resolvePhone"
+
+	def __init__(self):
+		super().__init__()
+		self.phone = ""
+
+
 class _ReadMessageContents(TLRequest):
 	method = "messages.readMessageContents"
 
@@ -2098,6 +2106,7 @@ def install_modules():
 		TL_contacts_getContacts=_GetContacts,
 		TL_contacts_search=_SearchContacts,
 		TL_contacts_resolveUsername=_ResolveUsername,
+		TL_contacts_resolvePhone=_ResolvePhone,
 		TL_messages_getHistory=_GetHistory,
 		TL_messages_search=_SearchMessages,
 		TL_messages_getReplies=_GetReplies,

@@ -863,6 +863,59 @@ class Plugin(BasePlugin):
             .get_setting("error"),
             "contacts.resolveUsername username must not be empty")
 
+    def test_contacts_resolve_phone_request_round_trip(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("resolve_phone_request", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_contacts_resolvePhone()
+        request.phone = " +15551234567 "
+        send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", [getattr(response, "__tl_type__", None),
+            getattr(error, "text", None)])
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "trigger")
+        self.assertEqual({key: value for key, value in effects[0].items()
+            if key != "request_id"}, {"type": "rpc_request", "account": 5,
+            "method": "contacts.resolvePhone",
+            "params": {"phone": "+15551234567"}})
+        dispatch(self.runtime, {"op": "request_result",
+            "request_id": effects[0]["request_id"],
+            "response": {"__tl_dump__": "{ contacts_resolvedPeer }"}})
+        self.assertEqual(self.runtime._plugins["resolve_phone_request"][0]
+            .get_setting("result"), ["contacts_resolvedPeer", None])
+
+    def test_contacts_resolve_phone_rejects_empty_number(self):
+        path = self.plugin("resolve_phone_invalid", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_contacts_resolvePhone()
+        request.phone = "  "
+        try:
+            send_request(request, lambda response, error: None)
+        except ValueError as error:
+            self.set_setting("error", str(error))
+        return HookResult()
+''')
+        self.runtime.load(path)
+        self.runtime.send_message(5, "trigger")
+        self.assertEqual(self.runtime._plugins["resolve_phone_invalid"][0]
+            .get_setting("error"),
+            "contacts.resolvePhone phone must not be empty")
+
     def test_messages_get_peer_dialogs_round_trip_for_all_input_dialog_peers(self):
         from desktop_effects import collect_effects
         from worker import dispatch

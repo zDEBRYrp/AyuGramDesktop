@@ -253,6 +253,11 @@ def send_request(request, callback, *, account=None):
 			if not isinstance(referer, str):
 				raise ValueError("contacts.resolveUsername referer must be a string or None")
 			params["referer"] = referer
+	elif request.method == "contacts.resolvePhone":
+		phone = getattr(request, "phone", None)
+		if not isinstance(phone, str) or not phone.strip():
+			raise ValueError("contacts.resolvePhone phone must not be empty")
+		params = {"phone": phone.strip()}
 	elif request.method == "users.getFullUser":
 		user = getattr(request, "id", None)
 		kind = getattr(user, "kind", None)
