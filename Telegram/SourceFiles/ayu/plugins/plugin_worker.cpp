@@ -350,13 +350,8 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 			complete({}, QStringLiteral("CHAT_ID_INVALID"));
 			return;
 		}
-		const auto chat = session->data().chatLoaded(ChatId(*id));
-		if (!chat) {
-			complete({}, QStringLiteral("CHAT_NOT_LOADED"));
-			return;
-		}
 		session->api().request(MTPmessages_GetFullChat(
-			chat->inputChat()
+			MTP_long(*id)
 		)).done([complete](const MTPmessages_ChatFull &result) {
 			auto count = 0;
 			auto participantsAvailable = false;
