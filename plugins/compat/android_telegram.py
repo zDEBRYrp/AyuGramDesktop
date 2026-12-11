@@ -918,6 +918,22 @@ class UserObject:
 			user, name, default)
 
 	@classmethod
+	def _integer(cls, user, name, default=0):
+		value = cls._value(user, name, default)
+		if isinstance(value, bool):
+			return default
+		if isinstance(value, int):
+			return value
+		if isinstance(value, float) and value.is_integer():
+			return int(value)
+		if isinstance(value, str):
+			try:
+				return int(value)
+			except ValueError:
+				pass
+		return default
+
+	@classmethod
 	def isDeleted(cls, user):
 		return user is None or bool(cls._value(user, "deleted", False)
 			or cls._value(user, "empty", False))
@@ -934,6 +950,52 @@ class UserObject:
 	@classmethod
 	def isBot(cls, user):
 		return user is not None and bool(cls._value(user, "bot", False))
+
+	@classmethod
+	def getColorId(cls, user):
+		if user is None:
+			return 0
+		return cls._integer(user, "color_id",
+			cls._integer(user, "id", 0) % 7)
+
+	@classmethod
+	def getEmojiId(cls, user):
+		if user is None:
+			return 0
+		color = cls._value(user, "color")
+		return cls._integer(color, "background_emoji_id",
+			cls._integer(user, "background_emoji_id", 0))
+
+	@classmethod
+	def getProfileColorId(cls, user):
+		if user is None:
+			return 0
+		color = cls._value(user, "profile_color")
+		return cls._integer(color, "color",
+			cls._integer(user, "profile_color_id", -1))
+
+	@classmethod
+	def getOnlyProfileEmojiId(cls, user):
+		if user is None:
+			return 0
+		color = cls._value(user, "profile_color")
+		return cls._integer(color, "background_emoji_id",
+			cls._integer(user, "profile_background_emoji_id", 0))
+
+	@classmethod
+	def getProfileEmojiId(cls, user):
+		if user is None:
+			return 0
+		pattern = cls._integer(user, "emoji_status_pattern_document_id", 0)
+		return pattern or cls.getOnlyProfileEmojiId(user)
+
+	@classmethod
+	def getProfileCollectibleId(cls, user):
+		return cls._integer(user, "emoji_status_collectible_id", 0)
+
+	@classmethod
+	def getEmojiStatusDocumentId(cls, user):
+		return cls._integer(user, "emoji_status_document_id", 0)
 
 	@classmethod
 	def isReplyUser(cls, user_id):

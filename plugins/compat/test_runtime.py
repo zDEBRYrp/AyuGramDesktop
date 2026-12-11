@@ -105,6 +105,27 @@ class Hello(BasePlugin):
         self.assertTrue(UserObject.isAnonymous(UserObject.ANONYMOUS))
         self.assertTrue(UserObject.isService(777000))
 
+    def test_user_object_profile_color_and_emoji_helpers(self):
+        from types import SimpleNamespace
+        from org.telegram.messenger import UserObject
+
+        user = SimpleNamespace(id=42, color_id=5,
+            background_emoji_id="922337203685477580",
+            profile_color_id=3, profile_background_emoji_id="111",
+            emoji_status_document_id="222",
+            emoji_status_pattern_document_id="333",
+            emoji_status_collectible_id="444")
+        self.assertEqual(UserObject.getColorId(user), 5)
+        self.assertEqual(UserObject.getEmojiId(user), 922337203685477580)
+        self.assertEqual(UserObject.getProfileColorId(user), 3)
+        self.assertEqual(UserObject.getOnlyProfileEmojiId(user), 111)
+        self.assertEqual(UserObject.getProfileEmojiId(user), 333)
+        self.assertEqual(UserObject.getProfileCollectibleId(user), 444)
+        self.assertEqual(UserObject.getEmojiStatusDocumentId(user), 222)
+        self.assertEqual(UserObject.getColorId(SimpleNamespace(id=9)), 2)
+        self.assertEqual(UserObject.getProfileEmojiId(SimpleNamespace(
+            profile_background_emoji_id=7)), 7)
+
     def test_dialog_object_classifies_and_builds_telegram_dialog_ids(self):
         from types import SimpleNamespace
         from org.telegram.messenger import DialogObject

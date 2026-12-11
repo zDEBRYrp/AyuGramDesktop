@@ -7,6 +7,7 @@
 #include "data/data_peer_id.h"
 #include "data/data_chat.h"
 #include "data/data_chat_participant_status.h"
+#include "data/data_emoji_statuses.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
 #include "dialogs/dialogs_row.h"
@@ -149,6 +150,27 @@ Manager *Instance() {
 	return manager;
 }
 
+void AddUserProfileContext(QJsonObject &result, const Data::UserData *user) {
+	const auto status = user->emojiStatusId();
+	result.insert(QStringLiteral("color_id"), int(user->colorIndex()));
+	result.insert(QStringLiteral("background_emoji_id"),
+		QString::number(user->backgroundEmojiId()));
+	result.insert(QStringLiteral("profile_color_id"),
+		user->colorProfileIndex()
+			? int(*user->colorProfileIndex())
+			: -1);
+	result.insert(QStringLiteral("profile_background_emoji_id"),
+		QString::number(user->profileBackgroundEmojiId()));
+	result.insert(QStringLiteral("emoji_status_document_id"),
+		QString::number(status.documentId));
+	result.insert(QStringLiteral("emoji_status_collectible_id"),
+		QString::number(status.collectible ? status.collectible->id : 0));
+	result.insert(QStringLiteral("emoji_status_pattern_document_id"),
+		QString::number(status.collectible
+			? status.collectible->patternDocumentId
+			: 0));
+}
+
 QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 	auto result = QJsonObject();
 	if (peer) {
@@ -156,7 +178,7 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 		if (peer->isUser()) {
 			const auto user = peer->asUser();
 			dialogId = qint64(peerToUser(peer->id).bare);
-			result.insert(QStringLiteral("user"), QJsonObject{
+			auto userContext = QJsonObject{
 				{"id", double(peerToUser(peer->id).bare)},
 				{"first_name", user->firstName},
 				{"last_name", user->lastName},
@@ -165,7 +187,9 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 				{"about", user->about()},
 				{"full_loaded", user->wasFullUpdated()},
 				{"access_hash", QString::number(user->accessHash())},
-			});
+			};
+			AddUserProfileContext(userContext, user);
+			result.insert(QStringLiteral("user"), userContext);
 		} else if (const auto chat = peer->asChat()) {
 			dialogId = -qint64(peerToChat(peer->id).bare);
 			const auto rights = chat->adminRights();
@@ -274,7 +298,7 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 	const auto self = session.user();
 	result.insert(QStringLiteral("self_user_id"),
 		double(peerToUser(self->id).bare));
-	result.insert(QStringLiteral("self_user"), QJsonObject{
+	auto selfContext = QJsonObject{
 		{"id", double(peerToUser(self->id).bare)},
 		{"first_name", self->firstName},
 		{"last_name", self->lastName},
@@ -284,7 +308,9 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 		{"full_loaded", self->wasFullUpdated()},
 		{"self", true},
 		{"access_hash", QString::number(self->accessHash())},
-	});
+	};
+	AddUserProfileContext(selfContext, self);
+	result.insert(QStringLiteral("self_user"), selfContext);
 	return result;
 }
 
@@ -303,7 +329,7 @@ QJsonObject BuildAccountContext(Main::Session &session) {
 			{"user_id", double(userId)},
 			{"mutual", false},
 		});
-		contactUsers.push_back(QJsonObject{
+		auto contactContext = QJsonObject{
 			{"id", double(userId)},
 			{"first_name", user->firstName},
 			{"last_name", user->lastName},
@@ -313,7 +339,9 @@ QJsonObject BuildAccountContext(Main::Session &session) {
 			{"full_loaded", user->wasFullUpdated()},
 			{"contact", true},
 			{"access_hash", QString::number(user->accessHash())},
-		});
+		};
+		AddUserProfileContext(contactContext, user);
+		contactUsers.push_back(contactContext);
 	}
 	result.insert(QStringLiteral("contacts"), contacts);
 	result.insert(QStringLiteral("contact_users"), contactUsers);
