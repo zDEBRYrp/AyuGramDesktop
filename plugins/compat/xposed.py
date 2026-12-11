@@ -94,6 +94,29 @@ class MethodHookParam:
         return self._throwable is not None
 
 
+class PartialChain:
+    """The chain object exposed by exteraGram partial-hook callbacks."""
+
+    def __init__(self, this_object, args, proceed):
+        self.this_object = this_object
+        self.args = list(args)
+        self._proceed = proceed
+        self._proceeded = False
+
+    def arg(self, index):
+        return self.args[index]
+
+    def proceed(self, *args):
+        if self._proceeded:
+            raise RuntimeError("PartialChain.proceed() may only be called once")
+        self._proceeded = True
+        if args:
+            if len(args) != 1:
+                raise TypeError("Return-value hooks accept one replacement value")
+            return args[0]
+        return self._proceed()
+
+
 @dataclass
 class _Record:
     handle: HookHandle
@@ -241,7 +264,9 @@ def _dispatch(key, this_object, args, invoke_original):
             _log_callback_error(record, "before")
     if not param._return_early:
         try:
-            param._result = invoke_original(param.args)
+            param._result = _dispatch_return_partials(
+                key, this_object, param.args,
+                lambda: invoke_original(param.args))
         except BaseException as error:
             param._throwable = error
     for record in reversed(records):
@@ -255,6 +280,23 @@ def _dispatch(key, this_object, args, invoke_original):
     if param._throwable is not None:
         raise param._throwable
     return param.getResult()
+
+
+def _dispatch_return_partials(key, this_object, args, invoke_original):
+    target = _targets.get(key)
+    if target is None or not target["partial_records"]:
+        return invoke_original()
+    result = invoke_original()
+    records = sorted(target["partial_records"],
+        key=lambda record: (-record.priority, record.handle.token))
+    for record in records:
+        chain = PartialChain(this_object, [result], lambda value=result: value)
+        try:
+            result = record.callback(chain)
+        except Exception:
+            logger = getattr(record.plugin, "logger", _logger)
+            logger.exception("exteraGram partial return hook failed")
+    return result
 
 
 def _install_target(owner, name):
@@ -298,7 +340,8 @@ def _install_target(owner, name):
         patched = wrapper
     else:
         raise TypeError(f"{owner.__name__}.{name} is not a hookable Python method")
-    _targets[key] = {"descriptor": descriptor, "records": []}
+    _targets[key] = {"descriptor": descriptor, "records": [],
+        "partial_records": []}
     setattr(owner, name, patched)
     return key
 
@@ -400,7 +443,7 @@ def unhook_method(plugin, handle):
     records.remove(match)
     if handle in plugin._method_hook_handles:
         plugin._method_hook_handles.remove(handle)
-    if not records:
+    if not records and not target["partial_records"]:
         setattr(handle.owner, handle.name, target["descriptor"])
         _targets.pop(key, None)
     return True
@@ -408,8 +451,60 @@ def unhook_method(plugin, handle):
 
 def unhook_all(plugin):
     handles = tuple(plugin._method_hook_handles)
-    return sum(1 for handle in handles if unhook_method(plugin, handle))
+    partial_handles = tuple(plugin._partial_hook_handles)
+    return (sum(1 for handle in handles if unhook_method(plugin, handle))
+        + sum(1 for handle in partial_handles if unhook_partial(plugin, handle)))
+
+
+@dataclass
+class _PartialRecord:
+    handle: HookHandle
+    plugin: object
+    callback: object
+    priority: int
+
+
+def hook_return_value(plugin, in_method, callback, occurrence=-1, priority=0):
+    if not isinstance(in_method, MethodReference):
+        raise TypeError("hook_return_value expects a reflection method from hook_utils")
+    if not callable(callback):
+        raise TypeError("partial hook callback must be callable")
+    if isinstance(occurrence, bool) or not isinstance(occurrence, int):
+        raise TypeError("occurrence must be an integer")
+    if occurrence != -1:
+        raise NotImplementedError(
+            "Python-backed methods do not expose distinct bytecode return occurrences")
+    if isinstance(priority, bool) or not isinstance(priority, int):
+        raise TypeError("Hook priority must be an integer")
+    key = _install_target(in_method.owner, in_method.name)
+    token = next(_tokens)
+    handle = HookHandle(in_method.owner, in_method.name, token)
+    record = _PartialRecord(handle, plugin, callback, priority)
+    _targets[key]["partial_records"].append(record)
+    plugin._partial_hook_handles.append(handle)
+    return handle
+
+
+def unhook_partial(plugin, handle):
+    if not isinstance(handle, HookHandle):
+        return False
+    key = (handle.owner, handle.name)
+    target = _targets.get(key)
+    if target is None:
+        return False
+    records = target["partial_records"]
+    match = next((record for record in records
+        if record.handle == handle and record.plugin is plugin), None)
+    if match is None:
+        return False
+    records.remove(match)
+    if handle in plugin._partial_hook_handles:
+        plugin._partial_hook_handles.remove(handle)
+    if not records and not target["records"]:
+        setattr(handle.owner, handle.name, target["descriptor"])
+        _targets.pop(key, None)
+    return True
 
 
 def has_hooks(plugin):
-    return bool(plugin._method_hook_handles)
+    return bool(plugin._method_hook_handles or plugin._partial_hook_handles)

@@ -177,6 +177,7 @@ class BasePlugin:
         self._event_hooks = {}
         self._menu_items = {}
         self._method_hook_handles = []
+        self._partial_hook_handles = []
         self._intent_hook_handles = []
 
     def on_plugin_load(self):
@@ -340,6 +341,14 @@ class BasePlugin:
         from xposed import unhook_method
         return unhook_method(self, handle)
 
+    def hook_return_value(self, in_method, callback, occurrence=-1, priority=0):
+        from xposed import hook_return_value
+        return hook_return_value(self, in_method, callback, occurrence, priority)
+
+    def unhook_partial(self, handle):
+        from xposed import unhook_partial
+        return unhook_partial(self, handle)
+
     def unhook_all(self):
         from xposed import unhook_all
         removed = unhook_all(self)
@@ -361,7 +370,6 @@ class BasePlugin:
     hook_field_read = _unsupported_android_hook
     hook_field_write = _unsupported_android_hook
     hook_string_constant = _unsupported_android_hook
-    hook_return_value = _unsupported_android_hook
 
     def client(self, account=None):
         """Return the SDK's account-bound client helper facade."""

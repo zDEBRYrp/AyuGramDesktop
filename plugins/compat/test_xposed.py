@@ -67,6 +67,32 @@ class Plugin(BasePlugin):
         self.assertTrue(plugin.unhook_method(plugin.handle))
         self.assertFalse(ChatObject.isChannel(chat))
 
+    def test_return_value_partial_hook_runs_before_xposed_after_hooks(self):
+        from org.telegram.messenger import ChatObject
+
+        plugin = self._plugin('''
+from base_plugin import BasePlugin, MethodHook
+from hook_utils import get_method
+from org.telegram.messenger import ChatObject
+class Observe(MethodHook):
+    def after_hooked_method(self, param):
+        self.plugin.set_setting("after", param.getResult())
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.observer = Observe()
+        self.observer.plugin = self
+        self.hook_method(get_method(ChatObject, "isChannel"), self.observer)
+        self.partial = self.hook_return_value(
+            get_method(ChatObject, "isChannel"),
+            lambda chain: chain.proceed(not chain.arg(0)), priority=2)
+''')
+        chat = SimpleNamespace(is_channel=False)
+        self.assertTrue(ChatObject.isChannel(chat))
+        self.assertTrue(plugin.get_setting("after"))
+        self.assertTrue(plugin.unhook_partial(plugin.partial))
+        self.assertFalse(ChatObject.isChannel(chat))
+        self.assertEqual(len(plugin._partial_hook_handles), 0)
+
     def test_hook_load_failure_restores_patched_method(self):
         from org.telegram.messenger import ChatObject
 
