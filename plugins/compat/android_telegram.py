@@ -726,12 +726,16 @@ class MessagesController:
 		return cls._instances.setdefault(account, cls(account))
 
 	def getChat(self, chat_id):
+		if isinstance(chat_id, bool) or not isinstance(chat_id, int):
+			return None
 		chat = _peer_context_for_account(self.account).get("chat")
 		if not isinstance(chat, dict) or chat.get("id") != chat_id:
 			return None
 		return SimpleNamespace(**chat)
 
 	def getUser(self, user_id):
+		if isinstance(user_id, bool) or not isinstance(user_id, int):
+			return None
 		context = _peer_context_for_account(self.account)
 		for user in (context.get("self_user"), context.get("user")):
 			if isinstance(user, dict) and user.get("id") == user_id:
@@ -740,6 +744,12 @@ class MessagesController:
 			if isinstance(user, dict) and user.get("id") == user_id:
 				return SimpleNamespace(**user)
 		return None
+
+	def getUserOrChat(self, dialog_id):
+		"""Resolve Telegram's signed dialog ID to its cached user or chat."""
+		if isinstance(dialog_id, bool) or not isinstance(dialog_id, int) or not dialog_id:
+			return None
+		return self.getChat(-dialog_id) if dialog_id < 0 else self.getUser(dialog_id)
 
 	def getDialog(self, dialog_id):
 		dialog = _peer_context_for_account(self.account).get("dialog")

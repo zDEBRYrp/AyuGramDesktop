@@ -422,6 +422,10 @@ class Plugin(BasePlugin):
             self.assertEqual(controller.account, 4)
             self.assertEqual(controller.getChat(12).access_hash, 42)
             self.assertEqual(controller.getUser(13).username, "sample_user")
+            self.assertEqual(controller.getUserOrChat(13).username, "sample_user")
+            self.assertEqual(controller.getUserOrChat(-12).access_hash, 42)
+            for invalid_dialog_id in (0, True, "13", None):
+                self.assertIsNone(controller.getUserOrChat(invalid_dialog_id))
             self.assertEqual(controller.getDialog(12).title, "sample dialog")
             config = UserConfig.getInstance(4)
             self.assertEqual(config.getClientUserId(), 501)
