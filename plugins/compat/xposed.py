@@ -97,11 +97,12 @@ class MethodHookParam:
 class PartialChain:
     """The chain object exposed by exteraGram partial-hook callbacks."""
 
-    def __init__(self, this_object, args, proceed):
+    def __init__(self, this_object, args, proceed, *, replace_value=False):
         self.this_object = this_object
         self.args = list(args)
         self._proceed = proceed
         self._proceeded = False
+        self._replace_value = replace_value
 
     def arg(self, index):
         return self.args[index]
@@ -110,11 +111,13 @@ class PartialChain:
         if self._proceeded:
             raise RuntimeError("PartialChain.proceed() may only be called once")
         self._proceeded = True
-        if args:
-            if len(args) != 1:
-                raise TypeError("Return-value hooks accept one replacement value")
-            return args[0]
-        return self._proceed()
+        if self._replace_value:
+            if args:
+                if len(args) != 1:
+                    raise TypeError("Return-value hooks accept one replacement value")
+                return args[0]
+            return self._proceed()
+        return self._proceed(tuple(args) if args else tuple(self.args))
 
 
 @dataclass
@@ -290,13 +293,46 @@ def _dispatch_return_partials(key, this_object, args, invoke_original):
     records = sorted(target["partial_records"],
         key=lambda record: (-record.priority, record.handle.token))
     for record in records:
-        chain = PartialChain(this_object, [result], lambda value=result: value)
+        chain = PartialChain(this_object, [result], lambda _args, value=result: value,
+            replace_value=True)
         try:
             result = record.callback(chain)
         except Exception:
             logger = getattr(record.plugin, "logger", _logger)
             logger.exception("exteraGram partial return hook failed")
     return result
+
+
+def _method_code(method):
+    key = (method.owner, method.name)
+    target = _targets.get(key)
+    descriptor = target["descriptor"] if target else inspect.getattr_static(
+        method.owner, method.name, None)
+    function = descriptor.__func__ if isinstance(descriptor,
+        (staticmethod, classmethod)) else descriptor
+    return getattr(function, "__code__", None)
+
+
+def _dispatch_call_sites(key, this_object, args, invoke_original):
+    target = _targets.get(key)
+    if target is None or not target["call_site_records"]:
+        return invoke_original(args)
+    caller = inspect.currentframe().f_back.f_back
+    records = [record for record in target["call_site_records"]
+        if caller is not None and caller.f_code is record.caller_code]
+    if not records:
+        return invoke_original(args)
+    records.sort(key=lambda record: (-record.priority, record.handle.token))
+
+    def proceed(index, call_args):
+        if index >= len(records):
+            return invoke_original(call_args)
+        record = records[index]
+        chain = PartialChain(this_object, call_args,
+            lambda replacement: proceed(index + 1, replacement))
+        return record.callback(chain)
+
+    return proceed(0, tuple(args))
 
 
 def _install_target(owner, name):
@@ -314,7 +350,9 @@ def _install_target(owner, name):
         def wrapper(*args, **kwargs):
             if kwargs:
                 return original(*args, **kwargs)
-            return _dispatch(key, None, args, lambda values: original(*values))
+            return _dispatch_call_sites(key, None, args,
+                lambda values: _dispatch(key, None, values,
+                    lambda final: original(*final)))
 
         patched = staticmethod(wrapper)
     elif isinstance(descriptor, classmethod):
@@ -324,7 +362,9 @@ def _install_target(owner, name):
         def wrapper(cls, *args, **kwargs):
             if kwargs:
                 return original(cls, *args, **kwargs)
-            return _dispatch(key, cls, args, lambda values: original(cls, *values))
+            return _dispatch_call_sites(key, cls, args,
+                lambda values: _dispatch(key, cls, values,
+                    lambda final: original(cls, *final)))
 
         patched = classmethod(wrapper)
     elif inspect.isfunction(descriptor):
@@ -334,14 +374,15 @@ def _install_target(owner, name):
         def wrapper(this_object, *args, **kwargs):
             if kwargs:
                 return original(this_object, *args, **kwargs)
-            return _dispatch(key, this_object, args,
-                lambda values: original(this_object, *values))
+            return _dispatch_call_sites(key, this_object, args,
+                lambda values: _dispatch(key, this_object, values,
+                    lambda final: original(this_object, *final)))
 
         patched = wrapper
     else:
         raise TypeError(f"{owner.__name__}.{name} is not a hookable Python method")
     _targets[key] = {"descriptor": descriptor, "records": [],
-        "partial_records": []}
+        "partial_records": [], "call_site_records": []}
     setattr(owner, name, patched)
     return key
 
@@ -443,7 +484,7 @@ def unhook_method(plugin, handle):
     records.remove(match)
     if handle in plugin._method_hook_handles:
         plugin._method_hook_handles.remove(handle)
-    if not records and not target["partial_records"]:
+    if not records and not target["partial_records"] and not target["call_site_records"]:
         setattr(handle.owner, handle.name, target["descriptor"])
         _targets.pop(key, None)
     return True
@@ -462,6 +503,39 @@ class _PartialRecord:
     plugin: object
     callback: object
     priority: int
+
+
+@dataclass
+class _CallSiteRecord:
+    handle: HookHandle
+    plugin: object
+    callback: object
+    priority: int
+    caller_code: object
+
+
+def hook_call_site(plugin, in_method, callee, callback, occurrence=-1, priority=0):
+    if not isinstance(in_method, MethodReference) or not isinstance(callee, MethodReference):
+        raise TypeError("hook_call_site expects reflection methods for caller and callee")
+    if not callable(callback):
+        raise TypeError("partial hook callback must be callable")
+    if isinstance(occurrence, bool) or not isinstance(occurrence, int):
+        raise TypeError("occurrence must be an integer")
+    if occurrence != -1:
+        raise NotImplementedError(
+            "Python-backed methods do not expose distinct bytecode call-site occurrences")
+    if isinstance(priority, bool) or not isinstance(priority, int):
+        raise TypeError("Hook priority must be an integer")
+    caller_code = _method_code(in_method)
+    if caller_code is None:
+        raise TypeError("in_method is not a Python-backed method")
+    key = _install_target(callee.owner, callee.name)
+    token = next(_tokens)
+    handle = HookHandle(callee.owner, callee.name, token)
+    record = _CallSiteRecord(handle, plugin, callback, priority, caller_code)
+    _targets[key]["call_site_records"].append(record)
+    plugin._partial_hook_handles.append(handle)
+    return handle
 
 
 def hook_return_value(plugin, in_method, callback, occurrence=-1, priority=0):
@@ -493,14 +567,20 @@ def unhook_partial(plugin, handle):
     if target is None:
         return False
     records = target["partial_records"]
+    call_site_records = target["call_site_records"]
+    selected = records
     match = next((record for record in records
         if record.handle == handle and record.plugin is plugin), None)
     if match is None:
+        selected = call_site_records
+        match = next((record for record in call_site_records
+            if record.handle == handle and record.plugin is plugin), None)
+    if match is None:
         return False
-    records.remove(match)
+    selected.remove(match)
     if handle in plugin._partial_hook_handles:
         plugin._partial_hook_handles.remove(handle)
-    if not records and not target["records"]:
+    if not records and not call_site_records and not target["records"]:
         setattr(handle.owner, handle.name, target["descriptor"])
         _targets.pop(key, None)
     return True

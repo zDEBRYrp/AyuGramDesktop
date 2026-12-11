@@ -93,6 +93,28 @@ class Plugin(BasePlugin):
         self.assertFalse(ChatObject.isChannel(chat))
         self.assertEqual(len(plugin._partial_hook_handles), 0)
 
+    def test_call_site_partial_hook_is_scoped_to_caller_method(self):
+        from org.telegram.messenger import ChatObject
+
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from hook_utils import get_method
+from org.telegram.messenger import ChatObject
+class Plugin(BasePlugin):
+    def invoke_channel_check(self, chat):
+        return ChatObject.isChannel(chat)
+    def on_plugin_load(self):
+        self.partial = self.hook_call_site(
+            get_method(Plugin, "invoke_channel_check"),
+            get_method(ChatObject, "isChannel"),
+            lambda chain: not chain.proceed())
+''')
+        chat = SimpleNamespace(is_channel=False)
+        self.assertTrue(plugin.invoke_channel_check(chat))
+        self.assertFalse(ChatObject.isChannel(chat))
+        self.assertTrue(plugin.unhook_partial(plugin.partial))
+        self.assertFalse(plugin.invoke_channel_check(chat))
+
     def test_hook_load_failure_restores_patched_method(self):
         from org.telegram.messenger import ChatObject
 
