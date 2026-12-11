@@ -124,9 +124,8 @@ void ObserveNewMessages(Main::Session &session, int account) {
 		ObservedMessageSessions().remove(raw);
 	});
 	session.data().newItemAdded() | rpl::on_next([account](not_null<HistoryItem*> item) {
-		// Android emits this event for incoming server messages. Local outgoing
-		// sends and streamed draft placeholders are not incoming notifications.
-		if (item->out() || item->isLocal()) return;
+		// Android's didReceiveNewMessages also carries outgoing messages; plugins
+		// use them for reply-driven actions such as the Auto Forwarder setup flow.
 		const auto manager = Instance();
 		if (!manager->active()) return;
 		const auto data = MessageEventData(item);
