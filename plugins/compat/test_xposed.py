@@ -248,7 +248,7 @@ class Plugin(BasePlugin):
             NotificationCenter.didUpdateConnectionState, 4, ["connected"]])
 
     def test_notification_center_uses_sdk_ids_and_global_instance(self):
-        from android_telegram import NotificationCenter
+        from android_telegram import NotificationCenter, _NOTIFICATION_NAMES
 
         self.assertEqual(NotificationCenter.didReceiveNewMessages, 1)
         self.assertEqual(NotificationCenter.updateInterfaces, 3)
@@ -258,6 +258,11 @@ class Plugin(BasePlugin):
         self.assertEqual(NotificationCenter.didUpdateConnectionState, 137)
         self.assertEqual(NotificationCenter.activeAccountChanged, 253)
         self.assertEqual(NotificationCenter.pushMessagesUpdated, 254)
+        self.assertEqual(len(NotificationCenter._notification_ids) - 1, 368)
+        self.assertEqual(NotificationCenter.pluginSettingsUnregistered, 359)
+        self.assertEqual(NotificationCenter.exportStateChanged, 368)
+        for expected, name in enumerate(_NOTIFICATION_NAMES, 1):
+            self.assertEqual(getattr(NotificationCenter, name), expected, name)
         self.assertIs(NotificationCenter.getGlobalInstance(),
             NotificationCenter.getGlobalInstance())
         self.assertEqual(NotificationCenter.getGlobalInstance().account, -1)
