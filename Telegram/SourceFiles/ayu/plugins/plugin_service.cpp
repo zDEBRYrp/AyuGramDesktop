@@ -12,12 +12,73 @@
 #include <QtCore/QPointer>
 #include <QtCore/QSettings>
 #include <QtCore/QStandardPaths>
+#include <QtGui/QGuiApplication>
 
 namespace Ayu::Plugins {
 namespace {
 
 QString RegistryPath(const QString &workingDirectory) {
 	return QDir(workingDirectory).filePath(QStringLiteral("tdata/ayu/plugins/registry.json"));
+}
+
+bool &LifecycleStarted() {
+	static auto started = false;
+	return started;
+}
+
+bool &LifecycleActive() {
+	static auto active = false;
+	return active;
+}
+
+bool &LifecycleTracked() {
+	static auto tracked = false;
+	return tracked;
+}
+
+void LogAppEventResult(const QString &event, const QJsonObject &response) {
+	if (!response.value(QStringLiteral("ok")).toBool()) {
+		qWarning() << "Plugin" << event << "event failed:"
+			<< response.value(QStringLiteral("error")).toString();
+		return;
+	}
+	const auto errors = response.value(QStringLiteral("result")).toObject();
+	for (auto i = errors.begin(); i != errors.end(); ++i) {
+		qWarning() << "Plugin" << i.key() << "failed during" << event
+			<< ":" << i.value().toString();
+	}
+}
+
+void DispatchAppEvent(const QString &event) {
+	const auto manager = Instance();
+	if (!manager->active()) return;
+	if (!manager->appEvent(event, [event](QJsonObject response) {
+		LogAppEventResult(event, response);
+	})) {
+		qWarning() << "Could not queue plugin" << event << "event";
+	}
+}
+
+void TrackApplicationLifecycle() {
+	if (LifecycleTracked()) return;
+	const auto app = qobject_cast<QGuiApplication*>(QCoreApplication::instance());
+	if (!app) {
+		// Headless service tests have no foreground/background lifecycle.
+		LifecycleActive() = true;
+		return;
+	}
+	LifecycleActive() = (app->applicationState() == Qt::ApplicationActive);
+	QObject::connect(app, &QGuiApplication::applicationStateChanged, app,
+		[](Qt::ApplicationState state) {
+			const auto active = (state == Qt::ApplicationActive);
+			if (active == LifecycleActive()) return;
+			LifecycleActive() = active;
+			if (!LifecycleStarted()) return;
+			DispatchAppEvent(active
+				? QStringLiteral("resume")
+				: QStringLiteral("pause"));
+		});
+	LifecycleTracked() = true;
 }
 
 QString Python311() {
@@ -51,6 +112,7 @@ Manager *Instance() {
 
 bool EnsureStarted(const QString &workingDirectory, bool *started) {
 	if (started) *started = false;
+	TrackApplicationLifecycle();
 	const auto manager = Instance();
 	if (manager->active()) return true;
 	const auto python = Python311();
@@ -76,17 +138,18 @@ void RestoreAtStartup(const QString &workingDirectory) {
 		} else if (!response.value(QStringLiteral("result")).toObject().isEmpty()) {
 			qWarning() << "Some plugins failed to restore:" << response.value(QStringLiteral("result")).toObject();
 		}
-		if (!Instance()->appEvent(QStringLiteral("start"), [](QJsonObject eventResponse) {
-			if (!eventResponse.value(QStringLiteral("ok")).toBool()) {
-				qWarning() << "Plugin START event failed:" << eventResponse.value(QStringLiteral("error")).toString();
-			} else if (!eventResponse.value(QStringLiteral("result")).toObject().isEmpty()) {
-				qWarning() << "Some plugins failed during START:" << eventResponse.value(QStringLiteral("result")).toObject();
-			}
-		})) {
-			qWarning() << "Could not queue plugin START event";
-		}
+		NotifyAppStart();
 	})) {
 		qWarning() << "Could not queue plugin restore";
+	}
+}
+
+void NotifyAppStart() {
+	TrackApplicationLifecycle();
+	LifecycleStarted() = true;
+	DispatchAppEvent(QStringLiteral("start"));
+	if (!LifecycleActive()) {
+		DispatchAppEvent(QStringLiteral("pause"));
 	}
 }
 

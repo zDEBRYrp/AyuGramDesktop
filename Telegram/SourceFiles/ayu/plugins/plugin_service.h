@@ -15,6 +15,8 @@ Manager *Instance();
 bool EnsureStarted(const QString &workingDirectory, bool *started = nullptr);
 // Restores existing enabled plugins at app startup without creating a registry.
 void RestoreAtStartup(const QString &workingDirectory);
+// Notify the worker that AyuGram has finished restoring plugins at startup.
+void NotifyAppStart();
 // True if a configured plugin should handle outgoing messages. Invalid
 // registry data is treated as enabled to avoid silently bypassing plugins.
 bool HasEnabledPlugins(const QString &workingDirectory);

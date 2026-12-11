@@ -788,13 +788,7 @@ void ShowManager(const QString &workingDirectory) {
 						details.join('\n'));
 				}
 			}
-			if (!Instance()->appEvent(QStringLiteral("start"), [](QJsonObject eventResponse) {
-				if (!eventResponse.value(QStringLiteral("ok")).toBool()) {
-					qWarning() << "Plugin START event failed:" << eventResponse.value(QStringLiteral("error")).toString();
-				}
-			})) {
-				qWarning() << "Could not queue plugin START event";
-			}
+			NotifyAppStart();
 			guard->refresh();
 		})) {
 			QMessageBox::warning(dialog, QStringLiteral("Плагины"), QStringLiteral("Не удалось запустить процесс плагинов."));

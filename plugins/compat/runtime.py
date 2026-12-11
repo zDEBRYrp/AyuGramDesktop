@@ -607,7 +607,10 @@ class PluginRuntime:
     def app_event(self, event_type):
         """Deliver exteraGram application lifecycle events to loaded plugins."""
         event = event_type if isinstance(event_type, AppEvent) else AppEvent(event_type)
-        self._app_started = event is AppEvent.START
+        if event is AppEvent.START:
+            self._app_started = True
+        elif event is AppEvent.STOP:
+            self._app_started = False
         errors = {}
         for plugin_id, (plugin, _module_name) in list(self._plugins.items()):
             try:

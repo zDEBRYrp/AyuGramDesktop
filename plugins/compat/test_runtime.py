@@ -166,6 +166,26 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime.app_event("stop"), {})
         self.assertEqual(plugin.get_setting("events"), ["start", "stop"])
 
+    def test_pause_resume_preserves_started_state_for_late_plugin_load(self):
+        path = self.plugin("lifecycle_pause", '''
+class Plugin(BasePlugin):
+    def on_app_event(self, event):
+        current = self.get_setting("events", [])
+        current.append(event.value)
+        self.set_setting("events", current)
+''')
+        self.runtime.app_event("start")
+        self.runtime.app_event("pause")
+        self.runtime.load(path)
+        plugin = self.runtime._plugins["lifecycle_pause"][0]
+        self.assertEqual(plugin.get_setting("events"), ["start"])
+        self.runtime.app_event("resume")
+        self.runtime.app_event("pause")
+        self.assertEqual(plugin.get_setting("events"), [
+            "start", "resume", "pause"])
+        self.assertEqual(self.runtime.app_event("stop"), {})
+        self.assertFalse(self.runtime._app_started)
+
     def test_upstream_sdk_import_surface_and_account_queue(self):
         path = self.plugin("portable_sdk", '''
 from base_plugin import (BasePlugin, HookResult, HookStrategy, MenuItemData,
