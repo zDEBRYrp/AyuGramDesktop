@@ -364,8 +364,12 @@ from base_plugin import BasePlugin
 from hook_utils import java_class, jarray
 from java import jclass
 from java.lang import StringBuilder
-from java.lang.reflect import Array
-class Parent: pass
+from java.lang.reflect import Array, Modifier
+class Parent:
+    shared = 1
+    def instance_method(self): pass
+    @staticmethod
+    def static_method(): pass
 class Child(Parent): pass
 class Plugin(BasePlugin):
     def on_plugin_load(self):
@@ -373,6 +377,9 @@ class Plugin(BasePlugin):
         primitive = java_class("int")
         parent = java_class(Parent)
         child = java_class(Child)
+        static_method = parent.getDeclaredMethod("static_method")
+        instance_method = parent.getDeclaredMethod("instance_method")
+        shared_field = parent.getDeclaredField("shared")
         primitive_array = java_class("int[]")
         primitive_array_descriptor = java_class("[I")
         nested_array = java_class("int[][]")
@@ -393,6 +400,11 @@ class Plugin(BasePlugin):
             java_class(builder.getClass()).getName(),
             primitive.getName(), primitive.isPrimitive(),
             parent.isAssignableFrom(child), child.getSuperclass().getName(),
+            parent.getSimpleName(), parent.getPackageName(),
+            Modifier.isPublic(static_method.getModifiers()),
+            Modifier.isStatic(static_method.getModifiers()),
+            Modifier.isStatic(instance_method.getModifiers()),
+            Modifier.isStatic(shared_field.getModifiers()),
             primitive_array.getName(), primitive_array.isArray(),
             primitive_array.getComponentType().getName(),
             primitive_array.isInstance(jarray(primitive_array.getComponentType())([1, 2])),
@@ -408,7 +420,9 @@ class Plugin(BasePlugin):
         self.assertEqual(plugin.get_setting("class_lookup"), [
             "java.lang.StringBuilder", True,
             "java.lang.StringBuilder", "java.lang.StringBuilder", "int", True,
-            True, "Xposed Test.Parent", "[I", True, "int", True,
+            True, "Xposed Test.Parent", "Parent", "Xposed Test",
+            True, True, False, True,
+            "[I", True, "int", True,
             "[I", "[[I", "[I",
             "[Ljava.lang.String;", "java.lang.String", True,
             3, 42, 0, 7, True])

@@ -666,12 +666,33 @@ class _JavaClassReflection:
 		return getattr(self.target, "__module__", "") + "." + getattr(
 			self.target, "__name__", type(self.target).__name__)
 
+	def getSimpleName(self):
+		if self.isArray():
+			return self._component_type.getSimpleName() + "[]"
+		name = self.getName()
+		return name.rsplit(".", 1)[-1].rsplit("$", 1)[-1]
+
+	def getCanonicalName(self):
+		if self.isArray():
+			component = self._component_type.getCanonicalName()
+			return None if component is None else component + "[]"
+		return self.getName()
+
+	def getPackageName(self):
+		if self.isArray():
+			return self._component_type.getPackageName()
+		name = self.getName()
+		return name.rpartition(".")[0]
+
 	def isPrimitive(self):
 		return self._name in {"boolean", "byte", "char", "short", "int",
 			"long", "float", "double", "void"}
 
 	def isArray(self):
 		return self._component_type is not None
+
+	def getModifiers(self):
+		return _JavaModifier.PUBLIC
 
 	def getComponentType(self):
 		return self._component_type
@@ -787,6 +808,46 @@ class _JavaClassObject:
 	@staticmethod
 	def forName(name):
 		return jclass(name)
+
+
+class _JavaModifier:
+	PUBLIC = 0x0001
+	PRIVATE = 0x0002
+	PROTECTED = 0x0004
+	STATIC = 0x0008
+	FINAL = 0x0010
+	SYNCHRONIZED = 0x0020
+	VOLATILE = 0x0040
+	TRANSIENT = 0x0080
+	NATIVE = 0x0100
+	INTERFACE = 0x0200
+	ABSTRACT = 0x0400
+	STRICT = 0x0800
+
+	@staticmethod
+	def isPublic(value): return bool(value & _JavaModifier.PUBLIC)
+	@staticmethod
+	def isPrivate(value): return bool(value & _JavaModifier.PRIVATE)
+	@staticmethod
+	def isProtected(value): return bool(value & _JavaModifier.PROTECTED)
+	@staticmethod
+	def isStatic(value): return bool(value & _JavaModifier.STATIC)
+	@staticmethod
+	def isFinal(value): return bool(value & _JavaModifier.FINAL)
+	@staticmethod
+	def isAbstract(value): return bool(value & _JavaModifier.ABSTRACT)
+	@staticmethod
+	def isInterface(value): return bool(value & _JavaModifier.INTERFACE)
+	@staticmethod
+	def isSynchronized(value): return bool(value & _JavaModifier.SYNCHRONIZED)
+	@staticmethod
+	def isVolatile(value): return bool(value & _JavaModifier.VOLATILE)
+	@staticmethod
+	def isTransient(value): return bool(value & _JavaModifier.TRANSIENT)
+	@staticmethod
+	def isNative(value): return bool(value & _JavaModifier.NATIVE)
+	@staticmethod
+	def isStrict(value): return bool(value & _JavaModifier.STRICT)
 
 
 class _JavaReflectionArray:
@@ -970,6 +1031,7 @@ def install_modules():
 	java_reflect = package("java.lang.reflect")
 	java_lang.reflect = java_reflect
 	java_reflect.Array = _JavaReflectionArray
+	java_reflect.Modifier = _JavaModifier
 	java_util = package("java.util")
 	java.util = java_util
 	java_util.ArrayList = _MutableVector

@@ -20,6 +20,13 @@ _string_targets = {}
 _tokens = itertools.count(1)
 
 
+def _member_modifiers(owner, name, descriptor=None):
+	result = 0x0001 if not name.startswith("_") else 0x0002
+	if isinstance(descriptor, (staticmethod, classmethod)):
+		result |= 0x0008
+	return result
+
+
 @dataclass(frozen=True)
 class MethodReference:
     owner: type
@@ -42,6 +49,10 @@ class MethodReference:
     def getParameterCount(self):
         return len(self.parameter_types)
 
+    def getModifiers(self):
+        descriptor = inspect.getattr_static(self.owner, self.name, None)
+        return _member_modifiers(self.owner, self.name, descriptor)
+
 
 @dataclass(frozen=True)
 class ConstructorReference:
@@ -63,6 +74,9 @@ class ConstructorReference:
     def getParameterCount(self):
         return len(self.parameter_types)
 
+    def getModifiers(self):
+        return 0x0001
+
 
 @dataclass(frozen=True)
 class FieldReference:
@@ -80,6 +94,14 @@ class FieldReference:
 
     def setAccessible(self, accessible):
         return None
+
+    def getModifiers(self):
+        descriptor = inspect.getattr_static(self.owner, self.name, None)
+        result = _member_modifiers(self.owner, self.name, descriptor)
+        if self.name in vars(self.owner) and not isinstance(
+                descriptor, (staticmethod, classmethod)):
+            result |= 0x0008
+        return result
 
 
 @dataclass(frozen=True)
