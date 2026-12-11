@@ -45,6 +45,25 @@ class MetadataTests(unittest.TestCase):
             self.assertEqual(len(result.compatibility_warnings), 1)
             self.assertIn("MentionsAdapter", result.compatibility_warnings[0])
 
+    def test_sdk_requirement_is_reported_when_host_sdk_is_too_old(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "new_sdk.plugin"
+            path.write_text(
+                '__id__ = "new_sdk"\n__name__ = "New SDK"\n'
+                '__sdk_version__ = ">=1.4.7.0"\n', encoding="utf-8")
+            result = inspect_source(path)
+            self.assertTrue(any("requires exteraGram SDK" in warning
+                for warning in result.compatibility_warnings))
+
+    def test_satisfied_sdk_requirement_has_no_compatibility_warning(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "compatible_sdk.plugin"
+            path.write_text(
+                '__id__ = "compatible_sdk"\n__name__ = "Compatible SDK"\n'
+                '__sdk_version__ = ">=1.4.6.5,<1.5"\n', encoding="utf-8")
+            result = inspect_source(path)
+            self.assertEqual(result.compatibility_warnings, [])
+
     def test_dynamic_metadata_is_not_executed(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "dynamic.py"

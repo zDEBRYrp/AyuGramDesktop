@@ -113,7 +113,7 @@ def inspect_source(path: Path) -> Inspection:
     return Inspection(
         path=str(path), sha256=hashlib.sha256(raw).hexdigest(),
         metadata=metadata, imports=sorted(imports), warnings=warnings,
-        compatibility_warnings=_compatibility_warnings(references),
+        compatibility_warnings=_plugin_compatibility_warnings(references, metadata),
     )
 
 
@@ -125,6 +125,38 @@ def _compatibility_warnings(references: set[str]) -> list[str]:
 				warnings.add(f"{reference}: {reason}")
 				break
 	return sorted(warnings)
+
+
+def _plugin_compatibility_warnings(references: set[str], metadata: dict[str, Any]) -> list[str]:
+	warnings = _compatibility_warnings(references)
+	version_warning = sdk_version_warning(metadata)
+	if version_warning:
+		warnings.append(version_warning)
+	return sorted(warnings)
+
+
+def sdk_version_warning(metadata: dict[str, Any]) -> str | None:
+	requirement = metadata.get("sdk_version")
+	if requirement in (None, ""):
+		return None
+	try:
+		from pip._vendor.packaging.specifiers import SpecifierSet
+		from pip._vendor.packaging.version import Version
+		from base_plugin import __compat_sdk_version__
+		constraint = SpecifierSet(requirement)
+		version = Version(__compat_sdk_version__)
+	except (ImportError, TypeError, ValueError) as error:
+		return f"Invalid __sdk_version__ requirement {requirement!r}: {error}"
+	if not constraint.contains(version, prereleases=True):
+		return (f"Plugin requires exteraGram SDK {constraint}; AyuGram plugin bridge "
+			f"supports SDK {version}")
+	return None
+
+
+def validate_sdk_version(metadata: dict[str, Any]) -> None:
+	warning = sdk_version_warning(metadata)
+	if warning:
+		raise ValueError(warning)
 
 
 def _safe_member(name: str) -> str:
@@ -313,5 +345,5 @@ def inspect_elyx(path: Path) -> Inspection:
 	return Inspection(
 		path=str(path), sha256=sha256, metadata=canonical,
 		imports=sorted(imports), warnings=warnings, main_file=main_file,
-		compatibility_warnings=_compatibility_warnings(imports),
+		compatibility_warnings=_plugin_compatibility_warnings(imports, canonical),
 	)

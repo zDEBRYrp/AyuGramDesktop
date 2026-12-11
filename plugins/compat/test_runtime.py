@@ -133,6 +133,16 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime.send_message(0, "x")["message"], "xready")
         self.assertEqual(self.runtime._plugins["sdk_plugin"][0].get_setting("value"), "ready")
 
+    def test_sdk_version_requirement_rejects_unsupported_host(self):
+        path = self.plugin("newer_sdk", '''
+__sdk_version__ = ">=1.4.7.0"
+class Plugin(BasePlugin):
+    pass
+''')
+        with self.assertRaisesRegex(ValueError, "supports SDK 1.4.6.5"):
+            self.runtime.load(path)
+        self.assertFalse(self.runtime.is_loaded("newer_sdk"))
+
     def test_plugin_local_import_and_cleanup(self):
         (self.root / "sibling.py").write_text("VALUE = 'loaded'\n", encoding="utf-8")
         path = self.plugin("with_sibling", '''

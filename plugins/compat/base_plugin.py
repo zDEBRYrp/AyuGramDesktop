@@ -8,6 +8,7 @@ from enum import Enum
 from typing import Any, Optional, List
 
 __version__ = "1.4.6.5-desktop.1"
+__compat_sdk_version__ = "1.4.6.5"
 
 
 @dataclass

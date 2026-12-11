@@ -18,7 +18,13 @@ from contextlib import contextmanager
 from zipfile import ZipFile
 
 from base_plugin import AppEvent, BasePlugin, HookResult, HookStrategy, MenuItemType
-from metadata import MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES, _safe_member, inspect_source
+from metadata import (
+	MAX_ARCHIVE_BYTES,
+	MAX_ARCHIVE_ENTRIES,
+	_safe_member,
+	inspect_source,
+	validate_sdk_version,
+)
 from ui.settings import EditText, Input, Text
 
 
@@ -389,6 +395,7 @@ class PluginRuntime:
         inspection = inspect_source(path)
         if expected_sha256 is not None and inspection.sha256 != expected_sha256:
             raise ValueError("Plugin file changed; review and register it again")
+        validate_sdk_version(inspection.metadata)
         plugin_id = inspection.metadata.get("id")
         name = inspection.metadata.get("name")
         if not isinstance(plugin_id, str) or not plugin_id or not isinstance(name, str) or not name:
