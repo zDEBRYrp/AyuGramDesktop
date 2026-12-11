@@ -15,6 +15,8 @@ Manager *Instance();
 bool EnsureStarted(const QString &workingDirectory, bool *started = nullptr);
 // Set the active Telegram account index exposed to compatibility plugins.
 void SetSelectedAccount(int account);
+// Broadcast the Telegram global active-account notification after a real switch.
+void NotifySelectedAccountChanged(int account);
 // Restores existing enabled plugins at app startup without creating a registry.
 void RestoreAtStartup(const QString &workingDirectory);
 // Notify the worker that AyuGram has finished restoring plugins at startup.

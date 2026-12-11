@@ -15,6 +15,10 @@ def dispatch(runtime, request, registry=None):
     operation = request["op"]
     if operation == "set_selected_account":
         return runtime.set_selected_account(request.get("account"))
+    if operation == "notification_event":
+        return runtime.dispatch_notification(request["name"],
+            request.get("account"), request.get("args", []),
+            request.get("global", False))
     if operation in {"register", "enable", "disable", "list", "restore", "save_setting"}:
         if registry is None:
             raise RuntimeError("Plugin registry was not configured")
@@ -120,6 +124,7 @@ def main():
                         "send_message", "request_result", "plugin_hook", "invoke_menu_item",
                         "invoke_setting_action", "app_event", "open_file",
                         "alert_dialog_action", "alert_dialog_closed",
+                        "notification_event",
                     }:
                         registry.sync_runtime_settings(runtime)
                 response = {"request_id": request_id, "ok": True, "result": result}

@@ -7,6 +7,44 @@ from pathlib import Path
 
 
 class WorkerTests(unittest.TestCase):
+    def test_global_notification_round_trips_through_worker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "account_event.plugin"
+            path.write_text('''
+from base_plugin import BasePlugin
+from android_telegram import NotificationCenter, NotificationCenterDelegate
+from client_utils import get_selected_account
+from ui.bulletin import BulletinHelper
+__id__ = "account_event"
+__name__ = "Account event"
+class Delegate(NotificationCenterDelegate):
+    def didReceivedNotification(self, notification_id, account, *args):
+        BulletinHelper.show_info(f"{account}:{get_selected_account()}")
+class AccountEvent(BasePlugin):
+    def on_plugin_load(self):
+        self.delegate = Delegate()
+        NotificationCenter.getGlobalInstance().addObserver(
+            self.delegate, NotificationCenter.activeAccountChanged)
+''', encoding="utf-8")
+            requests = [
+                {"request_id": 1, "op": "set_selected_account", "account": 3},
+                {"request_id": 2, "op": "load", "path": str(path)},
+                {"request_id": 3, "op": "notification_event",
+                    "name": "activeAccountChanged", "account": 3,
+                    "global": True},
+                {"request_id": 4, "op": "shutdown"},
+            ]
+            worker = Path(__file__).with_name("worker.py")
+            result = subprocess.run([sys.executable, str(worker)],
+                input="".join(json.dumps(item) + "\n" for item in requests),
+                text=True, capture_output=True, timeout=10, check=True)
+            responses = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertTrue(all(response["ok"] for response in responses), responses)
+            self.assertEqual(responses[2]["result"], 1)
+            self.assertEqual(responses[2]["effects"], [{
+                "type": "bulletin", "text": "-1:3",
+                "kind": "info", "duration": 2500}])
+
     def test_file_controller_open_event_round_trips_through_worker(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "handler.plugin"

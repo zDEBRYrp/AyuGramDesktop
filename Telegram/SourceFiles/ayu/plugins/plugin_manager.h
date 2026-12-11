@@ -2,6 +2,7 @@
 
 #include "ayu/plugins/plugin_worker.h"
 
+#include <QtCore/QJsonArray>
 #include <QtCore/QJsonValue>
 #include <QtCore/QSet>
 
@@ -40,6 +41,8 @@ public:
 		QJsonValue payload, QJsonValue error, Callback callback);
 	bool appEvent(const QString &event, Callback callback);
 	bool setSelectedAccount(int account, Callback callback);
+	bool notificationEvent(const QString &name, int account,
+		QJsonArray args, bool global, Callback callback);
 	void stop();
 
 private:

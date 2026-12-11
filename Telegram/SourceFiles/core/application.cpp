@@ -421,6 +421,7 @@ void Application::run() {
 		for (const auto &entry : _domain->accounts()) {
 			if (entry.account.get() == account.get()) {
 				Ayu::Plugins::SetSelectedAccount(entry.index);
+				Ayu::Plugins::NotifySelectedAccountChanged(entry.index);
 				break;
 			}
 		}
@@ -589,6 +590,7 @@ void Application::startSettingsAndBackground() {
 		for (const auto &entry : _domain->accounts()) {
 			if (entry.account.get() == &_domain->active()) {
 				Ayu::Plugins::SetSelectedAccount(entry.index);
+				Ayu::Plugins::NotifySelectedAccountChanged(entry.index);
 				break;
 			}
 		}

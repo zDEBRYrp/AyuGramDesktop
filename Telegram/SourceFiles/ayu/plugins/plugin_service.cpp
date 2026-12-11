@@ -41,6 +41,11 @@ int &SelectedAccount() {
 	return account;
 }
 
+int &LastNotifiedAccount() {
+	static auto account = -1;
+	return account;
+}
+
 void LogAppEventResult(const QString &event, const QJsonObject &response) {
 	if (!response.value(QStringLiteral("ok")).toBool()) {
 		qWarning() << "Plugin" << event << "event failed:"
@@ -151,6 +156,24 @@ void SetSelectedAccount(int account) {
 		}
 	})) {
 		qWarning() << "Could not queue selected plugin account update";
+	}
+}
+
+void NotifySelectedAccountChanged(int account) {
+	if (account < 0 || account == LastNotifiedAccount()) return;
+	const auto previous = LastNotifiedAccount();
+	LastNotifiedAccount() = account;
+	if (previous < 0) return;
+	const auto manager = Instance();
+	if (!manager->active()) return;
+	if (!manager->notificationEvent(QStringLiteral("activeAccountChanged"),
+		account, {}, true, [](QJsonObject response) {
+			if (!response.value(QStringLiteral("ok")).toBool()) {
+				qWarning() << "Could not dispatch active-account notification:"
+					<< response.value(QStringLiteral("error")).toString();
+			}
+		})) {
+		qWarning() << "Could not queue active-account notification";
 	}
 }
 

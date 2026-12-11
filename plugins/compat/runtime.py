@@ -365,6 +365,10 @@ class PluginRuntime:
         self._selected_account = set_default_account(account)
         return self._selected_account
 
+    def dispatch_notification(self, name, account=None, args=(), global_center=False):
+        from android_telegram import NotificationCenter
+        return NotificationCenter.dispatch(name, account, args, global_center)
+
     def ensure_dependencies(self, requirements):
         requirements = requirements or []
         if not requirements:

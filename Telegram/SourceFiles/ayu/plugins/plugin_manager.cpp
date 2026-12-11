@@ -209,6 +209,13 @@ bool Manager::setSelectedAccount(int account, Callback callback) {
 		std::move(callback), 5000);
 }
 
+bool Manager::notificationEvent(const QString &name, int account,
+		QJsonArray args, bool global, Callback callback) {
+	return _worker.request({{"op", "notification_event"}, {"name", name},
+		{"account", account}, {"args", std::move(args)}, {"global", global}},
+		std::move(callback), 5000);
+}
+
 void Manager::stop() {
 	invalidateHookCache();
 	_hasIntentHandlers = false;

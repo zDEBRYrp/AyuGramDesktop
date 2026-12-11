@@ -201,6 +201,31 @@ class Plugin(BasePlugin):
         self.assertEqual(plugin.get_setting("selected"), 6)
         self.assertEqual(plugin.get_setting("client_account"), 6)
 
+    def test_global_notification_uses_plugin_scope_and_selected_account(self):
+        path = self.plugin("active_account_notification", '''
+from base_plugin import BasePlugin
+from android_telegram import NotificationCenter, NotificationCenterDelegate
+from client_utils import get_selected_account
+class Delegate(NotificationCenterDelegate):
+    def __init__(self, plugin): self.plugin = plugin
+    def didReceivedNotification(self, notification_id, account, *args):
+        self.plugin.set_setting("event", [notification_id, account, list(args),
+            get_selected_account()])
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.delegate = Delegate(self)
+        NotificationCenter.getGlobalInstance().addObserver(
+            self.delegate, NotificationCenter.activeAccountChanged)
+''')
+        self.runtime.set_selected_account(2)
+        self.runtime.load(path)
+        delivered = self.runtime.dispatch_notification(
+            "activeAccountChanged", account=2, global_center=True)
+        self.assertEqual(delivered, 1)
+        plugin = self.runtime._plugins["active_account_notification"][0]
+        self.assertEqual(plugin.get_setting("event"), [
+            254, -1, [], 2])
+
     def test_upstream_sdk_import_surface_and_account_queue(self):
         path = self.plugin("portable_sdk", '''
 from base_plugin import (BasePlugin, HookResult, HookStrategy, MenuItemData,

@@ -92,7 +92,23 @@ class NotificationCenter:
 
 	def postNotificationName(self, notification_id, *args):
 		for observer in tuple(self._observers.get(notification_id, ())):
-			observer.didReceivedNotification(notification_id, self.account, *args)
+			owner = getattr(observer, "__plugin_owner__", None)
+			if owner is None:
+				observer.didReceivedNotification(notification_id, self.account, *args)
+				continue
+			from runtime import _plugin_scope
+			with _plugin_scope(owner, self.account if self.account >= 0 else None):
+				observer.didReceivedNotification(notification_id, self.account, *args)
+
+	@classmethod
+	def dispatch(cls, name, account=None, args=(), global_center=False):
+		if not isinstance(args, (tuple, list)):
+			raise TypeError("notification args must be a tuple or list")
+		center = cls.getGlobalInstance() if global_center else cls.getInstance(account)
+		notification_id = cls._id(name)
+		delivered = len(center._observers.get(notification_id, ()))
+		center.postNotificationName(notification_id, *args)
+		return delivered
 
 	@classmethod
 	def removePluginObservers(cls, plugin):
