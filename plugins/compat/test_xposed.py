@@ -437,6 +437,33 @@ class Plugin(BasePlugin):
             "[Ljava.lang.String;", "java.lang.String", True,
             3, 42, 0, 7, True])
 
+    def test_java_sdk_dynamic_proxy_and_byte_array_imports(self):
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from java import dynamic_proxy, jarray, jbyte
+class Callback:
+    def ready(self): raise NotImplementedError
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        Proxy = dynamic_proxy(Callback)
+        class Listener(Proxy):
+            def __init__(self): super().__init__(); self.called = False
+            def ready(self): self.called = True
+        listener = Listener()
+        listener.ready()
+        raw = jarray(jbyte)([0, 127, -128])
+        invalid_byte = False
+        try: jarray(jbyte)([128])
+        except ValueError: invalid_byte = True
+        defaults = jarray(jbyte)(3)
+        self.set_setting("java_sdk_imports", [
+            isinstance(listener, Callback), listener.called,
+            list(raw), type(raw).__name__, invalid_byte, list(defaults),
+        ])
+''')
+        self.assertEqual(plugin.get_setting("java_sdk_imports"), [
+            True, True, [0, 127, -128], "_JavaArray", True, [0, 0, 0]])
+
 
 if __name__ == "__main__":
     unittest.main()

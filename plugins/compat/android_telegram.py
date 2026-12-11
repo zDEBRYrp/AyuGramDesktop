@@ -978,6 +978,15 @@ class _JavaLong(int):
 	pass
 
 
+class _JavaByte(int):
+	def __new__(cls, value=0):
+		if isinstance(value, bool) or not isinstance(value, int):
+			raise TypeError("byte value must be an integer")
+		if not -128 <= value <= 127:
+			raise ValueError("byte value must be between -128 and 127")
+		return super().__new__(cls, value)
+
+
 _JavaInteger.TYPE = int
 _JavaInteger.MAX_VALUE = (1 << 31) - 1
 _JavaInteger.MIN_VALUE = -(1 << 31)
@@ -1079,6 +1088,10 @@ def install_modules():
 	java_util.Arrays = _JavaArrays
 	java_util.Collections = _JavaCollections
 	java_util.Locale = _JavaLocale
+	from hook_utils import dynamic_proxy, jarray
 	java.jclass = jclass
+	java.dynamic_proxy = dynamic_proxy
+	java.jarray = jarray
+	java.jbyte = _JavaByte
 	return ("org", "org.telegram", "org.telegram.messenger", "org.telegram.tgnet",
 		"java", "java.lang", "java.util")

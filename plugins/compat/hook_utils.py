@@ -205,19 +205,63 @@ def jarray(component_type):
     if component_type is None:
         raise TypeError("Array component type must not be None")
 
+    target = getattr(component_type, "target", component_type)
+    target_name = getattr(target, "__name__", None)
+
+    def default_value():
+        if target_name == "_JavaByte":
+            return 0
+        return {bool: False, int: 0, float: 0.0, str: "\0"}.get(target)
+
+    def normalize(values):
+        if target_name == "_JavaByte":
+            from android_telegram import _JavaByte
+            return [_JavaByte(value) for value in values]
+        if target is bool and any(type(value) is not bool for value in values):
+            raise TypeError("boolean[] values must be bool")
+        return list(values)
+
     def construct(values=0):
         if isinstance(values, bool):
             raise TypeError("Array length must be a non-negative integer")
         if isinstance(values, int):
             if values < 0:
                 raise ValueError("Array length must be non-negative")
-            return _desktop_array([None] * values)
+            result = _desktop_array([default_value()] * values)
+            result._component_type = target
+            return result
         try:
-            return _desktop_array(values)
+            result = _desktop_array(normalize(values))
+            result._component_type = target
+            return result
         except TypeError as error:
             raise TypeError("Array initializer must be iterable or an integer length") from error
 
     return construct
+
+
+def dynamic_proxy(interface):
+    """Create a Python-backed implementation base for a Java interface shim.
+
+    Desktop can preserve Python callback methods and multiple inheritance for
+    interfaces represented by shim classes. It cannot implement JVM/Dex
+    proxying for Android-only interfaces.
+    """
+    if not isinstance(interface, type):
+        raise TypeError("dynamic_proxy expects a Python-backed interface type")
+
+    class DynamicProxy(interface):
+        __java_interface__ = interface
+
+        def __init__(self, *args, **kwargs):
+            initializer = getattr(super(), "__init__", None)
+            if initializer is not None:
+                initializer(*args, **kwargs)
+
+    DynamicProxy.__name__ = interface.__name__ + "Proxy"
+    DynamicProxy.__qualname__ = DynamicProxy.__name__
+    DynamicProxy.__module__ = interface.__module__
+    return DynamicProxy
 
 
 def _desktop_array(values):
