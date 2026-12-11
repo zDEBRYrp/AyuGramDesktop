@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import weakref
 from types import SimpleNamespace
 
 from client_utils import (get_account_context, get_hook_account,
@@ -442,13 +443,25 @@ class NotificationCenter:
 			raise ValueError(f"Unknown Telegram NotificationCenter event: {name}") from error
 
 	def addObserver(self, observer, notification_id):
+		self._add_observer(observer, notification_id, weak=False)
+
+	def addWeakObserver(self, observer, notification_id):
+		if observer is None:
+			return
+		self._add_observer(observer, notification_id, weak=True)
+
+	@staticmethod
+	def _resolve_observer(observer):
+		return observer() if isinstance(observer, weakref.ReferenceType) else observer
+
+	def _add_observer(self, observer, notification_id, weak):
 		if not callable(getattr(observer, "didReceivedNotification", None)):
 			raise TypeError("observer must implement didReceivedNotification")
 		if isinstance(notification_id, bool) or not isinstance(notification_id, int):
 			raise TypeError("notification_id must be an integer")
 		observers = self._observers.setdefault(notification_id, [])
-		if observer not in observers:
-			observers.append(observer)
+		if not any(self._resolve_observer(item) is observer for item in observers):
+			observers.append(weakref.ref(observer) if weak else observer)
 			try:
 				from plugin_settings import _plugin
 				owner = _plugin()
@@ -462,12 +475,23 @@ class NotificationCenter:
 			else (notification_id,))
 		for current_id in ids:
 			observers = self._observers.get(current_id, [])
-			self._observers[current_id] = [item for item in observers if item is not observer]
+			self._observers[current_id] = [
+				item for item in observers
+				if self._resolve_observer(item) is not observer
+			]
 			if not self._observers[current_id]:
 				self._observers.pop(current_id, None)
 
 	def postNotificationName(self, notification_id, *args):
-		for observer in tuple(self._observers.get(notification_id, ())):
+		for entry in tuple(self._observers.get(notification_id, ())):
+			observer = self._resolve_observer(entry)
+			if observer is None:
+				observers = self._observers.get(notification_id, [])
+				if entry in observers:
+					observers.remove(entry)
+				if not observers:
+					self._observers.pop(notification_id, None)
+				continue
 			owner = getattr(observer, "__plugin_owner__", None)
 			if owner is None:
 				observer.didReceivedNotification(notification_id, self.account, *args)
@@ -490,7 +514,15 @@ class NotificationCenter:
 	def removePluginObservers(cls, plugin):
 		for center in tuple(cls._instances.values()):
 			for notification_id, observers in tuple(center._observers.items()):
-				for observer in tuple(observers):
+				for entry in tuple(observers):
+					observer = cls._resolve_observer(entry)
+					if observer is None:
+						current = center._observers.get(notification_id, [])
+						if entry in current:
+							current.remove(entry)
+						if not current:
+							center._observers.pop(notification_id, None)
+						continue
 					if getattr(observer, "__plugin_owner__", None) is plugin:
 						center.removeObserver(observer, notification_id)
 

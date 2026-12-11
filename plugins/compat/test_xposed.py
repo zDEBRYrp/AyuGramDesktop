@@ -363,6 +363,38 @@ class Plugin(BasePlugin):
         self.assertEqual(plugin.get_setting("last"), [
             NotificationCenter.didUpdateConnectionState, 4, ["connected"]])
 
+    def test_notification_center_weak_observers_do_not_keep_delegates_alive(self):
+        import gc
+        import weakref
+        from android_telegram import NotificationCenter
+
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from client_utils import NotificationCenterDelegate
+from org.telegram.messenger import NotificationCenter
+class Delegate(NotificationCenterDelegate):
+    def didReceivedNotification(self, notification_id, account, *args):
+        self.plugin.set_setting("received", self.plugin.get_setting("received", 0) + 1)
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.delegate = Delegate()
+        self.delegate.plugin = self
+        self.center = NotificationCenter.getInstance(4)
+        self.center.addWeakObserver(self.delegate, NotificationCenter.contactsDidLoad)
+        self.center.addWeakObserver(self.delegate, NotificationCenter.contactsDidLoad)
+''')
+        center = NotificationCenter.getInstance(4)
+        delegate = plugin.delegate
+        reference = weakref.ref(delegate)
+        center.postNotificationName(NotificationCenter.contactsDidLoad)
+        self.assertEqual(plugin.get_setting("received"), 1)
+        plugin.delegate = None
+        del delegate
+        gc.collect()
+        self.assertIsNone(reference())
+        center.postNotificationName(NotificationCenter.contactsDidLoad)
+        self.assertNotIn(NotificationCenter.contactsDidLoad, center._observers)
+
     def test_notification_center_uses_sdk_ids_and_global_instance(self):
         from android_telegram import NotificationCenter, _NOTIFICATION_NAMES
 
