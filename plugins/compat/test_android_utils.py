@@ -492,6 +492,54 @@ class AndroidUtilsTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             condition.signal()
 
+    def test_android_shared_preferences_persist_typed_values_and_notify(self):
+        import tempfile
+        from android_telegram import install_modules
+        install_modules()
+        from android.content import Context
+        from android_telegram import ApplicationLoader, _DesktopSharedPreferences
+        import file_utils
+
+        class Listener:
+            def __init__(self):
+                self.changed = []
+
+            def onSharedPreferenceChanged(self, preferences, key):
+                self.changed.append(key)
+
+        with tempfile.TemporaryDirectory() as root:
+            with patch.object(file_utils, "get_plugins_dir", return_value=root):
+                context = ApplicationLoader.applicationContext
+                self.assertIsInstance(context, Context)
+                preferences = context.getSharedPreferences("plugin-state",
+                    Context.MODE_PRIVATE)
+                listener = Listener()
+                preferences.registerOnSharedPreferenceChangeListener(listener)
+                self.assertTrue(preferences.edit()
+                    .putString("name", "Ayu")
+                    .putInt("count", 7)
+                    .putLong("large", 2**40)
+                    .putFloat("ratio", 1.25)
+                    .putBoolean("enabled", True)
+                    .putStringSet("tags", {"a", "b"})
+                    .commit())
+                self.assertEqual(preferences.getString("name", ""), "Ayu")
+                self.assertEqual(preferences.getInt("count", 0), 7)
+                self.assertEqual(preferences.getLong("large", 0), 2**40)
+                self.assertEqual(preferences.getFloat("ratio", 0), 1.25)
+                self.assertTrue(preferences.getBoolean("enabled", False))
+                self.assertEqual(preferences.getStringSet("tags", set()), {"a", "b"})
+                self.assertEqual(set(listener.changed), {
+                    "name", "count", "large", "ratio", "enabled", "tags"})
+                path = preferences._path
+                reloaded = _DesktopSharedPreferences(path)
+                self.assertEqual(reloaded.getAll()["tags"], {"a", "b"})
+                with self.assertRaises(TypeError):
+                    preferences.getBoolean("count", False)
+                self.assertTrue(preferences.edit().remove("name").clear()
+                    .putString("after-clear", "ok").commit())
+                self.assertEqual(preferences.getAll(), {"after-clear": "ok"})
+
     def test_java_http_stream_read_fills_mutable_buffer(self):
         from android_telegram import _DesktopHttpInputStream
         from io import BytesIO

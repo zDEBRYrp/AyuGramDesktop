@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 import inspect
 import io
 import threading
@@ -2709,7 +2710,34 @@ class _DesktopFile:
 		return self.getAbsolutePath()
 
 
-class _DesktopApplicationContext:
+class _AndroidContext:
+	CLIPBOARD_SERVICE = "clipboard"
+	MODE_PRIVATE = 0
+	MODE_WORLD_READABLE = 1
+	MODE_WORLD_WRITEABLE = 2
+	MODE_MULTI_PROCESS = 4
+
+	def getSystemService(self, name):
+		if name == self.CLIPBOARD_SERVICE:
+			return _DesktopClipboard.Manager()
+		return None
+
+	def getSharedPreferences(self, name, mode=MODE_PRIVATE):
+		if not isinstance(name, str) or not name or any(
+			character in name for character in ("/", "\\", "\0")):
+			raise ValueError("SharedPreferences name must be a non-empty filename")
+		if isinstance(mode, bool) or not isinstance(mode, int) or mode < 0:
+			raise ValueError("SharedPreferences mode must be a non-negative integer")
+		from file_utils import get_plugins_dir
+		return _DesktopSharedPreferences.get(os.path.join(
+			get_plugins_dir(), "shared_prefs", name + ".json"))
+
+
+class _DesktopApplicationContext(_AndroidContext):
+	def getFilesDir(self):
+		from file_utils import get_files_dir
+		return _DesktopFile(get_files_dir())
+
 	def getCacheDir(self):
 		return self._cache_path("android-cache")
 
@@ -2728,15 +2756,6 @@ class ApplicationLoader:
 	applicationContext = _DesktopApplicationContext()
 
 
-class _AndroidContext:
-	CLIPBOARD_SERVICE = "clipboard"
-
-	def getSystemService(self, name):
-		if name == self.CLIPBOARD_SERVICE:
-			return _DesktopClipboard.Manager()
-		return None
-
-
 class _DesktopActivityContext(_AndroidContext):
 	_instance = None
 
@@ -2752,6 +2771,13 @@ class _DesktopActivityContext(_AndroidContext):
 	def getCacheDir(self):
 		return ApplicationLoader.applicationContext.getCacheDir()
 
+	def getFilesDir(self):
+		from file_utils import get_files_dir
+		return _DesktopFile(get_files_dir())
+
+	def getExternalCacheDir(self):
+		return ApplicationLoader.applicationContext.getExternalCacheDir()
+
 	def getResources(self):
 		return _DesktopResources()
 
@@ -2766,6 +2792,176 @@ class _DesktopResources:
 	@staticmethod
 	def getDisplayMetrics():
 		return _DesktopDisplayMetrics()
+
+
+class _DesktopSharedPreferences:
+	_instances = {}
+	_instances_lock = threading.RLock()
+
+	@classmethod
+	def get(cls, path):
+		path = os.path.abspath(path)
+		with cls._instances_lock:
+			if path not in cls._instances:
+				cls._instances[path] = cls(path)
+			return cls._instances[path]
+
+	def __init__(self, path):
+		self._path = path
+		self._lock = threading.RLock()
+		self._listeners = set()
+		try:
+			with open(path, "r", encoding="utf-8") as source:
+				values = json.load(source)
+			if not isinstance(values, dict):
+				values = {}
+		except (OSError, ValueError, TypeError):
+			values = {}
+		self._values = {key: set(value) if isinstance(value, list) else value
+			for key, value in values.items() if isinstance(key, str)}
+
+	def getAll(self):
+		with self._lock:
+			return {key: set(value) if isinstance(value, set) else value
+				for key, value in self._values.items()}
+
+	def contains(self, key):
+		with self._lock:
+			return key in self._values
+
+	def getString(self, key, default=None):
+		return self._get_typed(key, default, str)
+
+	def getInt(self, key, default=0):
+		return self._get_typed(key, default, int, reject_bool=True)
+
+	def getLong(self, key, default=0):
+		return self.getInt(key, default)
+
+	def getFloat(self, key, default=0.0):
+		return self._get_typed(key, default, (int, float), reject_bool=True)
+
+	def getBoolean(self, key, default=False):
+		return self._get_typed(key, default, bool)
+
+	def getStringSet(self, key, default=None):
+		value = self._get_typed(key, default, (set, frozenset))
+		return None if value is None else set(value)
+
+	def _get_typed(self, key, default, expected, reject_bool=False):
+		with self._lock:
+			if key not in self._values:
+				return default
+			value = self._values[key]
+			valid = isinstance(value, expected) and not (
+				reject_bool and isinstance(value, bool))
+			if not valid:
+				type_name = expected.__name__ if isinstance(expected, type) else "the requested type"
+				raise TypeError(f"Preference {key!r} is not {type_name}")
+			return set(value) if isinstance(value, set) else value
+
+	def edit(self):
+		return _DesktopSharedPreferencesEditor(self)
+
+	def registerOnSharedPreferenceChangeListener(self, listener):
+		if listener is None:
+			raise TypeError("listener must not be None")
+		with self._lock:
+			self._listeners.add(listener)
+
+	def unregisterOnSharedPreferenceChangeListener(self, listener):
+		with self._lock:
+			self._listeners.discard(listener)
+
+	def _commit(self, changes, clear):
+		with self._lock:
+			updated = set(self._values) if clear else set()
+			if clear:
+				self._values.clear()
+			for key, value in changes.items():
+				if value is _PREFERENCE_REMOVED:
+					if key in self._values:
+						updated.add(key)
+					self._values.pop(key, None)
+				else:
+					copy = set(value) if isinstance(value, (set, frozenset)) else value
+					if self._values.get(key, _PREFERENCE_REMOVED) != copy:
+						updated.add(key)
+					self._values[key] = copy
+			listeners = tuple(self._listeners)
+			try:
+				os.makedirs(os.path.dirname(self._path), exist_ok=True)
+				temporary = self._path + ".tmp"
+				serialized = {key: sorted(value) if isinstance(value, set) else value
+					for key, value in self._values.items()}
+				with open(temporary, "w", encoding="utf-8") as destination:
+					json.dump(serialized, destination, ensure_ascii=False,
+						allow_nan=False)
+					destination.flush()
+				os.replace(temporary, self._path)
+			except (OSError, TypeError, ValueError):
+				return False
+		for key in updated:
+			for listener in listeners:
+				callback = getattr(listener, "onSharedPreferenceChanged", None)
+				if callable(callback):
+					callback(self, key)
+		return True
+
+
+_PREFERENCE_REMOVED = object()
+
+
+class _DesktopSharedPreferencesEditor:
+	def __init__(self, preferences):
+		self._preferences = preferences
+		self._changes = {}
+		self._clear = False
+
+	def putString(self, key, value):
+		return self._put(key, value, (str, type(None)))
+
+	def putInt(self, key, value):
+		return self._put(key, value, int, reject_bool=True)
+
+	def putLong(self, key, value):
+		return self.putInt(key, value)
+
+	def putFloat(self, key, value):
+		return self._put(key, value, (int, float), reject_bool=True)
+
+	def putBoolean(self, key, value):
+		return self._put(key, value, bool)
+
+	def putStringSet(self, key, value):
+		if value is not None and (not isinstance(value, (set, frozenset)) or
+			any(not isinstance(item, str) for item in value)):
+			raise TypeError("String set preferences require a set of strings")
+		return self._put(key, value, (set, frozenset, type(None)))
+
+	def _put(self, key, value, expected, reject_bool=False):
+		if not isinstance(key, str):
+			raise TypeError("Preference key must be a string")
+		if not isinstance(value, expected) or (reject_bool and isinstance(value, bool)):
+			raise TypeError("Preference value has the wrong type")
+		self._changes[key] = _PREFERENCE_REMOVED if value is None else value
+		return self
+
+	def remove(self, key):
+		if not isinstance(key, str):
+			raise TypeError("Preference key must be a string")
+		self._changes[key] = _PREFERENCE_REMOVED
+		return self
+
+	def clear(self):
+		self._clear = True
+		return self
+
+	def commit(self):
+		return self._preferences._commit(self._changes, self._clear)
+
+	def apply(self):
+		self.commit()
 
 
 class _TypedValue:
@@ -4837,6 +5033,7 @@ def install_modules():
 	android_content.ClipData = _DesktopClipboard
 	android_content.ClipboardManager = _DesktopClipboard.Manager
 	android_content.Context = _AndroidContext
+	android_content.SharedPreferences = _DesktopSharedPreferences
 	android_content.Intent = _DesktopIntent
 	com = package("com")
 	exteragram = package("com.exteragram")
