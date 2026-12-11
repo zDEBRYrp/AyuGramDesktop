@@ -134,6 +134,27 @@ class _Field:
 	def __set__(self, instance, value):
 		instance.__dict__[self.storage_name] = value
 
+	def install_accessors(self, owner):
+		for kind, method_name, _modifiers in self.methods:
+			selected = method_name or (("get" if kind == "get" else "set")
+				+ self.name[:1].upper() + self.name[1:])
+			if not isinstance(selected, str) or not selected:
+				raise ValueError("Field accessor name must be a non-empty string")
+			if kind == "get":
+				def getter(instance, __field=self):
+					return __field.__get__(instance, type(instance))
+				method = getter
+			elif kind == "set":
+				def setter(instance, value, __field=self):
+					__field.__set__(instance, value)
+					return None
+				method = setter
+			else:
+				raise ValueError(f"Unknown field accessor kind: {kind!r}")
+			if not hasattr(owner, selected):
+				method.__name__ = selected
+				setattr(owner, selected, method)
+
 
 class _MVELDeclaration:
 	"""Preserve MVEL declarations for inspection; the desktop has no MVEL VM."""
@@ -245,6 +266,9 @@ class Base:
 		cls.__extera_methods__ = methods
 		cls.__extera_constructors__ = constructors
 		cls.__extera_custom_name__ = custom_name
+		for value in tuple(vars(cls).values()):
+			if isinstance(value, _Field):
+				value.install_accessors(cls)
 		_install_parent_bridges(cls)
 		return cls
 

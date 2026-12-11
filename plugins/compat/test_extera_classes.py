@@ -4,7 +4,8 @@ from android_telegram import install_modules
 install_modules()
 
 from extera_utils.classes import (
-	Base, JHelper, java_subclass, jfield, jmethod, joverload, joverride,
+	Base, JHelper, java_subclass, jfield, jgetmethod, jsetmethod, jmethod,
+	joverload, joverride,
 )
 from java.util import ArrayList
 
@@ -41,6 +42,18 @@ class ExteraClassesTests(unittest.TestCase):
 		self.assertEqual(specs["size_override"].java_name, "size")
 		self.assertEqual(specs["count_items"].java_name, "countItems")
 		self.assertIs(JHelper.Overload, joverload)
+
+	def test_jfield_accessors_match_desktop_peer_values(self):
+		@java_subclass(ArrayList)
+		class Accessors(Base):
+			count = jfield("int", default=4, methods=[
+				jgetmethod(), jsetmethod()])
+
+		peer = Accessors.new_instance()
+		self.assertEqual(peer.getCount(), 4)
+		peer.setCount(9)
+		self.assertEqual(peer.count, 9)
+
 
 	def test_mvel_declaration_fails_explicitly_when_invoked(self):
 		from extera_utils.classes import jMVELmethod
