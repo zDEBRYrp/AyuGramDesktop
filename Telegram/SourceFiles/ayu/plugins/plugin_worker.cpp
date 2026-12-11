@@ -9,12 +9,17 @@
 #include "main/main_account.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
+#include "storage/localimageloader.h"
+#include "storage/storage_media_prepare.h"
+#include "ui/chat/attach/attach_prepare.h"
 #include "ui/widgets/fields/input_field.h"
+#include "styles/style_chat.h"
 
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonParseError>
 #include <QtCore/QPointer>
+#include <QtCore/QFileInfo>
 #include <QtCore/QTimer>
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
@@ -201,6 +206,73 @@ void ApplySendMessageEffect(const QJsonObject &effect) {
 	session->api().sendMessage(std::move(message));
 }
 
+void ApplySendDocumentEffect(const QJsonObject &effect) {
+	const auto peerValue = SafeJsonInteger(effect.value(QStringLiteral("peer")));
+	const auto pathValue = effect.value(QStringLiteral("path"));
+	const auto captionValue = effect.value(QStringLiteral("caption"));
+	if (!peerValue || !*peerValue || !pathValue.isString()
+		|| pathValue.toString().isEmpty()
+		|| (!captionValue.isUndefined() && !captionValue.isString())
+		|| !Core::App().domain().started()) {
+		return;
+	}
+	const auto path = pathValue.toString();
+	const auto info = QFileInfo(path);
+	if (!info.exists() || !info.isFile() || !info.isReadable()) {
+		return;
+	}
+
+	auto session = static_cast<Main::Session*>(nullptr);
+	const auto accountValue = effect.value(QStringLiteral("account"));
+	if (accountValue.isNull() || accountValue.isUndefined()) {
+		session = Core::App().domain().active().maybeSession();
+	} else if (const auto index = SafeJsonInteger(accountValue);
+			index && *index >= 0 && *index <= INT_MAX) {
+		for (const auto &[accountIndex, account] : Core::App().domain().accounts()) {
+			if (accountIndex == *index && account) {
+				session = account->maybeSession();
+				break;
+			}
+		}
+	} else {
+		return;
+	}
+	if (!session) return;
+
+	const auto rawPeer = *peerValue;
+	const auto magnitude = static_cast<quint64>(rawPeer < 0 ? -rawPeer : rawPeer);
+	auto peer = PeerId();
+	if (rawPeer > 0) {
+		peer = peerFromUser(UserId(magnitude));
+		if (!session->data().peerLoaded(peer)) return;
+	} else {
+		const auto chat = session->data().chatLoaded(ChatId(magnitude));
+		const auto channel = session->data().channelLoaded(ChannelId(magnitude));
+		if (bool(chat) == bool(channel)) return;
+		peer = chat
+			? peerFromChat(ChatId(magnitude))
+			: peerFromChannel(ChannelId(magnitude));
+	}
+
+	const auto history = session->data().history(peer);
+	const auto thread = not_null<Data::Thread*>(
+		static_cast<Data::Thread*>(history.operator->()));
+	auto action = Api::SendAction(thread);
+	if (const auto notify = effect.value(QStringLiteral("notify")); !notify.isUndefined()) {
+		if (!notify.isBool()) return;
+		action.options.silent = !notify.toBool();
+	}
+	auto list = Storage::PrepareMediaList(QStringList{ path },
+		st::sendMediaPreviewSize, session->user()->isPremium());
+	if (list.error != Ui::PreparedList::Error::None || list.files.empty()) {
+		return;
+	}
+	list.files.front().type = Ui::PreparedFile::Type::File;
+	list.files.front().caption.text = captionValue.toString();
+	session->api().sendFiles(std::move(list), SendMediaType::File, nullptr,
+		std::move(action));
+}
+
 } // namespace
 
 Worker::Worker(QObject *parent) : QObject(parent) {
@@ -311,6 +383,8 @@ void Worker::readOutput() {
 			} else if (type == QStringLiteral("send_text")
 				|| type == QStringLiteral("send_message")) {
 				ApplySendMessageEffect(effect);
+			} else if (type == QStringLiteral("send_document")) {
+				ApplySendDocumentEffect(effect);
 			}
 		}
 		const auto guard = QPointer<Worker>(this);

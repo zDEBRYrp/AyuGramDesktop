@@ -1,12 +1,31 @@
 import unittest
 from concurrent.futures import CancelledError
 
-from client_utils import account_scope, get_client, get_hook_account, run_on_queue, send_message, send_text
+from client_utils import account_scope, get_client, get_hook_account, run_on_queue, send_document, send_message, send_text
 from desktop_effects import collect_effects
 from text_formatting import parse_text
 
 
 class ClientUtilsTests(unittest.TestCase):
+    def test_send_document_uses_native_file_effect(self):
+        with collect_effects() as effects:
+            self.assertIsNone(send_document(-42, r"C:\\tmp\\file.bin",
+                caption="file", account=2))
+        self.assertEqual(effects, [{"type": "send_document", "account": 2,
+            "peer": -42, "path": r"C:\\tmp\\file.bin", "caption": "file"}])
+
+    def test_bound_client_sends_document_with_its_account(self):
+        with collect_effects() as effects:
+            get_client(3).send_document(42, "/tmp/file", caption="x")
+        self.assertEqual(effects[0]["account"], 3)
+
+    def test_send_document_validates_input_and_rejects_unknown_options(self):
+        with collect_effects():
+            with self.assertRaises(TypeError):
+                send_document(True, "/tmp/file")
+            with self.assertRaises(NotImplementedError):
+                send_document(1, "/tmp/file", parse_mode="html")
+
     def test_send_text_emits_account_bound_native_effect(self):
         with collect_effects() as effects, account_scope(7):
             self.assertIsNone(send_text(-42, "hello"))

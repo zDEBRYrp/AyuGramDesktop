@@ -116,6 +116,10 @@ class AccountClient:
 	def send_message(self, params, parse_mode=None):
 		return send_message(params, parse_mode, account=self.account)
 
+	def send_document(self, peer, path, *, caption="", **kwargs):
+		return send_document(peer, path, caption=caption,
+			account=self.account, **kwargs)
+
 	def __getattr__(self, name):
 		return _unsupported(name)
 
@@ -196,6 +200,28 @@ def send_message(params, parse_mode=None, *, account=None):
 	return None
 
 
+def send_document(peer, path, *, caption="", account=None, **kwargs):
+	"""Send a local file as a document using Desktop's native upload pipeline."""
+	if (isinstance(peer, bool) or not isinstance(peer, int) or peer == 0
+		or abs(peer) > 9007199254740991):
+		raise TypeError("peer must be a non-zero integer dialog id")
+	if not isinstance(path, str) or not path:
+		raise TypeError("path must be a non-empty local file path")
+	if not isinstance(caption, str):
+		raise TypeError("caption must be a string")
+	if account is not None and (isinstance(account, bool) or not isinstance(account, int)
+		or account < 0 or account > 9007199254740991):
+		raise TypeError("account must be a non-negative integer")
+	if kwargs:
+		option = sorted(kwargs)[0]
+		raise NotImplementedError(f"client_utils.send_document option {option!r} is not supported yet")
+	from desktop_effects import emit_effect
+	effect = {"type": "send_document", "account": account,
+		"peer": peer, "path": path, "caption": caption}
+	emit_effect(effect)
+	return None
+
+
 def _unsupported(name):
 	def operation(*args, **kwargs):
 		raise NotImplementedError(
@@ -207,7 +233,7 @@ def _unsupported(name):
 def __getattr__(name):
 	if name.startswith("__"):
 		raise AttributeError(name)
-	if name in {"send_request", "send_photo", "send_document",
+	if name in {"send_request", "send_photo",
 		"send_video", "send_audio", "edit_message", "get_last_fragment", "get_account_instance",
 		"get_messages_controller", "get_contacts_controller", "get_media_data_controller",
 		"get_connections_manager", "get_location_controller", "get_notifications_controller",
