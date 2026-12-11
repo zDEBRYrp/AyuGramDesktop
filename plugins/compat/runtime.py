@@ -228,6 +228,9 @@ class DesktopMessage:
             raise TypeError("Menu message context must be an object")
         self._data = dict(data)
         self.messageText = self._data.get("text", "")
+        self._media = types.SimpleNamespace(
+            **self._data.get("media", {})) if isinstance(
+                self._data.get("media"), dict) else None
         self.messageOwner = types.SimpleNamespace(
             id=self.getId(),
             message=self.messageText,
@@ -235,6 +238,11 @@ class DesktopMessage:
             out=self._data.get("out", False),
             from_id=self._data.get("from_id", 0),
             dialog_id=self._data.get("dialog_id", 0),
+            peer_id=self._data.get("peer_id", self._data.get("dialog_id", 0)),
+            grouped_id=self._data.get("grouped_id", 0),
+            reply_to_msg_id=self._data.get("reply_to_msg_id", 0),
+            reply_to_top_id=self._data.get("reply_to_top_id", 0),
+            media=self._media,
         )
 
     def getId(self):
@@ -248,6 +256,24 @@ class DesktopMessage:
 
     def isOutOwner(self):
         return bool(self._data.get("out", False))
+
+    def isOut(self):
+        return self.isOutOwner()
+
+    def getDate(self):
+        return self._data.get("date", 0)
+
+    def getMedia(self):
+        return self._media
+
+    def getGroupId(self):
+        return self._data.get("grouped_id", 0)
+
+    def getReplyToMsgId(self):
+        return self._data.get("reply_to_msg_id", 0)
+
+    def getReplyTopMsgId(self):
+        return self._data.get("reply_to_top_id", 0)
 
     def isService(self):
         return bool(self._data.get("service", False))
@@ -380,6 +406,12 @@ class PluginRuntime:
 
     def dispatch_notification(self, name, account=None, args=(), global_center=False):
         from android_telegram import NotificationCenter
+        if name == "didReceiveNewMessages" and len(args) >= 2:
+            args = list(args)
+            messages = args[1]
+            if isinstance(messages, (tuple, list)):
+                args[1] = [DesktopMessage(item) if isinstance(item, dict)
+                    else item for item in messages]
         return NotificationCenter.dispatch(name, account, args, global_center)
 
     def dispatch_connection_state(self, account, state):

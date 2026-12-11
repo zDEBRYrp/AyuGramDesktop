@@ -12,6 +12,7 @@
 #include "data/data_forum_topic.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
+#include "data/data_msg_id.h"
 #include "dialogs/dialogs_row.h"
 #include "history/history.h"
 #include "apiwrap.h"
@@ -36,9 +37,12 @@
 #include <QtCore/QPointer>
 #include <QtCore/QMap>
 #include <QtCore/QSettings>
+#include <QtCore/QSet>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QTemporaryFile>
 #include <QtGui/QGuiApplication>
+
+#include "rpl/producer.h"
 
 #include <memory>
 #include <vector>
@@ -78,6 +82,70 @@ int &LastNotifiedAccount() {
 QMap<int, int> &ConnectionStates() {
 	static auto states = QMap<int, int>();
 	return states;
+}
+
+QSet<Main::Session*> &ObservedMessageSessions() {
+	static auto sessions = QSet<Main::Session*>();
+	return sessions;
+}
+
+qint64 PluginDialogId(PeerId peer) {
+	if (peerIsUser(peer)) return qint64(peerToUser(peer).bare);
+	if (peerIsChat(peer)) return -qint64(peerToChat(peer).bare);
+	return -qint64(peerToChannel(peer).bare);
+}
+
+QJsonObject MessageEventData(not_null<HistoryItem*> item) {
+	const auto id = item->fullId();
+	const auto peer = item->history()->peer()->id;
+	const auto sender = item->from()->id;
+	const auto dialogId = PluginDialogId(peer);
+	return {
+		{QStringLiteral("id"), qint64(id.msg.bare)},
+		{QStringLiteral("dialog_id"), dialogId},
+		{QStringLiteral("peer_id"), dialogId},
+		{QStringLiteral("from_id"), PluginDialogId(sender)},
+		{QStringLiteral("date"), qint64(item->date())},
+		{QStringLiteral("text"), item->originalText().text},
+		{QStringLiteral("out"), item->out()},
+		{QStringLiteral("service"), item->isService()},
+		{QStringLiteral("has_media"), item->media() != nullptr},
+		{QStringLiteral("grouped_id"), qint64(item->groupId().value)},
+		{QStringLiteral("reply_to_msg_id"), qint64(item->replyToId())},
+		{QStringLiteral("reply_to_top_id"), qint64(item->replyToTop())},
+		{QStringLiteral("topic_id"), qint64(item->topicRootId())},
+	};
+}
+
+void ObserveNewMessages(Main::Session &session, int account) {
+	if (ObservedMessageSessions().contains(&session)) return;
+	ObservedMessageSessions().insert(&session);
+	session.lifetime().add([raw = &session] {
+		ObservedMessageSessions().remove(raw);
+	});
+	session.data().newItemAdded() | rpl::on_next([account](not_null<HistoryItem*> item) {
+		// Android emits this event for incoming server messages. Local outgoing
+		// sends and streamed draft placeholders are not incoming notifications.
+		if (item->out() || item->isLocal()) return;
+		const auto manager = Instance();
+		if (!manager->active()) return;
+		const auto data = MessageEventData(item);
+		const auto dialogId = data.value(QStringLiteral("dialog_id"));
+		const auto args = QJsonArray {
+			dialogId,
+			QJsonArray { data },
+			false,
+		};
+		if (!manager->notificationEvent(QStringLiteral("didReceiveNewMessages"),
+				account, args, false, [](QJsonObject response) {
+				if (!response.value(QStringLiteral("ok")).toBool()) {
+					qWarning() << "Could not dispatch new-message notification:"
+						<< response.value(QStringLiteral("error")).toString();
+				}
+			})) {
+			qWarning() << "Could not queue new-message notification" << account;
+		}
+	}, session.lifetime());
 }
 
 void LogAppEventResult(const QString &event, const QJsonObject &response) {
@@ -416,6 +484,7 @@ void UpdateAccountContext(Main::Session &session) {
 		}
 	}
 	if (accountIndex < 0) return;
+	ObserveNewMessages(session, accountIndex);
 	const auto manager = Instance();
 	if (!manager->active()) return;
 	if (!manager->accountContextChanged(accountIndex,

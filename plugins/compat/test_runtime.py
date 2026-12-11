@@ -2426,6 +2426,34 @@ class Plugin(BasePlugin):
             "media_empty": False,
         }})
 
+    def test_new_message_notification_wraps_desktop_message(self):
+        path = self.plugin("new_message_notification", '''
+from base_plugin import BasePlugin
+from android_telegram import NotificationCenter
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.received = []
+        self.center = NotificationCenter.getInstance(3)
+        self.observer = self.center.createObserversGroup(self)
+        self.observer.add(NotificationCenter._id("didReceiveNewMessages"))
+    def didReceivedNotification(self, notification_id, account, *args):
+        message = args[1][0]
+        self.received.append((args[0], message.getId(), message.getDate(),
+            message.getDialogId(), message.getFromId(), message.isOut(),
+            message.messageOwner.grouped_id, message.getReplyToMsgId()))
+''')
+        self.runtime.load(path)
+        self.runtime.dispatch_notification("didReceiveNewMessages", 3, [
+            -123,
+            [{"id": 88, "dialog_id": -123, "from_id": 9,
+                "date": 1800000000, "text": "hello", "out": False,
+                "grouped_id": 77, "reply_to_msg_id": 12}],
+            False,
+        ])
+        plugin = self.runtime._plugins["new_message_notification"][0]
+        self.assertEqual(plugin.received, [
+            (-123, 88, 1800000000, -123, 9, False, 77, 12)])
+
     def test_menu_condition_filters_callbacks_safely(self):
         path = self.plugin("conditional_menu", '''
 from base_plugin import BasePlugin, MenuItemData, MenuItemType
