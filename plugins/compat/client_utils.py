@@ -149,6 +149,20 @@ def send_request(request, callback):
 				or not -9223372036854775808 <= hash_value <= 9223372036854775807):
 			raise ValueError("contacts.getContacts hash must be a signed 64-bit integer")
 		params = {"hash": str(hash_value)}
+	elif request.method == "users.getFullUser":
+		user = getattr(request, "id", None)
+		kind = getattr(user, "kind", None)
+		if kind == "self":
+			params = {"id": {"kind": "self", "id": 0, "access_hash": "0"}}
+		else:
+			user_id = getattr(user, "user_id", getattr(user, "id", None))
+			access_hash = getattr(user, "access_hash", None)
+			if (kind != "user" or isinstance(user_id, bool)
+					or not isinstance(user_id, int) or user_id <= 0
+					or isinstance(access_hash, bool) or not isinstance(access_hash, int)):
+				raise ValueError("users.getFullUser requires a valid InputUser")
+			params = {"id": {"kind": "user", "id": user_id,
+				"access_hash": str(access_hash)}}
 	elif request.method == "messages.readMessageContents":
 		ids = list(request.id)
 		if not ids or any(isinstance(item, bool) or not isinstance(item, int)
