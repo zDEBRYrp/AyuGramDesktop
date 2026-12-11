@@ -572,6 +572,73 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();
+	} else if (method == QStringLiteral("messages.getReplies")) {
+		const auto peer = params.value(QStringLiteral("peer")).toObject();
+		const auto peerId = SafeJsonInteger(peer.value(QStringLiteral("id")));
+		const auto kind = peer.value(QStringLiteral("kind")).toString();
+		bool hashValid = false;
+		const auto accessHash = peer.value(QStringLiteral("access_hash"))
+			.toString().toLongLong(&hashValid);
+		if (!peerId || *peerId <= 0 || !hashValid
+			|| (kind != QStringLiteral("user")
+				&& kind != QStringLiteral("chat")
+				&& kind != QStringLiteral("channel"))) {
+			complete({}, QStringLiteral("PEER_INVALID"));
+			return;
+		}
+		const auto peerInput = (kind == QStringLiteral("user"))
+			? MTPInputPeer(MTP_inputPeerUser(MTP_long(*peerId), MTP_long(accessHash)))
+			: (kind == QStringLiteral("chat"))
+			? MTPInputPeer(MTP_inputPeerChat(MTP_long(*peerId)))
+			: MTPInputPeer(MTP_inputPeerChannel(MTP_long(*peerId), MTP_long(accessHash)));
+		const auto intParam = [&](const char *name, int fallback = 0) {
+			const auto value = params.value(QLatin1String(name));
+			if (value.isUndefined()) return std::optional<int>(fallback);
+			const auto parsed = SafeJsonInteger(value);
+			if (!parsed || *parsed < INT_MIN || *parsed > INT_MAX) {
+				return std::optional<int>();
+			}
+			return std::optional<int>(int(*parsed));
+		};
+		const auto rootId = intParam("msg_id");
+		const auto offsetId = intParam("offset_id");
+		const auto offsetDate = intParam("offset_date");
+		const auto addOffset = intParam("add_offset");
+		const auto limit = intParam("limit", 100);
+		const auto maxId = intParam("max_id");
+		const auto minId = intParam("min_id");
+		bool requestHashValid = false;
+		const auto requestHash = params.value(QStringLiteral("hash"))
+			.toString().toLongLong(&requestHashValid);
+		if (!rootId || *rootId <= 0 || !offsetId || !offsetDate || !addOffset
+			|| !limit || !maxId || !minId || *limit < 1 || *limit > 100
+			|| !requestHashValid) {
+			complete({}, QStringLiteral("REPLIES_PARAMS_INVALID"));
+			return;
+		}
+		session->api().request(MTPmessages_GetReplies(
+			peerInput,
+			MTP_int(*rootId),
+			MTP_int(*offsetId),
+			MTP_int(*offsetDate),
+			MTP_int(*addOffset),
+			MTP_int(*limit),
+			MTP_int(*maxId),
+			MTP_int(*minId),
+			MTP_long(requestHash)
+		)).done([complete](const MTPmessages_Messages &result) {
+			mtpBuffer serialized;
+			result.write(serialized);
+			if (serialized.isEmpty()) {
+				complete({}, QStringLiteral("EMPTY_RESPONSE"));
+				return;
+			}
+			const auto *from = serialized.constData();
+			complete(QJsonObject{{QStringLiteral("__tl_dump__"),
+				MTP::details::DumpToText(from, from + serialized.size())}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
 	} else if (method == QStringLiteral("messages.deleteMessages")) {
 		const auto values = params.value(QStringLiteral("id")).toArray();
 		if (values.isEmpty() || values.size() > 100

@@ -152,6 +152,22 @@ class _SearchMessages(TLRequest):
 		self.hash = 0
 
 
+class _GetReplies(TLRequest):
+	method = "messages.getReplies"
+
+	def __init__(self):
+		super().__init__()
+		self.peer = None
+		self.msg_id = 0
+		self.offset_id = 0
+		self.offset_date = 0
+		self.add_offset = 0
+		self.limit = 100
+		self.max_id = 0
+		self.min_id = 0
+		self.hash = 0
+
+
 class _DeleteMessages(TLRequest):
 	method = "messages.deleteMessages"
 
@@ -203,6 +219,7 @@ def install_modules():
 		TL_messages_getFullChat=_GetFullChat,
 		TL_messages_getHistory=_GetHistory,
 		TL_messages_search=_SearchMessages,
+		TL_messages_getReplies=_GetReplies,
 		TL_messages_deleteMessages=_DeleteMessages,
 		TL_channels_deleteMessages=_DeleteChannelMessages,
 		TL_inputChannel=InputChannel,
