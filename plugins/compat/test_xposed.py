@@ -160,6 +160,11 @@ class Plugin(BasePlugin):
             lambda chain: chain.proceed("к"))
 ''')
         self.assertEqual(plugin.format_count(12), "12к")
+        from xposed import MethodReference
+        with self.assertRaisesRegex(LookupError, "occurrence 1 not found"):
+            plugin.hook_string_constant(
+                MethodReference(type(plugin), "format_count"),
+                "K", lambda chain: chain.proceed("x"), occurrence=1)
         self.assertTrue(plugin.unhook_partial(plugin.partial))
         self.assertEqual(plugin.format_count(12), "12K")
 

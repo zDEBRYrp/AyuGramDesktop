@@ -356,7 +356,10 @@ def _dispatch_string_constant(key, value, occurrence, this_object):
         record = records[index]
         chain = PartialChain(this_object, args,
             lambda replacement: proceed(index + 1, replacement))
-        return record.callback(chain)
+        value = record.callback(chain)
+        if not isinstance(value, str):
+            raise TypeError("String constant hook callbacks must return a string")
+        return value
 
     return proceed(0, (value,))
 
@@ -483,23 +486,20 @@ def hook_string_constant(plugin, in_method, text, callback, occurrence=-1, prior
     state["records"].append(record)
     try:
         occurrences = _rebuild_string_method(key)
-        if occurrence >= 0 and occurrences.get(text, 0) <= occurrence:
-            state["records"].remove(record)
-            if state["records"]:
-                _rebuild_string_method(key)
-            else:
-                state["globals"].pop(state["helper_name"], None)
-                _string_targets.pop(key, None)
-                target = _targets.get(key)
-                if target is not None:
-                    target["descriptor"] = target["base_descriptor"]
-                    _cleanup_target(key)
+        if (occurrences.get(text, 0) == 0
+                or (occurrence >= 0 and occurrences.get(text, 0) <= occurrence)):
             raise LookupError(f"String constant {text!r} occurrence {occurrence} not found")
     except BaseException:
-        state["records"].remove(record)
-        if not state["records"]:
+        if record in state["records"]:
+            state["records"].remove(record)
+        if state["records"]:
+            _rebuild_string_method(key)
+        else:
             state["globals"].pop(state["helper_name"], None)
             _string_targets.pop(key, None)
+            target = _targets.get(key)
+            if target is not None:
+                target["descriptor"] = target["base_descriptor"]
             _cleanup_target(key)
         raise
     plugin._partial_hook_handles.append(handle)
