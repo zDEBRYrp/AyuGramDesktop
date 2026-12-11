@@ -124,6 +124,8 @@ add_custom_command(TARGET Telegram POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${ayu_plugin_worker_dir}/extera_utils/__init__.py"
         "${ayu_plugin_worker_dir}/extera_utils/lifecycle.py"
+        "${ayu_plugin_worker_dir}/extera_utils/get_caller.py"
+        "${ayu_plugin_worker_dir}/extera_utils/metadata_parser.py"
         "$<TARGET_FILE_DIR:Telegram>/modules/plugins/compat/extera_utils"
     VERBATIM
 )
