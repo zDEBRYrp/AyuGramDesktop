@@ -269,7 +269,23 @@ def _media_file(data):
         file_reference=b"",
         file_name=data.get("file_name", ""),
         mime_type=data.get("mime_type", ""),
+        is_sticker=bool(data.get("is_sticker", False)),
+        is_animation=bool(data.get("is_animation", False)),
+        is_voice=bool(data.get("is_voice", False)),
+        is_round_video=bool(data.get("is_round_video", False)),
+        is_music=bool(data.get("is_music", False)),
     )
+    result.attributes = []
+    file_name = result.file_name
+    if file_name:
+        try:
+            from org.telegram.tgnet import TLRPC
+            from android_telegram import _MutableVector
+            attribute = TLRPC.TL_documentAttributeFilename()
+            attribute.file_name = file_name
+            result.attributes = _MutableVector([attribute])
+        except (ImportError, AttributeError, TypeError):
+            pass
     reference = data.get("file_reference", "")
     if isinstance(reference, str):
         try:
@@ -300,6 +316,11 @@ class TL_messageMediaEmpty:
 class TL_messageMediaWebPage:
     def __init__(self, data=None):
         self.webpage = types.SimpleNamespace(**(data or {}))
+
+
+class TL_documentAttributeFilename:
+    def __init__(self):
+        self.file_name = ""
 
 
 def _desktop_peer(data, field, legacy_field):
@@ -446,12 +467,20 @@ class DesktopMessage:
             self._media.document.mime_type).startswith("video/")
 
     def isVoice(self):
-        return self.isDocument() and str(
-            self._media.document.mime_type).startswith("audio/")
+        return self.isDocument() and self._media.document.is_voice
 
     def isSticker(self):
         return self.isDocument() and bool(
             getattr(self._media.document, "is_sticker", False))
+
+    def isRoundVideo(self):
+        return self.isDocument() and self._media.document.is_round_video
+
+    def isGif(self):
+        return self.isDocument() and self._media.document.is_animation
+
+    def isMusic(self):
+        return self.isDocument() and self._media.document.is_music
 
 
 def _menu_condition_matches(expression, context):

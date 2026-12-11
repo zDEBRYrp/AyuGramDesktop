@@ -2792,6 +2792,7 @@ class _DesktopHandler:
 		if looper is not None and not isinstance(looper, _DesktopLooper):
 			raise TypeError("Handler expects a Looper or None")
 		self.looper = looper or _DesktopLooper.getMainLooper()
+		self._callbacks = {}
 
 	def post(self, runnable):
 		return self.postDelayed(runnable, 0)
@@ -2799,11 +2800,34 @@ class _DesktopHandler:
 	def postDelayed(self, runnable, delay):
 		if isinstance(delay, bool) or not isinstance(delay, int) or delay < 0:
 			raise ValueError("Handler delay must be a non-negative integer")
-		AndroidUtilities.runOnUIThread(runnable, delay)
+		entries = self._callbacks.setdefault(id(runnable), [])
+		entry = {"runnable": runnable, "callback": None}
+		def invoke():
+			try:
+				return AndroidUtilities._run(runnable)
+			finally:
+				current = self._callbacks.get(id(runnable), [])
+				if entry in current:
+					current.remove(entry)
+				if not current:
+					self._callbacks.pop(id(runnable), None)
+		entry["callback"] = invoke
+		entries.append(entry)
+		AndroidUtilities.runOnUIThread(invoke, delay)
 		return True
 
 	def removeCallbacks(self, runnable):
-		AndroidUtilities.cancelRunOnUIThread(runnable)
+		entries = self._callbacks.pop(id(runnable), [])
+		for entry in entries:
+			if entry["runnable"] is runnable:
+				AndroidUtilities.cancelRunOnUIThread(entry["callback"])
+		return None
+
+	def removeCallbacksAndMessages(self, token=None):
+		for entries in self._callbacks.values():
+			for entry in entries:
+				AndroidUtilities.cancelRunOnUIThread(entry["callback"])
+		self._callbacks.clear()
 		return None
 
 
@@ -3427,6 +3451,7 @@ def install_modules():
 		TL_messageMediaDocument,
 		TL_messageMediaEmpty,
 		TL_messageMediaWebPage,
+		TL_documentAttributeFilename,
 	)
 	messenger.MessageObject = DesktopMessage
 	messenger.R = SimpleNamespace()
@@ -3504,6 +3529,7 @@ def install_modules():
 		TL_messageMediaDocument=TL_messageMediaDocument,
 		TL_messageMediaEmpty=TL_messageMediaEmpty,
 		TL_messageMediaWebPage=TL_messageMediaWebPage,
+		TL_documentAttributeFilename=TL_documentAttributeFilename,
 	)
 	tgnet.TLObject = TLObject
 	tgnet.RequestDelegate = RequestDelegate

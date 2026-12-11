@@ -55,8 +55,17 @@ class RuntimeTests(unittest.TestCase):
             b"ref")
         self.assertEqual(document.messageOwner.media.document.file_name,
             "clip.mp4")
+        attributes = document.messageOwner.media.document.attributes
+        self.assertEqual(attributes.size(), 1)
+        self.assertIsInstance(attributes.get(0),
+            TLRPC.TL_documentAttributeFilename)
+        self.assertEqual(attributes.get(0).file_name, "clip.mp4")
         self.assertTrue(document.isDocument())
         self.assertTrue(document.isVideo())
+        self.assertFalse(document.isVoice())
+        self.assertFalse(document.isRoundVideo())
+        self.assertFalse(document.isGif())
+        self.assertFalse(document.isMusic())
         self.assertIsNotNone(document.messageOwner.reply_to)
         self.assertEqual(document.replyMessageObject.messageOwner.message,
             "reply")

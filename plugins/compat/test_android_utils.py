@@ -98,6 +98,27 @@ class AndroidUtilsTests(unittest.TestCase):
         dispatch_ui_callback(effects[0]["callback_id"])
         self.assertEqual(seen, ["posted"])
 
+    def test_android_handler_removes_all_pending_callbacks_on_teardown(self):
+        from android_telegram import install_modules
+        install_modules()
+        from android.os import Handler, Looper
+        from java.lang import Runnable
+        seen = []
+
+        class Callback(Runnable):
+            def __init__(self, value): self.value = value
+            def run(self): seen.append(self.value)
+
+        handler = Handler(Looper.getMainLooper())
+        with collect_effects() as effects:
+            handler.postDelayed(Callback("one"), 10)
+            handler.postDelayed(Callback("two"), 20)
+            handler.removeCallbacksAndMessages(None)
+        self.assertEqual(len(effects), 4)
+        for effect in effects[:2]:
+            dispatch_ui_callback(effect["callback_id"])
+        self.assertEqual(seen, [])
+
     def test_java_scanner_reads_stream_and_regex_delimited_text(self):
         from android_telegram import install_modules
         install_modules()

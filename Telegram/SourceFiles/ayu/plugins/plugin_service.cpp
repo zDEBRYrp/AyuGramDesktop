@@ -131,6 +131,8 @@ QJsonObject PluginMediaData(const Data::Media *media) {
 				{QStringLiteral("is_sticker"), document->type == StickerDocument},
 				{QStringLiteral("is_animation"), document->isAnimation()},
 				{QStringLiteral("is_voice"), document->isVoiceMessage()},
+				{QStringLiteral("is_round_video"), document->type == RoundVideoDocument},
+				{QStringLiteral("is_music"), document->isSong() || document->isAudioFile()},
 			});
 		}, [](const auto &) {
 		});
