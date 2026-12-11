@@ -13,6 +13,13 @@ class DependencyTests(unittest.TestCase):
         self.assertEqual(normalize_requirements("tinydb==4.8.2, mpmath"),
             ["tinydb==4.8.2", "mpmath"])
 
+    def test_string_requirements_preserve_version_ranges_extras_and_markers(self):
+        self.assertEqual(normalize_requirements("tinydb>=4.8,<5, mpmath"),
+            ["tinydb<5,>=4.8", "mpmath"])
+        self.assertEqual(normalize_requirements(
+            "demo[fast,secure]>=2,<4; python_version < '3.12', mpmath"),
+            ['demo[fast,secure]<4,>=2; python_version < "3.12"', "mpmath"])
+
     def test_requirements_reject_direct_urls_and_malformed_values(self):
         with self.assertRaisesRegex(ValueError, "Direct URL"):
             normalize_requirements(["demo @ https://example.invalid/demo.whl"])

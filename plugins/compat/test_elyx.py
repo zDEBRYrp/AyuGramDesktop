@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from metadata import _parse_elyx_data, inspect_source
+from dependencies import normalize_requirements
 from runtime import PluginRuntime
 
 
@@ -55,6 +56,19 @@ class Probe(BasePlugin):
         self.assertEqual(result.metadata["requirements"], ["requests"])
         self.assertEqual(result.main_file, "src/main.py")
         self.assertFalse(marker.exists())
+
+    def test_requirements_string_keeps_pep508_version_ranges(self):
+        self.write_archive({
+            "metainfo.yaml": json.dumps({
+                "__id__": "elyx_probe", "__name__": "Elyx Probe",
+                "__requirements__": "tinydb>=4.8,<5, mpmath",
+            })
+        })
+        inspection = inspect_source(self.archive)
+        self.assertEqual(inspection.metadata["requirements"],
+            "tinydb>=4.8,<5, mpmath")
+        self.assertEqual(normalize_requirements(inspection.metadata["requirements"]),
+            ["tinydb<5,>=4.8", "mpmath"])
 
     def test_archive_plugin_runs_and_unloads_with_relative_imports(self):
         self.write_archive()

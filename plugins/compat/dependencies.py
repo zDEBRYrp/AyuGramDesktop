@@ -22,11 +22,55 @@ INSTALL_TIMEOUT_SECONDS = 180
 _BINARY_SUFFIXES = {".pyd", ".so", ".dll", ".dylib"}
 
 
+def _split_requirement_string(value):
+	parts = []
+	current = []
+	depth = 0
+	quote = None
+	escaped = False
+	for character in value:
+		if quote:
+			current.append(character)
+			if escaped:
+				escaped = False
+			elif character == "\\":
+				escaped = True
+			elif character == quote:
+				quote = None
+			continue
+		if character in {"'", '"'}:
+			quote = character
+			current.append(character)
+		elif character in "[(":
+			depth += 1
+			current.append(character)
+		elif character in "])":
+			depth = max(0, depth - 1)
+			current.append(character)
+		elif character == "," and depth == 0:
+			part = "".join(current).strip()
+			if part:
+				if part[0] in "<>=!~" and parts:
+					parts[-1] += "," + part
+				else:
+					parts.append(part)
+			current = []
+		else:
+			current.append(character)
+	part = "".join(current).strip()
+	if part:
+		if part[0] in "<>=!~" and parts:
+			parts[-1] += "," + part
+		else:
+			parts.append(part)
+	return parts
+
+
 def normalize_requirements(value):
     if value is None or value == "":
         return []
     if isinstance(value, str):
-        requirements = [part.strip() for part in value.split(",") if part.strip()]
+        requirements = _split_requirement_string(value)
     elif isinstance(value, (list, tuple)):
         if any(not isinstance(part, str) for part in value):
             raise ValueError("Plugin requirements must be strings")
