@@ -304,6 +304,35 @@ class Plugin(BasePlugin):
         self.assertEqual(basic_callback_effects, [{"type": "bulletin",
             "text": "8", "kind": "info", "duration": 2500}])
 
+    def test_send_request_can_target_explicit_account_and_scopes_callback(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+
+        path = self.plugin("explicit_request_account", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import get_hook_account, send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_messages_getFullChat()
+        request.chat_id = 77
+        send_request(request, self.on_result, account=8)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("callback_account", get_hook_account())
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(3, "trigger")
+        self.assertEqual(effects[0]["account"], 8)
+        with collect_effects():
+            dispatch(self.runtime, {"op": "request_result",
+                "request_id": effects[0]["request_id"],
+                "response": {"full_chat": {"participants_count": 4}}})
+        plugin = self.runtime._plugins["explicit_request_account"][0]
+        self.assertEqual(plugin.get_setting("callback_account"), 8)
+
     def test_channel_participant_plugin_request_round_trip(self):
         from desktop_effects import collect_effects
         from worker import dispatch

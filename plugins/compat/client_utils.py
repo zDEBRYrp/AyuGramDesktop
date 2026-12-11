@@ -130,8 +130,8 @@ class RequestCallback:
 		self.callback = callback
 
 
-def send_request(request, callback):
-	"""Send supported MTProto requests through the Qt host."""
+def send_request(request, callback, *, account=None):
+	"""Send supported MTProto requests through the selected desktop account."""
 	from android_telegram import TLRequest
 	if not isinstance(request, TLRequest):
 		raise TypeError("send_request expects a supported Telegram request object")
@@ -139,6 +139,10 @@ def send_request(request, callback):
 		callback = callback.callback
 	if not callable(callback):
 		raise TypeError("callback must be callable or RequestCallback")
+	if account is None:
+		account = get_hook_account()
+	if isinstance(account, bool) or not isinstance(account, int) or account < 0:
+		raise ValueError("send_request requires a non-negative Telegram account index")
 	if request.method == "channels.getFullChannel":
 		channel = getattr(request, "channel", None)
 		if channel is None:
@@ -457,12 +461,12 @@ def send_request(request, callback):
 	plugin = _plugin()
 	with _request_lock:
 		request_id = next(_request_ids)
-		_request_callbacks[request_id] = (plugin, callback, get_hook_account(),
+		_request_callbacks[request_id] = (plugin, callback, account,
 			get_peer_context())
 	try:
 		from desktop_effects import emit_effect
 		emit_effect({"type": "rpc_request", "request_id": request_id,
-			"account": get_hook_account(), "method": request.method,
+			"account": account, "method": request.method,
 			"params": params})
 	except BaseException:
 		with _request_lock:
