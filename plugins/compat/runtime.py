@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import base64
 import io
 import json
 import re
@@ -261,6 +262,37 @@ TL_peerChat = type("TL_peerChat", (_DesktopPeer,), {"_field": "chat_id"})
 TL_peerChannel = type("TL_peerChannel", (_DesktopPeer,), {"_field": "channel_id"})
 
 
+def _media_file(data):
+    result = types.SimpleNamespace(
+        id=int(data.get("id", 0)),
+        access_hash=int(data.get("access_hash", 0)),
+        file_reference=b"",
+        file_name=data.get("file_name", ""),
+        mime_type=data.get("mime_type", ""),
+    )
+    reference = data.get("file_reference", "")
+    if isinstance(reference, str):
+        try:
+            result.file_reference = base64.b64decode(reference, validate=True)
+        except (ValueError, base64.binascii.Error):
+            pass
+    return result
+
+
+class TL_messageMediaPhoto:
+    def __init__(self, data=None):
+        self.photo = _media_file((data or {}).get("photo", {}))
+        self.ttl_seconds = 0
+        self.spoiler = False
+
+
+class TL_messageMediaDocument:
+    def __init__(self, data=None):
+        self.document = _media_file((data or {}).get("document", {}))
+        self.ttl_seconds = 0
+        self.spoiler = False
+
+
 def _desktop_peer(data, field, legacy_field):
     kind = data.get(field)
     value = data.get(legacy_field, 0)
@@ -278,6 +310,42 @@ def _desktop_peer(data, field, legacy_field):
     return value
 
 
+def _desktop_entities(values):
+    if not isinstance(values, (list, tuple)):
+        values = []
+    try:
+        from org.telegram.tgnet import TLRPC
+        from android_telegram import _MutableVector
+        result = _MutableVector()
+        constructors = {
+            "bold": TLRPC.TL_messageEntityBold,
+            "italic": TLRPC.TL_messageEntityItalic,
+            "underline": TLRPC.TL_messageEntityUnderline,
+            "strike": TLRPC.TL_messageEntityStrike,
+            "code": TLRPC.TL_messageEntityCode,
+            "pre": TLRPC.TL_messageEntityPre,
+            "spoiler": TLRPC.TL_messageEntitySpoiler,
+            "blockquote": TLRPC.TL_messageEntityBlockquote,
+            "text_link": TLRPC.TL_messageEntityTextUrl,
+            "custom_emoji": TLRPC.TL_messageEntityCustomEmoji,
+        }
+        for value in values:
+            if not isinstance(value, dict):
+                continue
+            constructor = constructors.get(value.get("type"))
+            if constructor is None:
+                continue
+            entity = constructor(
+                int(value.get("offset", 0)), int(value.get("length", 0)))
+            for name in ("language", "collapsed", "url", "document_id"):
+                if name in value:
+                    setattr(entity, name, value[name])
+            result.add(entity)
+    except (ImportError, AttributeError, TypeError, ValueError):
+        return []
+    return result
+
+
 class DesktopMessage:
     """Desktop message handle compatible with portable MessageObject helpers."""
 
@@ -286,9 +354,19 @@ class DesktopMessage:
             raise TypeError("Menu message context must be an object")
         self._data = dict(data)
         self.messageText = self._data.get("text", "")
-        self._media = types.SimpleNamespace(
-            **self._data.get("media", {})) if isinstance(
-                self._data.get("media"), dict) else None
+        media_data = self._data.get("media")
+        self._media = None
+        if isinstance(media_data, dict):
+            if media_data.get("kind") == "photo":
+                self._media = TL_messageMediaPhoto(media_data)
+            elif media_data.get("kind") == "document":
+                self._media = TL_messageMediaDocument(media_data)
+            else:
+                self._media = types.SimpleNamespace(**media_data)
+        reply_data = self._data.get("reply_message")
+        self.replyMessageObject = DesktopMessage(reply_data) if isinstance(
+            reply_data, dict) else None
+        self.entities = _desktop_entities(self._data.get("entities", []))
         self.messageOwner = types.SimpleNamespace(
             id=self.getId(),
             message=self.messageText,
@@ -298,8 +376,14 @@ class DesktopMessage:
             dialog_id=self._data.get("dialog_id", 0),
             peer_id=_desktop_peer(self._data, "peer_kind", "peer_id"),
             grouped_id=self._data.get("grouped_id", 0),
+            random_id=self._data.get("random_id", self.getId()),
             reply_to_msg_id=self._data.get("reply_to_msg_id", 0),
             reply_to_top_id=self._data.get("reply_to_top_id", 0),
+            reply_to=(types.SimpleNamespace(
+                reply_to_msg_id=self._data.get("reply_to_msg_id", 0),
+                reply_to_top_id=self._data.get("reply_to_top_id", 0),
+            ) if self._data.get("reply_to_msg_id", 0) else None),
+            entities=self.entities,
             media=self._media,
         )
 
@@ -338,6 +422,24 @@ class DesktopMessage:
 
     def isMediaEmpty(self):
         return not bool(self._data.get("has_media", False))
+
+    def isPhoto(self):
+        return isinstance(self._media, TL_messageMediaPhoto)
+
+    def isDocument(self):
+        return isinstance(self._media, TL_messageMediaDocument)
+
+    def isVideo(self):
+        return self.isDocument() and str(
+            self._media.document.mime_type).startswith("video/")
+
+    def isVoice(self):
+        return self.isDocument() and str(
+            self._media.document.mime_type).startswith("audio/")
+
+    def isSticker(self):
+        return self.isDocument() and bool(
+            getattr(self._media.document, "is_sticker", False))
 
 
 def _menu_condition_matches(expression, context):

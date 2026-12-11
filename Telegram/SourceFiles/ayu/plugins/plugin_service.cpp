@@ -1,6 +1,7 @@
 #include "ayu/plugins/plugin_service.h"
 
 #include "ayu/plugins/plugin_manager.h"
+#include "api/api_text_entities.h"
 #include "core/application.h"
 #include "core/core_settings_proxy.h"
 #include "base/unixtime.h"
@@ -10,6 +11,9 @@
 #include "data/data_chat_participant_status.h"
 #include "data/data_emoji_statuses.h"
 #include "data/data_forum_topic.h"
+#include "data/data_media_types.h"
+#include "data/data_photo.h"
+#include "data/data_document.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
 #include "data/data_msg_id.h"
@@ -101,12 +105,110 @@ QString PluginPeerKind(PeerId peer) {
 	return QStringLiteral("channel");
 }
 
-QJsonObject MessageEventData(not_null<HistoryItem*> item) {
+QJsonObject PluginMediaData(const Data::Media *media) {
+	if (!media) return {};
+	if (const auto photo = media->photo()) {
+		auto result = QJsonObject { { QStringLiteral("kind"), QStringLiteral("photo") } };
+		photo->mtpInput().match([&](const MTPDinputPhoto &input) {
+			result.insert(QStringLiteral("photo"), QJsonObject {
+				{QStringLiteral("id"), qint64(input.vid().v)},
+				{QStringLiteral("access_hash"), QString::number(input.vaccess_hash().v)},
+				{QStringLiteral("file_reference"), QString::fromLatin1(input.vfile_reference().v.toBase64())},
+			});
+		}, [](const auto &) {
+		});
+		return result;
+	}
+	if (const auto document = media->document()) {
+		auto result = QJsonObject { { QStringLiteral("kind"), QStringLiteral("document") } };
+		document->mtpInput().match([&](const MTPDinputDocument &input) {
+			result.insert(QStringLiteral("document"), QJsonObject {
+				{QStringLiteral("id"), qint64(input.vid().v)},
+				{QStringLiteral("access_hash"), QString::number(input.vaccess_hash().v)},
+				{QStringLiteral("file_reference"), QString::fromLatin1(input.vfile_reference().v.toBase64())},
+				{QStringLiteral("file_name"), document->filename()},
+				{QStringLiteral("mime_type"), document->mimeString()},
+				{QStringLiteral("is_sticker"), document->type == StickerDocument},
+				{QStringLiteral("is_animation"), document->isAnimation()},
+				{QStringLiteral("is_voice"), document->isVoiceMessage()},
+			});
+		}, [](const auto &) {
+		});
+		return result;
+	}
+	return { { QStringLiteral("kind"), QStringLiteral("other") } };
+}
+
+template <typename Entity>
+QJsonObject PluginTextEntity(
+		const QString &type,
+		const Entity &entity) {
+	return {
+		{QStringLiteral("type"), type},
+		{QStringLiteral("offset"), entity.voffset().v},
+		{QStringLiteral("length"), entity.vlength().v},
+	};
+}
+
+QJsonArray PluginTextEntities(HistoryItem *item) {
+	const auto original = item->originalText();
+	const auto mtp = Api::EntitiesToMTP(
+		&item->history()->session(), original.entities);
+	auto result = QJsonArray();
+	for (const auto &entity : mtp.v) {
+		const auto json = entity.match(
+			[](const MTPDmessageEntityBold &data) {
+				return PluginTextEntity(QStringLiteral("bold"), data);
+			}, [](const MTPDmessageEntityItalic &data) {
+				return PluginTextEntity(QStringLiteral("italic"), data);
+			}, [](const MTPDmessageEntityUnderline &data) {
+				return PluginTextEntity(QStringLiteral("underline"), data);
+			}, [](const MTPDmessageEntityStrike &data) {
+				return PluginTextEntity(QStringLiteral("strike"), data);
+			}, [](const MTPDmessageEntityCode &data) {
+				return PluginTextEntity(QStringLiteral("code"), data);
+			}, [](const MTPDmessageEntityPre &data) {
+				auto result = PluginTextEntity(QStringLiteral("pre"), data);
+				result.insert(QStringLiteral("language"), data.vlanguage().v);
+				return result;
+			}, [](const MTPDmessageEntitySpoiler &data) {
+				return PluginTextEntity(QStringLiteral("spoiler"), data);
+			}, [](const MTPDmessageEntityBlockquote &data) {
+				auto result = PluginTextEntity(QStringLiteral("blockquote"), data);
+				result.insert(QStringLiteral("collapsed"), data.is_collapsed());
+				return result;
+			}, [](const MTPDmessageEntityTextUrl &data) {
+				auto result = PluginTextEntity(QStringLiteral("text_link"), data);
+				result.insert(QStringLiteral("url"), data.vurl().v);
+				return result;
+			}, [text = original.text](const MTPDmessageEntityUrl &data) {
+				auto result = PluginTextEntity(QStringLiteral("text_link"), data);
+				result.insert(QStringLiteral("url"), text.mid(
+					data.voffset().v,
+					data.vlength().v));
+				return result;
+			}, [](const MTPDmessageEntityCustomEmoji &data) {
+				auto result = PluginTextEntity(QStringLiteral("custom_emoji"), data);
+				result.insert(QStringLiteral("document_id"), qint64(data.vdocument_id().v));
+				return result;
+			}, [](const auto &) {
+				return QJsonObject();
+			});
+		if (!json.isEmpty()) result.push_back(json);
+	}
+	return result;
+}
+
+QJsonObject MessageEventData(not_null<HistoryItem*> item, bool includeReply = true);
+
+QJsonObject MessageEventData(not_null<HistoryItem*> item, bool includeReply) {
 	const auto id = item->fullId();
 	const auto peer = item->history()->peer()->id;
 	const auto sender = item->from()->id;
 	const auto dialogId = PluginDialogId(peer);
-	return {
+	const auto media = item->media();
+	const auto mediaData = PluginMediaData(media);
+	auto result = QJsonObject {
 		{QStringLiteral("id"), qint64(id.msg.bare)},
 		{QStringLiteral("dialog_id"), dialogId},
 		{QStringLiteral("peer_id"), dialogId},
@@ -115,14 +217,26 @@ QJsonObject MessageEventData(not_null<HistoryItem*> item) {
 		{QStringLiteral("from_kind"), PluginPeerKind(sender)},
 		{QStringLiteral("date"), qint64(item->date())},
 		{QStringLiteral("text"), item->originalText().text},
+		{QStringLiteral("entities"), PluginTextEntities(item)},
 		{QStringLiteral("out"), item->out()},
 		{QStringLiteral("service"), item->isService()},
-		{QStringLiteral("has_media"), item->media() != nullptr},
+		{QStringLiteral("has_media"), media != nullptr},
+		{QStringLiteral("media"), mediaData},
 		{QStringLiteral("grouped_id"), qint64(item->groupId().value)},
 		{QStringLiteral("reply_to_msg_id"), qint64(item->replyToId())},
 		{QStringLiteral("reply_to_top_id"), qint64(item->replyToTop())},
 		{QStringLiteral("topic_id"), qint64(item->topicRootId())},
 	};
+	if (includeReply) {
+		const auto replyId = item->replyToFullId();
+		if (replyId) {
+			if (const auto reply = item->history()->owner().message(replyId)) {
+				result.insert(QStringLiteral("reply_message"),
+					MessageEventData(reply, false));
+			}
+		}
+	}
+	return result;
 }
 
 void ObserveNewMessages(Main::Session &session, int account) {

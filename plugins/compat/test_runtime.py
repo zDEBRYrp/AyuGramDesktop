@@ -32,6 +32,64 @@ class RuntimeTests(unittest.TestCase):
         self.assertIsInstance(message.messageOwner.from_id, TLRPC.TL_peerUser)
         self.assertEqual(message.messageOwner.from_id.user_id, 456)
 
+    def test_desktop_message_exposes_photo_document_and_reply_objects(self):
+        from org.telegram.tgnet import TLRPC
+        from runtime import DesktopMessage
+
+        document = DesktopMessage({
+            "id": 22,
+            "media": {"kind": "document", "document": {
+                "id": 789,
+                "access_hash": "9876543210",
+                "file_reference": "cmVm",
+                "file_name": "clip.mp4",
+                "mime_type": "video/mp4",
+            }},
+            "reply_to_msg_id": 21,
+            "reply_message": {"id": 21, "text": "reply"},
+        })
+        self.assertIsInstance(document.messageOwner.media,
+            TLRPC.TL_messageMediaDocument)
+        self.assertEqual(document.messageOwner.media.document.id, 789)
+        self.assertEqual(document.messageOwner.media.document.file_reference,
+            b"ref")
+        self.assertEqual(document.messageOwner.media.document.file_name,
+            "clip.mp4")
+        self.assertTrue(document.isDocument())
+        self.assertTrue(document.isVideo())
+        self.assertIsNotNone(document.messageOwner.reply_to)
+        self.assertEqual(document.replyMessageObject.messageOwner.message,
+            "reply")
+
+        photo = DesktopMessage({
+            "id": 23,
+            "media": {"kind": "photo", "photo": {"id": 91}},
+        })
+        self.assertIsInstance(photo.messageOwner.media,
+            TLRPC.TL_messageMediaPhoto)
+        self.assertTrue(photo.isPhoto())
+
+    def test_desktop_message_entities_use_tl_objects_and_java_list_contract(self):
+        from org.telegram.tgnet import TLRPC
+        from android_telegram import _MessageEntity
+        from runtime import DesktopMessage
+
+        message = DesktopMessage({
+            "id": 24,
+            "text": "bold link",
+            "entities": [
+                {"type": "bold", "offset": 0, "length": 4},
+                {"type": "text_link", "offset": 5, "length": 4,
+                    "url": "https://example.com"},
+            ],
+        })
+        self.assertEqual(message.messageOwner.entities.size(), 2)
+        self.assertIsInstance(message.messageOwner.entities.get(0),
+            _MessageEntity)
+        self.assertEqual(message.messageOwner.entities.get(0).kind, "bold")
+        self.assertEqual(message.messageOwner.entities.get(1).url,
+            "https://example.com")
+
     def test_shared_config_proxy_save_preserves_existing_secret_privately(self):
         from android_telegram import SharedConfig
         from desktop_effects import collect_effects
