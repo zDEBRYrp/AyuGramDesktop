@@ -13,8 +13,8 @@ from types import SimpleNamespace
 from client_utils import (get_account_context, get_hook_account,
 	get_peer_context, get_selected_account)
 from android_views import (Button, CheckBox, ColorStateList, CompoundButton,
-	EditText, FrameLayout, LinearLayout, ScrollView, TextView, Toast, View,
-	ViewGroup)
+	EditText, FrameLayout, Gravity, LinearLayout, ScrollView, TextView, Toast,
+	View, ViewGroup)
 
 _java_class_names = {}
 
@@ -3347,6 +3347,7 @@ def install_modules():
 	android_widget.Toast = Toast
 	android_view.View = View
 	android_view.ViewGroup = ViewGroup
+	android_view.Gravity = Gravity
 	android_util.TypedValue = _TypedValue
 	android_content_res.ColorStateList = ColorStateList
 	android_text.InputType = SimpleNamespace(

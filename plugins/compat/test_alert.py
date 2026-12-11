@@ -28,7 +28,7 @@ from android.net import Uri
 from android.graphics import Typeface
 from android.content.res import ColorStateList
 from android.util import TypedValue
-from android.view import View, ViewGroup
+from android.view import Gravity, View, ViewGroup
 from android.widget import (CheckBox, CompoundButton, EditText, LinearLayout,
     ScrollView, TextView)
 from org.telegram.ui.ActionBar import Theme
@@ -80,7 +80,7 @@ class Dialog(BasePlugin):
         self.link = TextView(activity)
         self.link.setText("Set by replying")
         self.link.setTextColor(Theme.getColor(Theme.key_dialogTextLink))
-        self.link.setGravity(17)
+        self.link.setGravity(Gravity.CENTER)
         class Click(dynamic_proxy(View.OnClickListener)):
             def onClick(inner, clicked): self.set_setting("link_clicked", True)
         self.link.setOnClickListener(Click())
