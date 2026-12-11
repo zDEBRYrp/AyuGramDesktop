@@ -697,6 +697,105 @@ class ChatObject:
 		return bool(getattr(chat, "is_channel", False))
 
 
+class UserObject:
+	REPLY_BOT = 1271266957
+	ANONYMOUS = 2666000
+	VERIFY = 489000
+	OAUTH = 489001
+
+	@staticmethod
+	def _value(user, name, default=None):
+		return user.get(name, default) if isinstance(user, dict) else getattr(
+			user, name, default)
+
+	@classmethod
+	def isDeleted(cls, user):
+		return user is None or bool(cls._value(user, "deleted", False)
+			or cls._value(user, "empty", False))
+
+	@classmethod
+	def isContact(cls, user):
+		return user is not None and bool(cls._value(user, "contact", False)
+			or cls._value(user, "mutual_contact", False))
+
+	@classmethod
+	def isUserSelf(cls, user):
+		return user is not None and bool(cls._value(user, "self", False))
+
+	@classmethod
+	def isBot(cls, user):
+		return user is not None and bool(cls._value(user, "bot", False))
+
+	@classmethod
+	def isReplyUser(cls, user_id):
+		return user_id in (708513, cls.REPLY_BOT)
+
+	@classmethod
+	def isAnonymous(cls, user_id):
+		return user_id == cls.ANONYMOUS
+
+	@classmethod
+	def getPublicUsername(cls, user, editable=False):
+		if user is None:
+			return None
+		username = cls._value(user, "username")
+		if isinstance(username, str) and username:
+			return username
+		for item in cls._value(user, "usernames", ()) or ():
+			active = bool(cls._value(item, "active", False))
+			can_edit = bool(cls._value(item, "editable", False))
+			value = cls._value(item, "username")
+			if (active or editable and can_edit) and isinstance(value, str) and value:
+				return value
+		return None
+
+	@classmethod
+	def hasPublicUsername(cls, user, username):
+		if user is None or not isinstance(username, str):
+			return False
+		if username.casefold() == (cls._value(user, "username", "") or "").casefold():
+			return True
+		for item in cls._value(user, "usernames", ()) or ():
+			value = cls._value(item, "username", "") or ""
+			if cls._value(item, "active", False) and username.casefold() == value.casefold():
+				return True
+		return False
+
+	@classmethod
+	def getUserName(cls, user):
+		if user is None or cls.isDeleted(user):
+			return "Hidden Name"
+		name = " ".join(part for part in (
+			cls._value(user, "first_name", ""),
+			cls._value(user, "last_name", "")) if isinstance(part, str) and part)
+		return name or "Hidden Name"
+
+	@classmethod
+	def getFirstName(cls, user, allowShort=True):
+		if user is None or cls.isDeleted(user):
+			return "DELETED"
+		first = cls._value(user, "first_name", "") or ""
+		last = cls._value(user, "last_name", "") or ""
+		if not first:
+			first = last
+		elif not allowShort and len(first) <= 2:
+			return cls.getUserName(user)
+		return first or "Hidden Name"
+
+	@classmethod
+	def getForcedFirstName(cls, user):
+		if user is None or cls.isDeleted(user):
+			return "Hidden Name"
+		name = cls._value(user, "first_name", "") or cls._value(
+			user, "last_name", "") or "Hidden Name"
+		index = name.find(" ", 2) if isinstance(name, str) else -1
+		return name[:index] if index >= 0 else name
+
+	@staticmethod
+	def isService(user_id):
+		return user_id in (333000, 777000, 42777)
+
+
 class DialogObject:
 	@staticmethod
 	def isEncryptedDialog(dialog_id):
@@ -2160,6 +2259,7 @@ def install_modules():
 	telegram.tgnet = tgnet
 	telegram.ui = ui
 	messenger.ChatObject = ChatObject
+	messenger.UserObject = UserObject
 	messenger.DialogObject = DialogObject
 	messenger.ContactsController = ContactsController
 	messenger.UserConfig = UserConfig

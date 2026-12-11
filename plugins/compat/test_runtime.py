@@ -84,6 +84,27 @@ class Hello(BasePlugin):
         self.runtime.set_account_context(0, {})
         self.assertEqual(UserConfig.getActivatedAccountsCount(), 1)
 
+    def test_user_object_common_name_and_account_helpers(self):
+        from types import SimpleNamespace
+        from org.telegram.messenger import UserObject
+
+        user = SimpleNamespace(id=42, first_name="Al", last_name="Example",
+            username="alice", bot=True, self=False, contact=True)
+        self.assertEqual(UserObject.getUserName(user), "Al Example")
+        self.assertEqual(UserObject.getFirstName(user), "Al")
+        self.assertEqual(UserObject.getFirstName(user, False), "Al Example")
+        self.assertEqual(UserObject.getForcedFirstName(user), "Al")
+        self.assertEqual(UserObject.getPublicUsername(user), "alice")
+        self.assertTrue(UserObject.hasPublicUsername(user, "ALICE"))
+        self.assertTrue(UserObject.isBot(user))
+        self.assertTrue(UserObject.isContact(user))
+        self.assertFalse(UserObject.isUserSelf(user))
+        self.assertEqual(UserObject.getUserName(None), "Hidden Name")
+        self.assertTrue(UserObject.isDeleted(SimpleNamespace(empty=True)))
+        self.assertTrue(UserObject.isReplyUser(UserObject.REPLY_BOT))
+        self.assertTrue(UserObject.isAnonymous(UserObject.ANONYMOUS))
+        self.assertTrue(UserObject.isService(777000))
+
     def test_order_and_final(self):
         first = self.plugin("first", '''
 class First(BasePlugin):

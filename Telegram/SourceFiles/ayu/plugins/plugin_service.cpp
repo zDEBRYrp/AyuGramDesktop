@@ -193,6 +193,7 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 		{"last_name", self->lastName},
 		{"username", self->username()},
 		{"bot", self->isBot()},
+		{"self", true},
 		{"access_hash", QString::number(self->accessHash())},
 	});
 	return result;
@@ -219,6 +220,7 @@ QJsonObject BuildAccountContext(Main::Session &session) {
 			{"last_name", user->lastName},
 			{"username", user->username()},
 			{"bot", user->isBot()},
+			{"contact", true},
 			{"access_hash", QString::number(user->accessHash())},
 		});
 	}
