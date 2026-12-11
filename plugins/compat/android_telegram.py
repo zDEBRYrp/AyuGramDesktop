@@ -8,6 +8,8 @@ import io
 import threading
 import contextvars
 import gc
+import math
+import random
 import time
 import email.utils
 import urllib.request
@@ -2559,6 +2561,97 @@ class _JavaSystem:
 		return gc.collect()
 
 
+class _JavaMath:
+	PI = math.pi
+	E = math.e
+
+	@staticmethod
+	def abs(value): return abs(value)
+	@staticmethod
+	def min(first, second):
+		if math.isnan(first) or math.isnan(second): return float("nan")
+		if first == second == 0: return -0.0 if math.copysign(1, first) < 0 or math.copysign(1, second) < 0 else 0.0
+		return first if first < second else second
+	@staticmethod
+	def max(first, second):
+		if math.isnan(first) or math.isnan(second): return float("nan")
+		if first == second == 0: return 0.0 if math.copysign(1, first) > 0 or math.copysign(1, second) > 0 else -0.0
+		return first if first > second else second
+	@staticmethod
+	def round(value): return math.floor(float(value) + 0.5)
+	@staticmethod
+	def ceil(value): return float(math.ceil(value))
+	@staticmethod
+	def floor(value): return float(math.floor(value))
+	@staticmethod
+	def rint(value): return float(round(value))
+	@staticmethod
+	def sqrt(value): return math.sqrt(value)
+	@staticmethod
+	def cbrt(value): return math.copysign(abs(value) ** (1.0 / 3.0), value)
+	@staticmethod
+	def pow(base, exponent): return math.pow(base, exponent)
+	@staticmethod
+	def exp(value): return math.exp(value)
+	@staticmethod
+	def log(value): return math.log(value)
+	@staticmethod
+	def log10(value): return math.log10(value)
+	@staticmethod
+	def sin(value): return math.sin(value)
+	@staticmethod
+	def cos(value): return math.cos(value)
+	@staticmethod
+	def tan(value): return math.tan(value)
+	@staticmethod
+	def asin(value): return math.asin(value)
+	@staticmethod
+	def acos(value): return math.acos(value)
+	@staticmethod
+	def atan(value): return math.atan(value)
+	@staticmethod
+	def atan2(y, x): return math.atan2(y, x)
+	@staticmethod
+	def toRadians(degrees): return math.radians(degrees)
+	@staticmethod
+	def toDegrees(radians): return math.degrees(radians)
+	@staticmethod
+	def signum(value):
+		if math.isnan(value) or value == 0: return value
+		return math.copysign(1.0, value)
+	@staticmethod
+	def copySign(magnitude, sign): return math.copysign(magnitude, sign)
+	@staticmethod
+	def hypot(x, y): return math.hypot(x, y)
+	@staticmethod
+	def IEEEremainder(value, divisor): return math.remainder(value, divisor)
+	@staticmethod
+	def random(): return random.random()
+	@staticmethod
+	def floorDiv(dividend, divisor):
+		if divisor == 0: raise ZeroDivisionError("integer division by zero")
+		return dividend // divisor
+	@staticmethod
+	def floorMod(dividend, divisor):
+		return dividend - _JavaMath.floorDiv(dividend, divisor) * divisor
+	@staticmethod
+	def addExact(first, second): return _JavaMath._checked_integer(first + second)
+	@staticmethod
+	def subtractExact(first, second): return _JavaMath._checked_integer(first - second)
+	@staticmethod
+	def multiplyExact(first, second): return _JavaMath._checked_integer(first * second)
+	@staticmethod
+	def toIntExact(value): return _JavaMath._checked_integer(value, 32)
+	@staticmethod
+	def _checked_integer(value, bits=64):
+		minimum, maximum = -(1 << (bits - 1)), (1 << (bits - 1)) - 1
+		if isinstance(value, bool) or not isinstance(value, int):
+			raise TypeError("exact arithmetic requires integers")
+		if not minimum <= value <= maximum:
+			raise ArithmeticError("integer overflow")
+		return value
+
+
 class _JavaStringBuilder(_JavaObject):
 	def __init__(self, value=""):
 		self._parts = [str(value)]
@@ -3879,6 +3972,8 @@ def install_modules():
 	java_lang.String = _JavaString
 	java_lang.CharSequence = str
 	java_lang.System = _JavaSystem
+	java_lang.Math = _JavaMath
+	java_lang.StrictMath = _JavaMath
 	java_lang.Object = _JavaObject
 	java_lang.StringBuilder = _JavaStringBuilder
 	java_lang.Class = _JavaClassObject

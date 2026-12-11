@@ -302,6 +302,23 @@ class AndroidUtilsTests(unittest.TestCase):
         with self.assertRaises(IndexError):
             System.arraycopy(values, 0, values, 2, 3)
 
+    def test_java_math_rounding_integer_division_and_overflow(self):
+        from android_telegram import install_modules
+        install_modules()
+        from java.lang import Math, StrictMath
+
+        self.assertEqual(Math.round(2.5), 3)
+        self.assertEqual(Math.round(-1.5), -1)
+        self.assertEqual(Math.floorDiv(-7, 3), -3)
+        self.assertEqual(Math.floorMod(-7, 3), 2)
+        self.assertEqual(Math.toDegrees(Math.PI), 180.0)
+        self.assertEqual(Math.hypot(3, 4), 5.0)
+        self.assertEqual(StrictMath.sqrt(81), 9.0)
+        with self.assertRaises(ArithmeticError):
+            Math.addExact((1 << 63) - 1, 1)
+        with self.assertRaises(ArithmeticError):
+            Math.toIntExact(1 << 31)
+
     def test_java_http_stream_read_fills_mutable_buffer(self):
         from android_telegram import _DesktopHttpInputStream
         from io import BytesIO
