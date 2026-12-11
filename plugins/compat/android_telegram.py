@@ -7,6 +7,7 @@ import inspect
 import io
 import threading
 import contextvars
+import gc
 import time
 import email.utils
 import urllib.request
@@ -2520,6 +2521,44 @@ class _JavaString(str):
 		return chr(int.from_bytes(encoded[start:start + 2], "little"))
 
 
+class _JavaSystem:
+	@staticmethod
+	def currentTimeMillis():
+		return int(time.time() * 1000)
+
+	@staticmethod
+	def nanoTime():
+		return time.perf_counter_ns()
+
+	@staticmethod
+	def arraycopy(source, source_pos, destination, destination_pos, length):
+		values = (source_pos, destination_pos, length)
+		if any(isinstance(value, bool) or not isinstance(value, int)
+				for value in values):
+			raise TypeError("arraycopy indexes and length must be integers")
+		if source is None or destination is None:
+			raise TypeError("arraycopy source and destination must not be None")
+		if source_pos < 0 or destination_pos < 0 or length < 0:
+			raise IndexError("arraycopy indexes and length must be non-negative")
+		if source_pos + length > len(source) or destination_pos + length > len(destination):
+			raise IndexError("arraycopy range exceeds array bounds")
+		copied = [source[source_pos + offset] for offset in range(length)]
+		for offset, value in enumerate(copied):
+			destination[destination_pos + offset] = value
+
+	@staticmethod
+	def identityHashCode(value):
+		return 0 if value is None else id(value) & 0x7FFFFFFF
+
+	@staticmethod
+	def lineSeparator():
+		return os.linesep
+
+	@staticmethod
+	def gc():
+		return gc.collect()
+
+
 class _JavaStringBuilder(_JavaObject):
 	def __init__(self, value=""):
 		self._parts = [str(value)]
@@ -3839,6 +3878,7 @@ def install_modules():
 	java_lang.Long = _JavaLong
 	java_lang.String = _JavaString
 	java_lang.CharSequence = str
+	java_lang.System = _JavaSystem
 	java_lang.Object = _JavaObject
 	java_lang.StringBuilder = _JavaStringBuilder
 	java_lang.Class = _JavaClassObject

@@ -1,4 +1,5 @@
 import io
+import os
 import unittest
 import tempfile
 import urllib.error
@@ -281,6 +282,25 @@ class AndroidUtilsTests(unittest.TestCase):
         worker.join()
         self.assertEqual(result, ["account-bound", "subclass"])
         self.assertIsNotNone(Thread.currentThread().getName())
+
+    def test_java_system_time_identity_and_arraycopy(self):
+        from android_telegram import install_modules
+        install_modules()
+        from java.lang import System
+
+        before = System.currentTimeMillis()
+        self.assertGreaterEqual(System.currentTimeMillis(), before)
+        self.assertLessEqual(System.nanoTime(), System.nanoTime())
+        value = object()
+        self.assertEqual(System.identityHashCode(value),
+            System.identityHashCode(value))
+        self.assertEqual(System.identityHashCode(None), 0)
+        values = [1, 2, 3, 4]
+        System.arraycopy(values, 0, values, 1, 3)
+        self.assertEqual(values, [1, 1, 2, 3])
+        self.assertEqual(System.lineSeparator(), os.linesep)
+        with self.assertRaises(IndexError):
+            System.arraycopy(values, 0, values, 2, 3)
 
     def test_java_http_stream_read_fills_mutable_buffer(self):
         from android_telegram import _DesktopHttpInputStream
