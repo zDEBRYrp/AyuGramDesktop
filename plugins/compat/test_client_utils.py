@@ -1,7 +1,7 @@
 import unittest
 from concurrent.futures import CancelledError
 
-from client_utils import account_scope, get_client, get_hook_account, run_on_queue, send_document, send_message, send_text
+from client_utils import account_scope, get_client, get_hook_account, run_on_queue, send_audio, send_document, send_message, send_photo, send_text, send_video
 from desktop_effects import collect_effects
 from text_formatting import parse_text
 
@@ -11,20 +11,39 @@ class ClientUtilsTests(unittest.TestCase):
         with collect_effects() as effects:
             self.assertIsNone(send_document(-42, r"C:\\tmp\\file.bin",
                 caption="file", account=2))
-        self.assertEqual(effects, [{"type": "send_document", "account": 2,
-            "peer": -42, "path": r"C:\\tmp\\file.bin", "caption": "file"}])
+        self.assertEqual(effects, [{"type": "send_media", "media_type": "document",
+            "account": 2, "peer": -42, "path": r"C:\\tmp\\file.bin",
+            "caption": "file", "entities": [], "notify": True}])
 
     def test_bound_client_sends_document_with_its_account(self):
         with collect_effects() as effects:
             get_client(3).send_document(42, "/tmp/file", caption="x")
         self.assertEqual(effects[0]["account"], 3)
 
+    def test_send_photo_supports_html_high_quality_and_reply_options(self):
+        with collect_effects() as effects:
+            send_photo(42, "/tmp/photo.jpg", caption="<b>hi</b>",
+                high_quality=True, parse_mode="HTML", replyToMsg=8,
+                notify=False)
+        self.assertEqual(effects, [{"type": "send_media", "media_type": "photo",
+            "account": None, "peer": 42, "path": "/tmp/photo.jpg",
+            "caption": "hi", "entities": [{"type": "tag_set", "offset": 0,
+                "length": 2, "tags": [{"type": "bold"}]}],
+            "high_quality": True, "replyToMsg": 8, "notify": False}])
+
+    def test_send_video_and_audio_choose_media_types(self):
+        with collect_effects() as effects:
+            send_video(42, "/tmp/video.mp4", caption="v")
+            send_audio(42, "/tmp/audio.mp3", caption="a")
+        self.assertEqual([effect["media_type"] for effect in effects],
+            ["video", "audio"])
+
     def test_send_document_validates_input_and_rejects_unknown_options(self):
         with collect_effects():
             with self.assertRaises(TypeError):
                 send_document(True, "/tmp/file")
             with self.assertRaises(NotImplementedError):
-                send_document(1, "/tmp/file", parse_mode="html")
+                send_document(1, "/tmp/file", thumbnail="/tmp/thumb.jpg")
 
     def test_send_text_emits_account_bound_native_effect(self):
         with collect_effects() as effects, account_scope(7):

@@ -120,6 +120,18 @@ class AccountClient:
 		return send_document(peer, path, caption=caption,
 			account=self.account, **kwargs)
 
+	def send_photo(self, peer, path, *, caption="", **kwargs):
+		return send_photo(peer, path, caption=caption,
+			account=self.account, **kwargs)
+
+	def send_video(self, peer, path, *, caption="", **kwargs):
+		return send_video(peer, path, caption=caption,
+			account=self.account, **kwargs)
+
+	def send_audio(self, peer, path, *, caption="", **kwargs):
+		return send_audio(peer, path, caption=caption,
+			account=self.account, **kwargs)
+
 	def __getattr__(self, name):
 		return _unsupported(name)
 
@@ -200,8 +212,8 @@ def send_message(params, parse_mode=None, *, account=None):
 	return None
 
 
-def send_document(peer, path, *, caption="", account=None, **kwargs):
-	"""Send a local file as a document using Desktop's native upload pipeline."""
+def _send_file(media_type, peer, path, *, caption="", account=None,
+		parse_mode=None, high_quality=False, **kwargs):
 	if (isinstance(peer, bool) or not isinstance(peer, int) or peer == 0
 		or abs(peer) > 9007199254740991):
 		raise TypeError("peer must be a non-zero integer dialog id")
@@ -212,14 +224,74 @@ def send_document(peer, path, *, caption="", account=None, **kwargs):
 	if account is not None and (isinstance(account, bool) or not isinstance(account, int)
 		or account < 0 or account > 9007199254740991):
 		raise TypeError("account must be a non-negative integer")
-	if kwargs:
-		option = sorted(kwargs)[0]
-		raise NotImplementedError(f"client_utils.send_document option {option!r} is not supported yet")
+	if parse_mode not in (None, "") and not isinstance(parse_mode, str):
+		raise TypeError("parse_mode must be a string or None")
+	if media_type != "photo" and high_quality:
+		raise TypeError("high_quality is only supported for photos")
+	if "parse_mode" in kwargs:
+		parse_mode = kwargs.pop("parse_mode")
+	allowed = {"replyToMsg", "replyToTopMsg", "notify", "scheduleDate",
+		"scheduleRepeatPeriod"}
+	unsupported = set(kwargs) - allowed
+	if unsupported:
+		option = sorted(unsupported)[0]
+		raise NotImplementedError(f"client_utils.send_{media_type} option {option!r} is not supported yet")
+	effect = {"type": "send_media", "media_type": media_type,
+		"account": account, "peer": peer, "path": path,
+		"caption": caption, "entities": []}
+	if parse_mode:
+		from text_formatting import parse_text
+		formatted = parse_text(caption, parse_mode)
+		effect["caption"] = formatted["message"]
+		effect["entities"] = formatted["entities"]
+	if media_type == "photo":
+		if type(high_quality) is not bool:
+			raise TypeError("high_quality must be a boolean")
+		effect["high_quality"] = high_quality
+	for key in ("replyToMsg", "replyToTopMsg", "scheduleDate", "scheduleRepeatPeriod"):
+		value = kwargs.get(key)
+		if value is not None:
+			if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > 9007199254740991:
+				raise TypeError(f"{key} must be a non-negative integer")
+			if key == "replyToMsg" and value == 0:
+				raise ValueError("replyToMsg must be a positive message id")
+			effect[key] = value
+	if "replyToTopMsg" in effect and (effect["replyToTopMsg"] == 0
+		or "replyToMsg" not in effect):
+		raise ValueError("replyToTopMsg requires a positive replyToMsg")
+	if "scheduleRepeatPeriod" in effect and not effect.get("scheduleDate"):
+		raise ValueError("scheduleRepeatPeriod requires a non-zero scheduleDate")
+	if type(kwargs.get("notify", True)) is not bool:
+		raise TypeError("notify must be a boolean")
+	effect["notify"] = kwargs.get("notify", True)
 	from desktop_effects import emit_effect
-	effect = {"type": "send_document", "account": account,
-		"peer": peer, "path": path, "caption": caption}
 	emit_effect(effect)
 	return None
+
+
+def send_document(peer, path, *, caption="", account=None, parse_mode=None, **kwargs):
+	"""Send a local file as a document using Desktop's native upload pipeline."""
+	return _send_file("document", peer, path, caption=caption,
+		account=account, parse_mode=parse_mode, **kwargs)
+
+
+def send_photo(peer, path, *, caption="", high_quality=False,
+		account=None, parse_mode=None, **kwargs):
+	"""Send a local image as a Telegram photo."""
+	return _send_file("photo", peer, path, caption=caption,
+		high_quality=high_quality, account=account, parse_mode=parse_mode, **kwargs)
+
+
+def send_video(peer, path, *, caption="", account=None, parse_mode=None, **kwargs):
+	"""Send a local video using Desktop's media preparation pipeline."""
+	return _send_file("video", peer, path, caption=caption,
+		account=account, parse_mode=parse_mode, **kwargs)
+
+
+def send_audio(peer, path, *, caption="", account=None, parse_mode=None, **kwargs):
+	"""Send a local audio file using Desktop's media preparation pipeline."""
+	return _send_file("audio", peer, path, caption=caption,
+		account=account, parse_mode=parse_mode, **kwargs)
 
 
 def _unsupported(name):
@@ -233,8 +305,7 @@ def _unsupported(name):
 def __getattr__(name):
 	if name.startswith("__"):
 		raise AttributeError(name)
-	if name in {"send_request", "send_photo",
-		"send_video", "send_audio", "edit_message", "get_last_fragment", "get_account_instance",
+	if name in {"send_request", "edit_message", "get_last_fragment", "get_account_instance",
 		"get_messages_controller", "get_contacts_controller", "get_media_data_controller",
 		"get_connections_manager", "get_location_controller", "get_notifications_controller",
 		"get_messages_storage", "get_send_messages_helper", "get_file_loader", "get_secret_chat_helper",

@@ -206,13 +206,19 @@ void ApplySendMessageEffect(const QJsonObject &effect) {
 	session->api().sendMessage(std::move(message));
 }
 
-void ApplySendDocumentEffect(const QJsonObject &effect) {
+void ApplySendMediaEffect(const QJsonObject &effect) {
 	const auto peerValue = SafeJsonInteger(effect.value(QStringLiteral("peer")));
 	const auto pathValue = effect.value(QStringLiteral("path"));
 	const auto captionValue = effect.value(QStringLiteral("caption"));
+	auto mediaType = effect.value(QStringLiteral("media_type")).toString();
+	if (mediaType.isEmpty()) mediaType = QStringLiteral("document");
 	if (!peerValue || !*peerValue || !pathValue.isString()
 		|| pathValue.toString().isEmpty()
 		|| (!captionValue.isUndefined() && !captionValue.isString())
+		|| (mediaType != QStringLiteral("document")
+			&& mediaType != QStringLiteral("photo")
+			&& mediaType != QStringLiteral("video")
+			&& mediaType != QStringLiteral("audio"))
 		|| !Core::App().domain().started()) {
 		return;
 	}
@@ -258,18 +264,116 @@ void ApplySendDocumentEffect(const QJsonObject &effect) {
 	const auto thread = not_null<Data::Thread*>(
 		static_cast<Data::Thread*>(history.operator->()));
 	auto action = Api::SendAction(thread);
+	const auto replyTo = effect.value(QStringLiteral("replyToMsg"));
+	if (!replyTo.isUndefined() && !replyTo.isNull()) {
+		const auto id = SafeJsonInteger(replyTo);
+		if (!id || *id <= 0 || *id > INT_MAX) return;
+		action.replyTo.messageId = FullMsgId(peer, MsgId(*id));
+	}
+	const auto replyToTop = effect.value(QStringLiteral("replyToTopMsg"));
+	if (!replyToTop.isUndefined() && !replyToTop.isNull()) {
+		const auto id = SafeJsonInteger(replyToTop);
+		if (!id || *id <= 0 || *id > INT_MAX || !action.replyTo.messageId) return;
+		action.replyTo.topicRootId = MsgId(*id);
+	}
 	if (const auto notify = effect.value(QStringLiteral("notify")); !notify.isUndefined()) {
 		if (!notify.isBool()) return;
 		action.options.silent = !notify.toBool();
+	}
+	const auto scheduled = effect.value(QStringLiteral("scheduleDate"));
+	if (!scheduled.isUndefined() && !scheduled.isNull()) {
+		const auto date = SafeJsonInteger(scheduled);
+		if (!date || *date < 0 || *date > INT_MAX) return;
+		action.options.scheduled = TimeId(*date);
+	}
+	const auto repeat = effect.value(QStringLiteral("scheduleRepeatPeriod"));
+	if (!repeat.isUndefined() && !repeat.isNull()) {
+		const auto period = SafeJsonInteger(repeat);
+		if (!period || *period < 0 || *period > INT_MAX
+			|| !action.options.scheduled) return;
+		action.options.scheduleRepeatPeriod = crl::time(*period);
+	}
+	const auto effectId = effect.value(QStringLiteral("effect_id"));
+	if (!effectId.isUndefined() && !effectId.isNull()) {
+		const auto id = SafeJsonInteger(effectId);
+		if (!id || *id < 0) return;
+		action.options.effectId = EffectId(*id);
 	}
 	auto list = Storage::PrepareMediaList(QStringList{ path },
 		st::sendMediaPreviewSize, session->user()->isPremium());
 	if (list.error != Ui::PreparedList::Error::None || list.files.empty()) {
 		return;
 	}
-	list.files.front().type = Ui::PreparedFile::Type::File;
-	list.files.front().caption.text = captionValue.toString();
-	session->api().sendFiles(std::move(list), SendMediaType::File, nullptr,
+	auto &file = list.files.front();
+	if (mediaType == QStringLiteral("document")) {
+		file.type = Ui::PreparedFile::Type::File;
+	}
+	if (mediaType == QStringLiteral("photo")) {
+		const auto highQuality = effect.value(QStringLiteral("high_quality"));
+		if (!highQuality.isUndefined() && !highQuality.isBool()) return;
+		file.sendLargePhotos = highQuality.toBool();
+	}
+	file.caption.text = captionValue.toString();
+	const auto entitiesValue = effect.value(QStringLiteral("entities"));
+	if (!entitiesValue.isUndefined() && !entitiesValue.isArray()) return;
+	for (const auto &entityValue : entitiesValue.toArray()) {
+		const auto entity = entityValue.toObject();
+		const auto offset = SafeJsonInteger(entity.value(QStringLiteral("offset")));
+		const auto length = SafeJsonInteger(entity.value(QStringLiteral("length")));
+		if (!offset || !length || *offset < 0 || *length <= 0
+			|| *offset > file.caption.text.size()
+			|| *length > file.caption.text.size() - *offset) return;
+		const auto tagFor = [](const QJsonObject &part) {
+			const auto type = part.value(QStringLiteral("type")).toString();
+			if (type == QStringLiteral("bold")) return Ui::InputField::kTagBold;
+			if (type == QStringLiteral("italic")) return Ui::InputField::kTagItalic;
+			if (type == QStringLiteral("underline")) return Ui::InputField::kTagUnderline;
+			if (type == QStringLiteral("strike")) return Ui::InputField::kTagStrikeOut;
+			if (type == QStringLiteral("code")) return Ui::InputField::kTagCode;
+			if (type == QStringLiteral("pre")) {
+				return Ui::InputField::kTagPre
+					+ part.value(QStringLiteral("language")).toString();
+			}
+			if (type == QStringLiteral("spoiler")) return Ui::InputField::kTagSpoiler;
+			if (type == QStringLiteral("blockquote")) {
+				return part.value(QStringLiteral("collapsed")).toBool()
+					? Ui::InputField::kTagBlockquoteCollapsed
+					: Ui::InputField::kTagBlockquote;
+			}
+			if (type == QStringLiteral("text_link")) {
+				return part.value(QStringLiteral("url")).toString();
+			}
+			if (type == QStringLiteral("custom_emoji")) {
+				const auto documentId = SafeJsonInteger(
+					part.value(QStringLiteral("document_id")));
+				return documentId && *documentId > 0
+					? Ui::InputField::kCustomEmojiTagStart
+						+ QString::number(*documentId)
+					: QString();
+			}
+			return QString();
+		};
+		auto tag = QString();
+		if (entity.value(QStringLiteral("type")).toString()
+			== QStringLiteral("tag_set")) {
+			for (const auto &part : entity.value(QStringLiteral("tags")).toArray()) {
+				const auto value = tagFor(part.toObject());
+				if (value.isEmpty()) return;
+				if (!tag.isEmpty()) tag += QChar('\\');
+				tag += value;
+			}
+		} else {
+			tag = tagFor(entity);
+		}
+		if (tag.isEmpty()) return;
+		file.caption.tags.push_back({ int(*offset), int(*length), std::move(tag) });
+	}
+	const auto nativeType = (mediaType == QStringLiteral("document"))
+		? SendMediaType::File
+		: (mediaType == QStringLiteral("audio"))
+		? SendMediaType::Audio
+		: SendMediaType::Photo;
+	session->api().sendFiles(std::move(list), nativeType, nullptr,
 		std::move(action));
 }
 
@@ -383,8 +487,9 @@ void Worker::readOutput() {
 			} else if (type == QStringLiteral("send_text")
 				|| type == QStringLiteral("send_message")) {
 				ApplySendMessageEffect(effect);
-			} else if (type == QStringLiteral("send_document")) {
-				ApplySendDocumentEffect(effect);
+			} else if (type == QStringLiteral("send_document")
+				|| type == QStringLiteral("send_media")) {
+				ApplySendMediaEffect(effect);
 			}
 		}
 		const auto guard = QPointer<Worker>(this);
