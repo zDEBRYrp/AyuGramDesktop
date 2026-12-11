@@ -80,8 +80,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--registry", help="Path to persistent plugin state")
     args = parser.parse_args()
-    runtime = PluginRuntime()
     registry = PluginRegistry(args.registry) if args.registry else None
+    if registry is not None:
+        from file_utils import configure
+        configure(registry.path.parent / "data")
+    runtime = PluginRuntime()
     output = sys.stdout
     try:
         for line in sys.stdin:
