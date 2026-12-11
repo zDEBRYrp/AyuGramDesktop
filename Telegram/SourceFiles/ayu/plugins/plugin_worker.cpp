@@ -242,6 +242,10 @@ void ApplyAlertDialogEffect(Worker *worker, const QJsonObject &effect) {
 		messageDialog = new QMessageBox(QMessageBox::Information,
 			title.toString(), message.toString(), QMessageBox::NoButton,
 			parentWidget);
+		if (effect.value(QStringLiteral("message_text_clickable")).toBool()) {
+			messageDialog->setTextFormat(Qt::RichText);
+			messageDialog->setTextInteractionFlags(Qt::TextBrowserInteraction);
+		}
 		dialog = messageDialog;
 	} else {
 		const auto spinner = (*progressStyle == 2);

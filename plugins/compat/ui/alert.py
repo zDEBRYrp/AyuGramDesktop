@@ -87,6 +87,7 @@ class AlertDialogBuilder:
 		self.progress_style = progress_style
 		self.title = ""
 		self.message = ""
+		self.message_text_clickable = False
 		self.items = []
 		self.item_listener = None
 		self.buttons = {}
@@ -104,6 +105,12 @@ class AlertDialogBuilder:
 
 	def set_message(self, message):
 		self.message = str(message)
+		return self
+
+	def set_message_text_view_clickable(self, clickable):
+		if type(clickable) is not bool:
+			raise TypeError("clickable must be a boolean")
+		self.message_text_clickable = clickable
 		return self
 
 	def set_items(self, items, listener=None, icons=None):
@@ -205,7 +212,8 @@ class AlertDialogBuilder:
 		emit_effect({"type": "alert_dialog", "dialog_id": self._dialog_id,
 			"title": self.title, "message": self.message, "buttons": buttons,
 			"cancelable": self.cancelable, "progress_style": self.progress_style,
-			"progress": self._progress})
+			"progress": self._progress,
+			"message_text_clickable": self.message_text_clickable})
 		return self
 
 	def dismiss(self):

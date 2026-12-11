@@ -26,6 +26,7 @@ class Dialog(BasePlugin):
     def show_dialog(self, view):
         self.builder = AlertDialogBuilder(None)
         self.builder.set_title("Title").set_message("Message")
+        self.builder.set_message_text_view_clickable(True)
         self.builder.set_positive_button("OK", self.accepted)
         self.builder.set_negative_button("Cancel", self.cancelled)
         self.builder.make_button_red(AlertDialogBuilder.BUTTON_NEGATIVE)
@@ -67,6 +68,7 @@ class Dialog(BasePlugin):
 		self.assertEqual(effect["type"], "alert_dialog")
 		self.assertEqual(effect["title"], "Title")
 		self.assertEqual(effect["message"], "Message")
+		self.assertTrue(effect["message_text_clickable"])
 		self.assertEqual([button["text"] for button in effect["buttons"]], ["OK", "Cancel"])
 		self.assertEqual(effect["buttons"][1]["text_color"], 0xFFE53935)
 		with collect_effects() as effects:
