@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 import file_utils
+from runtime import PluginRuntime
 
 
 class FileUtilsTests(unittest.TestCase):
@@ -45,8 +46,53 @@ class FileUtilsTests(unittest.TestCase):
 		controller = file_utils.FilesController
 		self.assertFalse(controller.SUPPORT_ICONS)
 		self.assertEqual(controller.Place.ChatActivity, "chat_activity")
-		with self.assertRaisesRegex(NotImplementedError, "desktop file-open"):
-			controller.register(controller.FileInfo("txt", lambda args: None))
+
+	def test_file_controller_dispatches_by_extension_and_place(self):
+		root = Path(self.temp.name)
+		plugin_path = root / "handler.plugin"
+		plugin_path.write_text('''
+from base_plugin import BasePlugin
+from file_utils import FilesController
+__id__ = "file_handler"
+__name__ = "File handler"
+class FileHandler(BasePlugin):
+    def on_plugin_load(self):
+        self.secret = FilesController.register(FilesController.FileInfo(
+            ext="txt", on_click=self.on_file,
+            whitelist_places=[FilesController.Place.ChatActivity]))
+    def on_file(self, args):
+        self.set_setting("opened", [args.place, args.file_name,
+            args.file.getAbsolutePath(), args.message.getId()])
+''', encoding="utf-8")
+		file_path = root / "sample.txt"
+		file_path.write_text("content", encoding="utf-8")
+		runtime = PluginRuntime()
+		try:
+			runtime.load(plugin_path)
+			self.assertEqual(runtime.open_file(file_path, "unknown"),
+				{"handled": False})
+			opened = runtime.open_file(file_path, "chat_activity", {
+				"account": 2, "message": {"id": 71, "text": "file"}})
+			self.assertEqual(opened["handled"], True)
+			self.assertEqual(runtime._plugins["file_handler"][0].get_setting(
+				"opened"), ["chat_activity", "sample.txt", str(file_path.resolve()), 71])
+			duplicate = root / "duplicate.plugin"
+			duplicate.write_text('''
+from base_plugin import BasePlugin
+from file_utils import FilesController
+__id__ = "duplicate"
+__name__ = "Duplicate"
+class Duplicate(BasePlugin):
+    def on_plugin_load(self):
+        FilesController.register(FilesController.FileInfo("txt", lambda args: None))
+''', encoding="utf-8")
+			with self.assertRaises(file_utils.FilesController.ExtensionAlreadyRegistered):
+				runtime.load(duplicate)
+			runtime.unload("file_handler")
+			runtime.load(duplicate)
+			self.assertEqual(runtime.open_file(file_path)["handled"], True)
+		finally:
+			runtime.close()
 
 
 if __name__ == "__main__":

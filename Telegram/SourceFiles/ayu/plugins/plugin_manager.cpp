@@ -134,6 +134,13 @@ bool Manager::invokeMenuItem(const QString &pluginId, const QString &itemId,
 		}, 5000);
 }
 
+bool Manager::openFile(const QString &path, const QString &place,
+		QJsonObject context, Callback callback) {
+	return _worker.request({{"op", "open_file"}, {"path", path},
+		{"place", place}, {"context", std::move(context)}},
+		std::move(callback), 5000);
+}
+
 bool Manager::pluginHook(const QString &kind, const QString &eventName, int account,
 		QJsonValue payload, QJsonValue error, Callback callback) {
 	if (kind != QStringLiteral("pre_request")

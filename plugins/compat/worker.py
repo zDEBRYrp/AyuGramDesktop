@@ -62,6 +62,9 @@ def dispatch(runtime, request, registry=None):
     if operation == "invoke_menu_item":
         return runtime.invoke_menu_item(request["plugin_id"], request["item_id"],
             request.get("context", {}), request.get("long_press", False))
+    if operation == "open_file":
+        return runtime.open_file(request["path"], request.get("place", "unknown"),
+            request.get("context", {}))
     if operation == "plugin_hook":
         return runtime.dispatch_event_hook(
             request["kind"], request["event_name"], request["account"],
@@ -101,7 +104,7 @@ def main():
                     result = dispatch(runtime, request, registry)
                     if registry is not None and request.get("op") in {
                         "send_message", "request_result", "plugin_hook", "invoke_menu_item",
-                        "invoke_setting_action", "app_event",
+                        "invoke_setting_action", "app_event", "open_file",
                     }:
                         registry.sync_runtime_settings(runtime)
                 response = {"request_id": request_id, "ok": True, "result": result}

@@ -7,6 +7,37 @@ from pathlib import Path
 
 
 class WorkerTests(unittest.TestCase):
+    def test_file_controller_open_event_round_trips_through_worker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "handler.plugin"
+            path.write_text('''
+from base_plugin import BasePlugin
+from file_utils import FilesController
+__id__ = "file_bridge"
+__name__ = "File bridge"
+class FileBridge(BasePlugin):
+    def on_plugin_load(self):
+        FilesController.register(FilesController.FileInfo("txt", self.opened))
+    def opened(self, args):
+        self.set_setting("opened", [args.file_name, args.file.getAbsolutePath()])
+''', encoding="utf-8")
+            file_path = Path(directory) / "sample.txt"
+            file_path.write_text("hello", encoding="utf-8")
+            requests = [
+                {"request_id": 1, "op": "load", "path": str(path)},
+                {"request_id": 2, "op": "open_file", "path": str(file_path),
+                    "place": "unknown"},
+                {"request_id": 3, "op": "shutdown"},
+            ]
+            worker = Path(__file__).with_name("worker.py")
+            result = subprocess.run([sys.executable, str(worker)],
+                input="".join(json.dumps(item) + "\n" for item in requests),
+                text=True, capture_output=True, timeout=10, check=True)
+            responses = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertTrue(responses[0]["ok"])
+            self.assertEqual(responses[1]["result"], {
+                "handled": True, "plugin_id": "file_bridge", "extension": "txt"})
+
     def test_client_utils_send_text_becomes_account_bound_host_effect(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "send_text.plugin"

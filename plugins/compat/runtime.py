@@ -433,6 +433,9 @@ class PluginRuntime:
                     plugin.logger.exception("Plugin failed during app START event")
             return inspection
         except BaseException:
+            if "plugin" in locals():
+                from file_utils import remove_plugin_file_handlers
+                remove_plugin_file_handlers(plugin)
             sys.modules.pop(module_name, None)
             sys.modules.pop(package_name, None)
             for name in self._local_modules_since(modules_before_load, plugin_directory):
@@ -453,6 +456,8 @@ class PluginRuntime:
             with _plugin_scope(plugin):
                 plugin.on_plugin_unload()
         finally:
+            from file_utils import remove_plugin_file_handlers
+            remove_plugin_file_handlers(plugin)
             sys.modules.pop(module_name, None)
             package_name = self._plugin_packages.pop(plugin_id, None)
             if package_name:
@@ -671,6 +676,11 @@ class PluginRuntime:
         with _plugin_scope(plugin, context.get("account")):
             result = callback(context)
         return {"invoked": True, "result": result}
+
+    def open_file(self, path, place="unknown", context=None):
+        from file_utils import dispatch_file_open
+        return dispatch_file_open(path, place, context,
+            (plugin for plugin, _module in self._plugins.values()))
 
     def send_message(self, account: int, text: str, peer_context=None):
         if not isinstance(text, str):

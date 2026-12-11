@@ -32,6 +32,8 @@ public:
 		QJsonObject context = {});
 	bool invokeMenuItem(const QString &pluginId, const QString &itemId,
 		QJsonObject context, bool longPress, Callback callback);
+	bool openFile(const QString &path, const QString &place,
+		QJsonObject context, Callback callback);
 	bool pluginHook(const QString &kind, const QString &eventName, int account,
 		QJsonValue payload, QJsonValue error, Callback callback);
 	bool appEvent(const QString &event, Callback callback);

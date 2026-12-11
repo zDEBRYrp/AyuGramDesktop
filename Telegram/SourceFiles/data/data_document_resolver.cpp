@@ -40,6 +40,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ui/boxes/plugin_info_box.h"
+#include "ayu/plugins/plugin_manager.h"
+#include "ayu/plugins/plugin_service.h"
 #include <QtCore/QFile>
 
 
@@ -341,6 +343,22 @@ void ResolveDocument(
 		const auto path = document->filepath(true);
 		if (!path.isEmpty()) {
 			auto context = QVariant();
+			auto pluginContext = QJsonObject();
+			if (item) {
+				const auto peer = item->history()->peer;
+				const auto sender = item->from();
+				pluginContext.insert(QStringLiteral("message"), QJsonObject{
+					{QStringLiteral("id"), qint64(item->id.bare)},
+					{QStringLiteral("dialog_id"), qint64(peer->id.value)},
+					{QStringLiteral("from_id"), sender
+						? qint64(sender->id.value) : qint64(0)},
+					{QStringLiteral("text"), item->originalText().text},
+					{QStringLiteral("date"), qint64(item->date())},
+					{QStringLiteral("out"), item->out()},
+					{QStringLiteral("service"), item->isService()},
+					{QStringLiteral("has_media"), item->media() != nullptr},
+				});
+			}
 			if (item) {
 				auto clickHandlerContext = ClickHandlerContext();
 				clickHandlerContext.itemId = item->fullId();
@@ -350,10 +368,30 @@ void ResolveDocument(
 				}
 				context = QVariant::fromValue(clickHandlerContext);
 			}
-			if (!Core::App().iv().showMarkdown(path, context)) {
-				LaunchWithWarning(path, item, std::move(opened));
-			} else if (opened) {
-				opened();
+			const auto openedCallback = std::make_shared<Fn<void()>>(
+				std::move(opened));
+			const auto openNormally = [path, item, context, openedCallback] {
+				if (!Core::App().iv().showMarkdown(path, context)) {
+					LaunchWithWarning(path, item, std::move(*openedCallback));
+				} else if (*openedCallback) {
+					auto callback = std::move(*openedCallback);
+					callback();
+				}
+			};
+			const auto manager = Ayu::Plugins::Instance();
+			if (!manager->active()) {
+				openNormally();
+			} else if (!manager->openFile(path,
+					item ? QStringLiteral("chat_activity") : QStringLiteral("unknown"),
+					std::move(pluginContext), [openNormally](
+							QJsonObject response) {
+					if (!response.value(QStringLiteral("ok")).toBool()
+						|| !response.value(QStringLiteral("result")).toObject()
+							.value(QStringLiteral("handled")).toBool()) {
+						openNormally();
+					}
+				})) {
+				openNormally();
 			}
 		} else if (document->status == FileReady
 			|| document->status == FileDownloadFailed) {

@@ -3,6 +3,8 @@
 import logging
 import os
 from pathlib import Path
+import secrets
+from enum import Enum
 
 _logger = logging.getLogger("ayugram.plugin")
 _data_root = Path(os.environ.get("AYUGRAM_PLUGIN_DATA_DIR",
@@ -131,13 +133,11 @@ def delete_file(path):
 
 
 class FilesController:
-	"""Import-compatible shape for Android file-open hooks.
-
-	Desktop's file-opening UI has no exteraGram-style extension dispatcher yet.
-	"""
+	"""Register callbacks for files opened from supported Desktop contexts."""
 	SUPPORT_ICONS = False
+	_extension_owners = {}
 
-	class Place:
+	class Place(str, Enum):
 		UNKNOWN = "unknown"
 		ChatActivity = "chat_activity"
 		FilteredSearchView = "filtered_search_view"
@@ -155,7 +155,43 @@ class FilesController:
 			self.get_icon = get_icon
 
 	class OnClickArgs:
-		pass
+		def __init__(self, place, file, file_name, message=None,
+				activity=None, parent_fragment=None):
+			self.place = place
+			self.file = file
+			self.file_name = file_name
+			self.message = message
+			self.activity = activity
+			self.parent_fragment = parent_fragment
+
+	class _DesktopFile:
+		def __init__(self, path):
+			self._path = str(path)
+
+		def getAbsolutePath(self):
+			return str(Path(self._path).resolve())
+
+		def getPath(self):
+			return self._path
+
+		def getName(self):
+			return Path(self._path).name
+
+		def getParent(self):
+			parent = Path(self._path).parent
+			return str(parent) if str(parent) != "." else None
+
+		def exists(self):
+			return Path(self._path).exists()
+
+		def isFile(self):
+			return Path(self._path).is_file()
+
+		def length(self):
+			try:
+				return Path(self._path).stat().st_size
+			except OSError:
+				return 0
 
 	class ExtensionAlreadyRegistered(Exception):
 		pass
@@ -168,10 +204,90 @@ class FilesController:
 
 	@staticmethod
 	def register(file_info):
-		raise NotImplementedError(
-			"FilesController handlers require a desktop file-open integration")
+		from plugin_settings import _plugin
+		plugin = _plugin()
+		if not isinstance(file_info, FilesController.FileInfo):
+			raise TypeError("file_info must be a FilesController.FileInfo")
+		if not isinstance(file_info.ext, str):
+			raise TypeError("File extension must be a string")
+		ext = file_info.ext.strip().lower().lstrip(".")
+		if not ext or any(char in ext for char in "/\\\0"):
+			raise ValueError("File extension must be a non-empty extension")
+		if not callable(file_info.on_click):
+			raise TypeError("FilesController on_click must be callable")
+		if file_info.whitelist_places and file_info.blacklist_places:
+			raise ValueError("Use either whitelist_places or blacklist_places")
+		if file_info.get_icon is not None:
+			raise NotImplementedError("Custom Android file icons are unavailable on Desktop")
+		if ext in FilesController._extension_owners:
+			raise FilesController.ExtensionAlreadyRegistered(ext)
+		secret = secrets.token_urlsafe(24)
+		if not hasattr(plugin, "_file_handlers"):
+			plugin._file_handlers = {}
+		plugin._file_handlers[secret] = {
+			"ext": ext, "on_click": file_info.on_click,
+			"whitelist_places": set(file_info.whitelist_places),
+			"blacklist_places": set(file_info.blacklist_places),
+		}
+		FilesController._extension_owners[ext] = (plugin.id, secret)
+		return secret
 
 	@staticmethod
 	def unregister(ext, secret):
-		raise NotImplementedError(
-			"FilesController handlers require a desktop file-open integration")
+		from plugin_settings import _plugin
+		plugin = _plugin()
+		normalized = str(ext).strip().lower().lstrip(".")
+		handlers = getattr(plugin, "_file_handlers", {})
+		if not any(handler["ext"] == normalized for handler in handlers.values()):
+			raise FilesController.ExtensionNotRegistered(normalized)
+		try:
+			handler = handlers[secret]
+		except (AttributeError, KeyError) as error:
+			raise FilesController.SecretInvalid("Invalid file handler secret") from error
+		if handler["ext"] != normalized:
+			raise FilesController.SecretInvalid("Secret does not match the file extension")
+		del handlers[secret]
+		FilesController._extension_owners.pop(normalized, None)
+
+
+def remove_plugin_file_handlers(plugin):
+	for secret, handler in tuple(getattr(plugin, "_file_handlers", {}).items()):
+		owner = FilesController._extension_owners.get(handler["ext"])
+		if owner == (plugin.id, secret):
+			FilesController._extension_owners.pop(handler["ext"], None)
+	plugin._file_handlers = {}
+
+
+def dispatch_file_open(path, place="unknown", context=None, plugins=()):
+	"""Invoke the registered handler for a file and return whether it handled it."""
+	if context is None:
+		context = {}
+	if not isinstance(context, dict):
+		raise TypeError("File-open context must be a dictionary")
+	ext = Path(path).suffix.lower().lstrip(".")
+	if not ext:
+		return {"handled": False}
+	try:
+		place = FilesController.Place(place)
+	except ValueError:
+		place = FilesController.Place.UNKNOWN
+	for plugin in plugins:
+		for handler in getattr(plugin, "_file_handlers", {}).values():
+			if handler["ext"] != ext:
+				continue
+			if handler["whitelist_places"] and place not in handler["whitelist_places"]:
+				continue
+			if place in handler["blacklist_places"]:
+				continue
+			message = None
+			if isinstance(context.get("message"), dict):
+				from runtime import DesktopMessage
+				message = DesktopMessage(context["message"])
+			args = FilesController.OnClickArgs(place,
+				FilesController._DesktopFile(path), Path(path).name, message)
+			from runtime import _plugin_scope
+			with _plugin_scope(plugin, context.get("account")):
+				handler["on_click"](args)
+			return {"handled": True, "plugin_id": plugin.id,
+				"extension": ext}
+	return {"handled": False}
