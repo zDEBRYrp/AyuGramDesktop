@@ -470,6 +470,145 @@ class _MutableVector(list):
 		self.append(value)
 		return True
 
+	def addAll(self, values):
+		previous = len(self)
+		self.extend(values)
+		return len(self) != previous
+
+	def contains(self, value):
+		return value in self
+
+	def isEmpty(self):
+		return not self
+
+	def iterator(self):
+		return _JavaIterator(self)
+
+	def toArray(self):
+		return _JavaArray(self)
+
+
+class _JavaIterator:
+	def __init__(self, values):
+		self._values = iter(values)
+		self._pending = ...
+
+	def hasNext(self):
+		if self._pending is ...:
+			self._pending = next(self._values, ...)
+		return self._pending is not ...
+
+	def next(self):
+		if not self.hasNext():
+			raise StopIteration
+		value, self._pending = self._pending, ...
+		return value
+
+	def __iter__(self):
+		return self
+
+	def __next__(self):
+		return self.next()
+
+
+class _JavaMapEntry:
+	def __init__(self, mapping, key):
+		self._mapping = mapping
+		self._key = key
+
+	def getKey(self):
+		return self._key
+
+	def getValue(self):
+		return self._mapping.get(self._key)
+
+	def setValue(self, value):
+		previous = self._mapping.get(self._key)
+		self._mapping[self._key] = value
+		return previous
+
+
+class _JavaMap(dict):
+	def put(self, key, value):
+		previous = self.get(key)
+		super().__setitem__(key, value)
+		return previous
+
+	def putAll(self, values):
+		self.update(values)
+
+	def containsKey(self, key):
+		return key in self
+
+	def containsValue(self, value):
+		return value in self.values()
+
+	def remove(self, key):
+		return super().pop(key, None)
+
+	def size(self):
+		return len(self)
+
+	def isEmpty(self):
+		return not self
+
+	def keySet(self):
+		return _JavaSet(self.keys())
+
+	def values(self):
+		return _MutableVector(super().values())
+
+	def entrySet(self):
+		return _MutableVector(_JavaMapEntry(self, key) for key in self)
+
+
+class _JavaSet(set):
+	def add(self, value):
+		if value in self:
+			return False
+		super().add(value)
+		return True
+
+	def contains(self, value):
+		return value in self
+
+	def remove(self, value):
+		if value not in self:
+			return False
+		super().remove(value)
+		return True
+
+	def size(self):
+		return len(self)
+
+	def isEmpty(self):
+		return not self
+
+	def iterator(self):
+		return _JavaIterator(self)
+
+
+class _JavaCollections:
+	@staticmethod
+	def emptyList():
+		return _MutableVector()
+
+	@staticmethod
+	def singletonList(value):
+		return _MutableVector([value])
+
+	@staticmethod
+	def reverse(values):
+		values.reverse()
+
+	@staticmethod
+	def sort(values, comparator=None):
+		values.sort(key=comparator)
+
+	@staticmethod
+	def unmodifiableList(values):
+		return tuple(values)
+
 
 class _JavaArray(_MutableVector):
 	@property
@@ -680,7 +819,12 @@ def install_modules():
 	java_util = package("java.util")
 	java.util = java_util
 	java_util.ArrayList = _MutableVector
+	java_util.HashMap = _JavaMap
+	java_util.LinkedHashMap = _JavaMap
+	java_util.HashSet = _JavaSet
+	java_util.LinkedHashSet = _JavaSet
 	java_util.Arrays = _JavaArrays
+	java_util.Collections = _JavaCollections
 	java_util.Locale = _JavaLocale
 	java.jclass = jclass
 	return ("org", "org.telegram", "org.telegram.messenger", "org.telegram.tgnet",

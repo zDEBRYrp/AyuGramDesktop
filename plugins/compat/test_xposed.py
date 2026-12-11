@@ -275,7 +275,7 @@ from ui.bulletin import BulletinHelper
 from ui.settings import Header, Switch, Input, Divider
 from java import jclass
 from java.lang import Boolean, Integer, Long
-from java.util import ArrayList, Arrays, Locale
+from java.util import ArrayList, Arrays, Collections, HashMap, HashSet, Locale
 from org.telegram.messenger import ChatObject
 class Plugin(BasePlugin):
     def on_plugin_load(self):
@@ -292,12 +292,29 @@ class Plugin(BasePlugin):
             Long.TYPE is int, Boolean.TYPE is bool,
             language,
         ])
+        mapping = HashMap()
+        mapping.put("answer", 42)
+        entries = mapping.entrySet().iterator()
+        values = ArrayList(4)
+        values.addAll(["two", "one"])
+        Collections.sort(values)
+        values = Collections.unmodifiableList(values)
+        unique = HashSet()
+        first_add = unique.add("item")
+        second_add = unique.add("item")
+        self.set_setting("java_collections", [
+            mapping.size(), mapping.get("answer"), mapping.containsKey("answer"),
+            entries.next().getValue(), list(mapping.keySet()),
+            first_add, second_add, unique.size(), list(values),
+        ])
 ''')
         values = plugin.get_setting("java_compat")
         self.assertEqual(values[:8], [2, 2, "one", True, True,
             (1 << 31) - 1, True, True])
         self.assertIsInstance(values[8], str)
         self.assertGreaterEqual(len(values[8]), 2)
+        self.assertEqual(plugin.get_setting("java_collections"), [
+            1, 42, True, 42, ["answer"], True, False, 1, ["one", "two"]])
 
 
 if __name__ == "__main__":
