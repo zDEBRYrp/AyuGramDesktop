@@ -79,6 +79,19 @@ class _GetFullChat(TLRequest):
 	method = "messages.getFullChat"
 
 
+class _ReadMessageContents(TLRequest):
+	method = "messages.readMessageContents"
+
+	def __init__(self):
+		super().__init__()
+		self.id = _MutableVector()
+
+
+class _MutableVector(list):
+	def add(self, value):
+		self.append(value)
+
+
 def install_modules():
 	"""Install the import names used by common Telegram-only SDK plugins."""
 	import sys
@@ -105,5 +118,14 @@ def install_modules():
 	tgnet.TLRPC = SimpleNamespace(
 		TL_channels_getFullChannel=_GetFullChannel,
 		TL_messages_getFullChat=_GetFullChat,
+		TL_messages_readMessageContents=_ReadMessageContents,
 	)
-	return ("org", "org.telegram", "org.telegram.messenger", "org.telegram.tgnet")
+	java = package("java")
+	java_lang = package("java.lang")
+	java.lang = java_lang
+	java_lang.Integer = int
+	java_util = package("java.util")
+	java.util = java_util
+	java_util.ArrayList = _MutableVector
+	return ("org", "org.telegram", "org.telegram.messenger", "org.telegram.tgnet",
+		"java", "java.lang", "java.util")

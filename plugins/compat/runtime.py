@@ -393,7 +393,9 @@ class PluginRuntime:
             try:
                 exec(compile(source, str(plugin_source), "exec"), module.__dict__)
             except ModuleNotFoundError as error:
-                if error.name in {"java", "android", "androidx", "org", "com"}:
+                if error.name and any(error.name == root
+                        or error.name.startswith(root + ".")
+                        for root in {"java", "android", "androidx", "org", "com"}):
                     raise RuntimeError(
                         f"Plugin requires Android/JVM API '{error.name}', which AyuGram Desktop does not provide"
                     ) from error

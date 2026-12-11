@@ -372,6 +372,32 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();
+	} else if (method == QStringLiteral("messages.readMessageContents")) {
+		const auto values = params.value(QStringLiteral("id")).toArray();
+		if (values.isEmpty() || values.size() > 100) {
+			complete({}, QStringLiteral("MESSAGE_IDS_INVALID"));
+			return;
+		}
+		auto ids = QVector<MTPint>();
+		ids.reserve(values.size());
+		for (const auto &value : values) {
+			const auto id = SafeJsonInteger(value);
+			if (!id || *id <= 0 || *id > INT_MAX) {
+				complete({}, QStringLiteral("MESSAGE_IDS_INVALID"));
+				return;
+			}
+			ids.push_back(MTP_int(int(*id)));
+		}
+		session->api().request(MTPmessages_ReadMessageContents(
+			MTP_vector<MTPint>(std::move(ids))
+		)).done([complete](const MTPmessages_AffectedMessages &result) {
+			const auto &data = result.c_messages_affectedMessages();
+			complete(QJsonObject{
+				{QStringLiteral("pts"), data.vpts().v},
+				{QStringLiteral("pts_count"), data.vpts_count().v}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
 	} else {
 		complete({}, QStringLiteral("REQUEST_UNSUPPORTED"));
 	}

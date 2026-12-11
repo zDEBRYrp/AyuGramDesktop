@@ -124,7 +124,7 @@ class RequestCallback:
 
 
 def send_request(request, callback):
-	"""Send the supported full-chat MTProto requests through the Qt host."""
+	"""Send supported MTProto requests through the Qt host."""
 	from android_telegram import TLRequest
 	if not isinstance(request, TLRequest):
 		raise TypeError("send_request expects a supported Telegram request object")
@@ -143,6 +143,12 @@ def send_request(request, callback):
 		if isinstance(chat_id, bool) or not isinstance(chat_id, int) or chat_id <= 0:
 			raise ValueError("messages.getFullChat requires a positive chat_id")
 		params = {"chat_id": chat_id}
+	elif request.method == "messages.readMessageContents":
+		ids = list(request.id)
+		if not ids or any(isinstance(item, bool) or not isinstance(item, int)
+				or item <= 0 or item > 2147483647 for item in ids):
+			raise ValueError("messages.readMessageContents requires positive message ids")
+		params = {"id": ids}
 	else:
 		raise NotImplementedError(f"MTProto request {request.method!r} is not supported yet")
 	from plugin_settings import _plugin

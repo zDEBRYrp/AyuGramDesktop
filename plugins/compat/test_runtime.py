@@ -304,6 +304,39 @@ class Plugin(BasePlugin):
         self.assertEqual(basic_callback_effects, [{"type": "bulletin",
             "text": "8", "kind": "info", "duration": 2500}])
 
+    def test_read_message_contents_request_and_response_round_trip(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("read_message_contents", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from java.lang import Integer
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_messages_readMessageContents()
+        request.id.add(Integer(42))
+        request.id.add(Integer(43))
+        send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", (response.pts, response.pts_count,
+            getattr(error, "text", None)))
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "check", {})
+        self.assertEqual(len(effects), 1)
+        self.assertEqual(effects[0]["method"], "messages.readMessageContents")
+        self.assertEqual(effects[0]["params"], {"id": [42, 43]})
+        with collect_effects():
+            dispatch(self.runtime, {"op": "request_result",
+                "request_id": effects[0]["request_id"],
+                "response": {"pts": 120, "pts_count": 2}})
+        self.assertEqual(self.runtime._plugins["read_message_contents"][0]
+            .get_setting("result"), (120, 2, None))
+
     def test_text_setting_click_callback_runs_in_plugin_scope(self):
         path = self.plugin("text_action", '''
 from base_plugin import BasePlugin
@@ -359,10 +392,10 @@ class Plugin(BasePlugin):
     def test_real_android_namespace_failure_is_explained(self):
         path = self.plugin("android_api", '''
 from base_plugin import BasePlugin, MethodHook
-from java.util import ArrayList
+from java.util.concurrent import TimeUnit
 class Plugin(BasePlugin): pass
 ''')
-        with self.assertRaisesRegex(RuntimeError, "Android/JVM API 'java'"):
+        with self.assertRaisesRegex(RuntimeError, "Android/JVM API 'java.util.concurrent'"):
             self.runtime.load(path)
 
     def test_registered_update_and_request_hooks_are_dispatched_in_priority_order(self):
