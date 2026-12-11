@@ -3374,6 +3374,120 @@ class _JavaAtomicReference:
 	weakCompareAndSet = compareAndSet
 
 
+class _JavaCountDownLatch:
+	def __init__(self, count):
+		if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+			raise ValueError("latch count must be a non-negative integer")
+		self._count = count
+		self._condition = threading.Condition()
+
+	def countDown(self):
+		with self._condition:
+			if self._count > 0:
+				self._count -= 1
+				if self._count == 0:
+					self._condition.notify_all()
+
+	def getCount(self):
+		with self._condition: return self._count
+
+	def await_(self, timeout=None, unit=None):
+		if timeout is not None:
+			if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+				raise TypeError("latch timeout must be numeric")
+			if unit is not None and not isinstance(unit, _JavaTimeUnit):
+				raise TypeError("latch timeout unit must be a TimeUnit")
+			seconds = (timeout / 1000 if unit is None else
+				timeout * unit._nanos_per_unit / 1_000_000_000)
+			deadline = time.monotonic() + max(seconds, 0)
+		else:
+			deadline = None
+		with self._condition:
+			while self._count:
+				remaining = None if deadline is None else deadline - time.monotonic()
+				if remaining is not None and remaining <= 0:
+					return False
+				self._condition.wait(remaining)
+			return True
+
+	def __getattr__(self, name):
+		if name == "await":
+			return self.await_
+		raise AttributeError(name)
+
+
+setattr(_JavaCountDownLatch, "await", _JavaCountDownLatch.await_)
+
+
+class _JavaSemaphore:
+	def __init__(self, permits, fair=False):
+		if isinstance(permits, bool) or not isinstance(permits, int) or permits < 0:
+			raise ValueError("semaphore permits must be a non-negative integer")
+		if type(fair) is not bool:
+			raise TypeError("fair must be a boolean")
+		self._permits = permits
+		self._condition = threading.Condition()
+		self._fair = fair
+
+	def acquire(self, permits=1):
+		self._validate_permits(permits)
+		with self._condition:
+			while self._permits < permits:
+				self._condition.wait()
+			self._permits -= permits
+			return None
+
+	def tryAcquire(self, *args):
+		if not args:
+			permits, timeout, unit = 1, None, None
+		elif len(args) == 1:
+			permits, timeout, unit = args[0], None, None
+		elif len(args) == 2 and isinstance(args[1], _JavaTimeUnit):
+			permits, timeout, unit = 1, args[0], args[1]
+		elif len(args) == 3:
+			permits, timeout, unit = args
+		else:
+			raise TypeError("tryAcquire expects (), (permits), (timeout, unit), or (permits, timeout, unit)")
+		self._validate_permits(permits)
+		if timeout is not None:
+			if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+				raise TypeError("semaphore timeout must be numeric")
+			if unit is not None and not isinstance(unit, _JavaTimeUnit):
+				raise TypeError("semaphore timeout unit must be a TimeUnit")
+			seconds = (timeout / 1000 if unit is None else
+				timeout * unit._nanos_per_unit / 1_000_000_000)
+			deadline = time.monotonic() + max(seconds, 0)
+		else:
+			deadline = time.monotonic()
+		with self._condition:
+			while self._permits < permits:
+				remaining = deadline - time.monotonic()
+				if remaining <= 0:
+					return False
+				self._condition.wait(remaining)
+			self._permits -= permits
+			return True
+
+	def release(self, permits=1):
+		self._validate_permits(permits)
+		with self._condition:
+			self._permits += permits
+			self._condition.notify_all()
+
+	def availablePermits(self):
+		with self._condition: return self._permits
+
+	def drainPermits(self):
+		with self._condition:
+			previous, self._permits = self._permits, 0
+			return previous
+
+	@staticmethod
+	def _validate_permits(permits):
+		if isinstance(permits, bool) or not isinstance(permits, int) or permits <= 0:
+			raise ValueError("permits must be a positive integer")
+
+
 class _UtilitiesCallback:
 	def run(self, value):
 		raise NotImplementedError
@@ -4338,6 +4452,8 @@ def install_modules():
 	java_util_concurrent.Future = _JavaFuture
 	java_util_concurrent.ExecutorService = _JavaExecutorService
 	java_util_concurrent.Executors = _JavaExecutors
+	java_util_concurrent.CountDownLatch = _JavaCountDownLatch
+	java_util_concurrent.Semaphore = _JavaSemaphore
 	java_util_concurrent_atomic = package("java.util.concurrent.atomic")
 	java_util_concurrent.atomic = java_util_concurrent_atomic
 	java_util_concurrent_atomic.AtomicBoolean = _JavaAtomicBoolean

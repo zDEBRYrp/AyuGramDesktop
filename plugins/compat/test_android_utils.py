@@ -385,6 +385,39 @@ class AndroidUtilsTests(unittest.TestCase):
         self.assertFalse(reference.compareAndSet(equal_but_distinct, None))
         self.assertTrue(reference.compareAndSet(first, equal_but_distinct))
 
+    def test_java_countdown_latch_supports_waiters_and_timeouts(self):
+        from android_telegram import install_modules
+        install_modules()
+        from java.util.concurrent import CountDownLatch, Executors, TimeUnit
+
+        latch = CountDownLatch(1)
+        executor = Executors.newSingleThreadExecutor()
+        try:
+            waiting = executor.submit(lambda: latch.await_(1, TimeUnit.SECONDS))
+            latch.countDown()
+            self.assertTrue(waiting.get(2, TimeUnit.SECONDS))
+            self.assertEqual(latch.getCount(), 0)
+            self.assertTrue(latch.await_(0, TimeUnit.MILLISECONDS))
+            self.assertFalse(CountDownLatch(1).await_(1, TimeUnit.MILLISECONDS))
+        finally:
+            executor.shutdown()
+        self.assertTrue(executor.awaitTermination(2, TimeUnit.SECONDS))
+
+    def test_java_semaphore_acquire_release_and_timed_try(self):
+        from android_telegram import install_modules
+        install_modules()
+        from java.util.concurrent import Semaphore, TimeUnit
+
+        semaphore = Semaphore(2, True)
+        self.assertEqual(semaphore.availablePermits(), 2)
+        self.assertTrue(semaphore.tryAcquire(2))
+        self.assertEqual(semaphore.availablePermits(), 0)
+        self.assertFalse(semaphore.tryAcquire())
+        self.assertFalse(semaphore.tryAcquire(1, TimeUnit.MILLISECONDS))
+        semaphore.release()
+        self.assertTrue(semaphore.tryAcquire(1, 1, TimeUnit.SECONDS))
+        self.assertEqual(semaphore.drainPermits(), 0)
+
     def test_java_http_stream_read_fills_mutable_buffer(self):
         from android_telegram import _DesktopHttpInputStream
         from io import BytesIO
