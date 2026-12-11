@@ -2907,8 +2907,42 @@ void ChatWidget::sendTextWithTags(
 		const auto topic = resolvedTopicRootId();
 		const auto composeOpen = Iv::Editor::IsComposeBoxOpen(
 			&session(), _peer->id, _repliesRootId, _monoforumPeerId);
+		auto peerContext = QJsonObject();
+		auto dialogId = qint64(0);
+		if (_peer->isUser()) {
+			const auto user = _peer->asUser();
+			dialogId = qint64(peerToUser(_peer->id).bare);
+			peerContext.insert(QStringLiteral("user"), QJsonObject{
+				{"id", double(peerToUser(_peer->id).bare)},
+				{"first_name", user->firstName},
+				{"bot", user->isBot()},
+			});
+		} else if (const auto chat = _peer->asChat()) {
+			dialogId = -qint64(peerToChat(_peer->id).bare);
+			peerContext.insert(QStringLiteral("chat"), QJsonObject{
+				{"id", double(peerToChat(_peer->id).bare)},
+				{"title", _peer->name()},
+				{"is_channel", false},
+				{"participants_count", chat->count},
+			});
+		} else if (const auto channel = _peer->asChannel()) {
+			dialogId = -qint64(peerToChannel(_peer->id).bare);
+			peerContext.insert(QStringLiteral("chat"), QJsonObject{
+				{"id", double(peerToChannel(_peer->id).bare)},
+				{"title", _peer->name()},
+				{"is_channel", true},
+				{"participants_count", channel->membersCount()},
+				{"access_hash", QString::number(channel->accessHash())},
+				{"megagroup", channel->isMegagroup()},
+				{"gigagroup", channel->isGigagroup()},
+			});
+		}
+		peerContext.insert(QStringLiteral("dialog_id"), double(dialogId));
+		peerContext.insert(QStringLiteral("self_user_id"),
+			double(session().userId().bare));
 		_pluginSendPending = true;
-		const auto accepted = manager->sendMessage(accountIndex, textWithTags.text,
+		const auto accepted = manager->sendMessage(accountIndex,
+			std::move(peerContext), textWithTags.text,
 			crl::guard(this, [=](QJsonObject response) mutable {
 				_pluginSendPending = false;
 				if (!response.value(QStringLiteral("ok")).toBool()) {
