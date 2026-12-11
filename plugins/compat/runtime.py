@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import hashlib
 import io
 import json
@@ -437,7 +436,8 @@ class PluginRuntime:
             plugin.id = plugin_id
             plugin.name = name
             plugin.version = str(inspection.metadata.get("version", ""))
-            plugin.logger = logging.getLogger("ayugram.plugin." + plugin_id)
+            from log_utils import Logger
+            plugin.logger = Logger("plugin." + plugin_id)
             if settings is not None:
                 plugin.import_settings(settings)
             with _plugin_scope(plugin):
@@ -464,6 +464,8 @@ class PluginRuntime:
                 NotificationCenter.removePluginObservers(plugin)
                 from file_utils import remove_plugin_file_handlers
                 remove_plugin_file_handlers(plugin)
+                from log_utils import reset_plugin_logger
+                reset_plugin_logger(plugin)
             sys.modules.pop(module_name, None)
             sys.modules.pop(package_name, None)
             for name in self._local_modules_since(modules_before_load, plugin_directory):
@@ -500,6 +502,8 @@ class PluginRuntime:
             NotificationCenter.removePluginObservers(plugin)
             from file_utils import remove_plugin_file_handlers
             remove_plugin_file_handlers(plugin)
+            from log_utils import reset_plugin_logger
+            reset_plugin_logger(plugin)
             sys.modules.pop(module_name, None)
             package_name = self._plugin_packages.pop(plugin_id, None)
             if package_name:
