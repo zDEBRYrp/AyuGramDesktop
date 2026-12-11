@@ -388,13 +388,124 @@ class _GetChannelParticipant(TLRequest):
 
 
 class _MutableVector(list):
+	def size(self):
+		return len(self)
+
+	def get(self, index):
+		return self[index]
+
+	def set(self, index, value):
+		previous = self[index]
+		self[index] = value
+		return previous
+
 	def add(self, value):
 		self.append(value)
 		return True
 
 
+class _JavaArray(_MutableVector):
+	@property
+	def length(self):
+		return len(self)
+
+
+class _JavaArrays:
+	@staticmethod
+	def asList(*values):
+		if len(values) == 1 and isinstance(values[0], (list, tuple)):
+			values = tuple(values[0])
+		return _MutableVector(values)
+
+	@staticmethod
+	def toString(values):
+		return "[" + ", ".join(map(str, values)) + "]"
+
+	@staticmethod
+	def equals(left, right):
+		return list(left) == list(right)
+
+	@staticmethod
+	def copyOf(values, new_length):
+		result = list(values[:new_length])
+		result.extend([None] * max(0, new_length - len(result)))
+		return _JavaArray(result)
+
+	@staticmethod
+	def sort(values):
+		values.sort()
+
+
+class _JavaLocale:
+	@staticmethod
+	def getDefault():
+		import locale
+		language = locale.getlocale()[0] or "en"
+		return SimpleNamespace(getLanguage=lambda: language.split("_", 1)[0].split("-", 1)[0])
+
+
+class _JavaClassReflection:
+	def __init__(self, target):
+		self.target = target
+
+	def getName(self):
+		return getattr(self.target, "__module__", "") + "." + getattr(
+			self.target, "__name__", type(self.target).__name__)
+
+	def getDeclaredMethod(self, name, *parameter_types):
+		from hook_utils import get_method
+		method = get_method(self.target, name, *parameter_types)
+		if method is None:
+			raise LookupError(f"No desktop shim method {self.getName()}.{name}")
+		return method
+
+	def getDeclaredField(self, name):
+		from hook_utils import get_field
+		field = get_field(self.target, name)
+		if field is None:
+			raise LookupError(f"No desktop shim field {self.getName()}.{name}")
+		return field
+
+
+class _JavaClassAdapter:
+	"""Java class-like access restricted to classes backed by desktop shims."""
+	def __init__(self, target):
+		self._target = target
+
+	def __call__(self, *args, **kwargs):
+		return self._target(*args, **kwargs)
+
+	def __getattr__(self, name):
+		return getattr(self._target, name)
+
+	def getClass(self):
+		return _JavaClassReflection(self._target)
+
+	def getName(self):
+		return self.getClass().getName()
+
+
+def jclass(name):
+	if not isinstance(name, str) or not name:
+		raise TypeError("Java class name must be a non-empty string")
+	from hook_utils import find_class
+	target = find_class(name)
+	if target is None:
+		raise LookupError(f"Java class {name!r} is not available in AyuGram Desktop")
+	if isinstance(target, _JavaClassAdapter):
+		return target
+	return _JavaClassAdapter(target)
+
+
+class _JavaClassObject:
+	@staticmethod
+	def forName(name):
+		return jclass(name)
+
+
 class _JavaBoolean:
 	"""Value wrapper for the common java.lang.Boolean constructor contract."""
+	TYPE = bool
 
 	def __init__(self, value=False):
 		self._value = bool(value)
@@ -410,6 +521,22 @@ class _JavaBoolean:
 
 	def __repr__(self):
 		return "true" if self._value else "false"
+
+
+class _JavaInteger(int):
+	pass
+
+
+class _JavaLong(int):
+	pass
+
+
+_JavaInteger.TYPE = int
+_JavaInteger.MAX_VALUE = (1 << 31) - 1
+_JavaInteger.MIN_VALUE = -(1 << 31)
+_JavaLong.TYPE = int
+_JavaLong.MAX_VALUE = (1 << 63) - 1
+_JavaLong.MIN_VALUE = -(1 << 63)
 
 
 def install_modules():
@@ -477,10 +604,15 @@ def install_modules():
 	java_lang = package("java.lang")
 	java.lang = java_lang
 	java_lang.Boolean = _JavaBoolean
-	java_lang.Integer = int
-	java_lang.Long = int
+	java_lang.Integer = _JavaInteger
+	java_lang.Long = _JavaLong
+	java_lang.String = str
+	java_lang.Class = _JavaClassObject
 	java_util = package("java.util")
 	java.util = java_util
 	java_util.ArrayList = _MutableVector
+	java_util.Arrays = _JavaArrays
+	java_util.Locale = _JavaLocale
+	java.jclass = jclass
 	return ("org", "org.telegram", "org.telegram.messenger", "org.telegram.tgnet",
 		"java", "java.lang", "java.util")

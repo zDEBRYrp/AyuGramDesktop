@@ -21,12 +21,17 @@ def find_class(name):
                 value = getattr(value, part)
         except AttributeError:
             continue
+        if isinstance(value, type):
+            from android_telegram import _JavaClassAdapter
+            return _JavaClassAdapter(value)
         return value
     return None
 
 
 def _owner(value):
-    return find_class(value) if isinstance(value, str) else value
+    if isinstance(value, str):
+        value = find_class(value)
+    return getattr(value, "_target", value)
 
 
 def get_method(clazz, name, *parameter_types):
@@ -90,6 +95,31 @@ def set_static_private_field(clazz, field_name, value):
 def hooking_available():
     """Native Android method hooking is unavailable in the desktop host."""
     return False
+
+
+def jarray(component_type):
+    """Return a Java-array constructor backed by a mutable desktop list."""
+    if component_type is None:
+        raise TypeError("Array component type must not be None")
+
+    def construct(values=0):
+        if isinstance(values, bool):
+            raise TypeError("Array length must be a non-negative integer")
+        if isinstance(values, int):
+            if values < 0:
+                raise ValueError("Array length must be non-negative")
+            return _desktop_array([None] * values)
+        try:
+            return _desktop_array(values)
+        except TypeError as error:
+            raise TypeError("Array initializer must be iterable or an integer length") from error
+
+    return construct
+
+
+def _desktop_array(values):
+    from android_telegram import _JavaArray
+    return _JavaArray(values)
 
 
 def _unsupported(name, target=None):

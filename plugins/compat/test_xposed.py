@@ -128,6 +128,36 @@ class Plugin(BasePlugin):
 ''')
         self.assertEqual(plugin.get_setting("values"), [False, True])
 
+    def test_java_class_array_and_reflection_import_pattern(self):
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from hook_utils import find_class, jarray
+from java import jclass
+from java.lang import Boolean, Integer, Long
+from java.util import ArrayList, Arrays, Locale
+from org.telegram.messenger import ChatObject
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        string_class = find_class("java.lang.String").getClass()
+        strings = jarray(string_class)(["one", "two"])
+        values = ArrayList(Arrays.asList(strings))
+        method = find_class("org.telegram.messenger.ChatObject").getClass().getDeclaredMethod("isChannel")
+        method.setAccessible(True)
+        language = Locale.getDefault().getLanguage()
+        self.set_setting("java_compat", [
+            strings.length, values.size(), values.get(0),
+            method.invoke(None, type("Chat", (), {"is_channel": True})()),
+            Integer.TYPE is int, Integer.MAX_VALUE,
+            Long.TYPE is int, Boolean.TYPE is bool,
+            language,
+        ])
+''')
+        values = plugin.get_setting("java_compat")
+        self.assertEqual(values[:8], [2, 2, "one", True, True,
+            (1 << 31) - 1, True, True])
+        self.assertIsInstance(values[8], str)
+        self.assertGreaterEqual(len(values[8]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

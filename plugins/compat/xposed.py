@@ -30,6 +30,12 @@ class MethodReference:
     def getDeclaringClass(self):
         return self.owner
 
+    def setAccessible(self, accessible):
+        return None
+
+    def getParameterCount(self):
+        return len(self.parameter_types)
+
 
 @dataclass(frozen=True)
 class FieldReference:
@@ -44,6 +50,9 @@ class FieldReference:
 
     def getName(self):
         return self.name
+
+    def setAccessible(self, accessible):
+        return None
 
 
 @dataclass(frozen=True)
