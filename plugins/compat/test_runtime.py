@@ -553,6 +553,37 @@ class Plugin(BasePlugin):
         self.assertEqual(callback_effects, [{"type": "bulletin",
             "text": "3", "kind": "info", "duration": 2500}])
 
+    def test_contacts_controller_reads_account_scoped_desktop_snapshot(self):
+        path = self.plugin("contacts_controller_snapshot", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import get_account_instance, get_contacts_controller, get_messages_controller
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        controller = get_contacts_controller()
+        contact = controller.contacts.get(0)
+        user = get_messages_controller().getUser(contact.user_id)
+        self.set_setting("result", (
+            controller.account,
+            controller.contactsLoaded,
+            controller.isLoadingContacts(),
+            controller.contactsDict.get(contact.user_id).user_id,
+            user.first_name,
+            get_account_instance().getContactsController() is controller,
+        ))
+        return HookResult()
+''')
+        self.runtime.load(path)
+        self.runtime.send_message(5, "check", {
+            "contacts_loaded": True,
+            "contacts": [{"user_id": 94, "mutual": True}],
+            "contact_users": [{"id": 94, "first_name": "Contact",
+                "last_name": "User", "username": "contact", "bot": False,
+                "access_hash": "123"}],
+        })
+        self.assertEqual(self.runtime._plugins["contacts_controller_snapshot"][0]
+            .get_setting("result"), (5, True, False, 94, "Contact", True))
+
     def test_send_request_can_target_explicit_account_and_scopes_callback(self):
         from desktop_effects import collect_effects
         from worker import dispatch

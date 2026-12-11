@@ -1,6 +1,14 @@
 #include "ayu/plugins/plugin_service.h"
 
 #include "ayu/plugins/plugin_manager.h"
+#include "data/data_channel.h"
+#include "data/data_peer_id.h"
+#include "data/data_chat.h"
+#include "data/data_session.h"
+#include "data/data_user.h"
+#include "dialogs/dialogs_row.h"
+#include "history/history.h"
+#include "main/main_session.h"
 #include "storage/storage_media_prepare.h"
 #include "ui/chat/attach/attach_prepare.h"
 
@@ -133,6 +141,72 @@ Manager *Instance() {
 	static auto manager = QPointer<Manager>();
 	if (!manager) manager = new Manager(QCoreApplication::instance());
 	return manager;
+}
+
+QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
+	auto result = QJsonObject();
+	if (peer) {
+		auto dialogId = qint64(0);
+		if (peer->isUser()) {
+			const auto user = peer->asUser();
+			dialogId = qint64(peerToUser(peer->id).bare);
+			result.insert(QStringLiteral("user"), QJsonObject{
+				{"id", double(peerToUser(peer->id).bare)},
+				{"first_name", user->firstName},
+				{"last_name", user->lastName},
+				{"username", user->username()},
+				{"bot", user->isBot()},
+				{"access_hash", QString::number(user->accessHash())},
+			});
+		} else if (const auto chat = peer->asChat()) {
+			dialogId = -qint64(peerToChat(peer->id).bare);
+			result.insert(QStringLiteral("chat"), QJsonObject{
+				{"id", double(peerToChat(peer->id).bare)},
+				{"title", peer->name()},
+				{"is_channel", false},
+				{"participants_count", chat->count},
+			});
+		} else if (const auto channel = peer->asChannel()) {
+			dialogId = -qint64(peerToChannel(peer->id).bare);
+			result.insert(QStringLiteral("chat"), QJsonObject{
+				{"id", double(peerToChannel(peer->id).bare)},
+				{"title", peer->name()},
+				{"is_channel", true},
+				{"participants_count", channel->membersCount()},
+				{"access_hash", QString::number(channel->accessHash())},
+				{"megagroup", channel->isMegagroup()},
+				{"gigagroup", channel->isGigagroup()},
+			});
+		}
+		result.insert(QStringLiteral("dialog_id"), double(dialogId));
+	}
+	result.insert(QStringLiteral("self_user_id"),
+		double(session.userId().bare));
+	auto contacts = QJsonArray();
+	auto contactUsers = QJsonArray();
+	for (const auto &row : session.data().contactsList()->all()) {
+		const auto history = row->history();
+		const auto user = history ? history->peer->asUser() : nullptr;
+		if (!user) continue;
+		const auto userId = peerToUser(user->id).bare;
+		contacts.push_back(QJsonObject{
+			{"user_id", double(userId)},
+			{"mutual", false},
+		});
+		contactUsers.push_back(QJsonObject{
+			{"id", double(userId)},
+			{"first_name", user->firstName},
+			{"last_name", user->lastName},
+			{"username", user->username()},
+			{"bot", user->isBot()},
+			{"access_hash", QString::number(user->accessHash())},
+		});
+	}
+	result.insert(QStringLiteral("contacts"), contacts);
+	result.insert(QStringLiteral("contact_users"), contactUsers);
+	result.insert(QStringLiteral("contacts_loaded"),
+		session.data().contactsLoaded().current());
+	return result;
 }
 
 bool EnsureStarted(const QString &workingDirectory, bool *started) {

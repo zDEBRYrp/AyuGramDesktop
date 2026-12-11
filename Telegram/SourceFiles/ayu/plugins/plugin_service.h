@@ -5,6 +5,11 @@
 
 #include <functional>
 
+class PeerData;
+namespace Main {
+class Session;
+} // namespace Main
+
 namespace Ui {
 struct PreparedList;
 }
@@ -24,6 +29,8 @@ using PreparedMediaCallback = std::function<void(
 
 // Returns an existing manager, creating one owned by the application if needed.
 Manager *Instance();
+// Build the account-scoped peer and cached contacts snapshot for send hooks.
+QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer);
 // Starts the process if needed. `started` tells the caller to request restore.
 bool EnsureStarted(const QString &workingDirectory, bool *started = nullptr);
 // Set the active Telegram account index exposed to compatibility plugins.

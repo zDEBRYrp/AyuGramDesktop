@@ -666,6 +666,9 @@ class AccountClient:
 	def get_messages_controller(self):
 		return get_messages_controller(self.account)
 
+	def get_contacts_controller(self):
+		return get_contacts_controller(self.account)
+
 	def get_send_messages_helper(self):
 		return get_send_messages_helper(self.account)
 
@@ -725,6 +728,16 @@ def get_messages_controller(account=None):
 	_validate_account(account)
 	from android_telegram import MessagesController
 	return MessagesController.getInstance(account)
+
+
+def get_contacts_controller(account=None):
+	if account is None:
+		account = get_hook_account()
+	if account is None:
+		account = get_selected_account()
+	_validate_account(account)
+	from android_telegram import ContactsController
+	return ContactsController.getInstance(account)
 
 
 def get_connections_manager(account=None):
@@ -1049,7 +1062,7 @@ def __getattr__(name):
 	if name.startswith("__"):
 		raise AttributeError(name)
 	if name in {"send_request",
-		"get_messages_controller", "get_contacts_controller", "get_media_data_controller",
+		"get_messages_controller", "get_media_data_controller",
 		"get_location_controller", "get_notifications_controller",
 		"get_messages_storage", "get_file_loader", "get_secret_chat_helper",
 		"get_download_controller", "get_notifications_settings", "get_media_controller"}:

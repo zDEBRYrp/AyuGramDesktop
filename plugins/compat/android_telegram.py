@@ -580,6 +580,47 @@ class UserConfig:
 		return SimpleNamespace(**user) if isinstance(user, dict) else None
 
 
+class TLContact:
+	def __init__(self, user_id=0, mutual=False):
+		self.user_id = int(user_id)
+		self.mutual = bool(mutual)
+
+
+class ContactsController:
+	_instances = {}
+
+	def __init__(self, account):
+		self.account = account
+
+	@classmethod
+	def getInstance(cls, account=None):
+		if account is None:
+			account = get_selected_account()
+		_validate_account(account, "ContactsController")
+		return cls._instances.setdefault(account, cls(account))
+
+	@property
+	def contactsLoaded(self):
+		return bool(_peer_context_for_account(self.account).get(
+			"contacts_loaded", False))
+
+	@property
+	def contacts(self):
+		values = _peer_context_for_account(self.account).get("contacts", [])
+		if not isinstance(values, list):
+			return _MutableVector()
+		return _MutableVector(TLContact(item.get("user_id", 0),
+			item.get("mutual", False)) for item in values
+			if isinstance(item, dict))
+
+	@property
+	def contactsDict(self):
+		return _JavaMap({contact.user_id: contact for contact in self.contacts})
+
+	def isLoadingContacts(self):
+		return not self.contactsLoaded
+
+
 class AccountInstance:
 	_instances = {}
 
@@ -598,6 +639,9 @@ class AccountInstance:
 
 	def getUserConfig(self):
 		return UserConfig.getInstance(self.account)
+
+	def getContactsController(self):
+		return ContactsController.getInstance(self.account)
 
 	def getConnectionsManager(self):
 		return ConnectionsManager.getInstance(self.account)
@@ -680,10 +724,14 @@ class MessagesController:
 		return SimpleNamespace(**chat)
 
 	def getUser(self, user_id):
-		user = _peer_context_for_account(self.account).get("user")
-		if not isinstance(user, dict) or user.get("id") != user_id:
-			return None
-		return SimpleNamespace(**user)
+		context = _peer_context_for_account(self.account)
+		user = context.get("user")
+		if isinstance(user, dict) and user.get("id") == user_id:
+			return SimpleNamespace(**user)
+		for user in context.get("contact_users", []):
+			if isinstance(user, dict) and user.get("id") == user_id:
+				return SimpleNamespace(**user)
+		return None
 
 	def getDialog(self, dialog_id):
 		dialog = _peer_context_for_account(self.account).get("dialog")
@@ -1844,6 +1892,7 @@ def install_modules():
 	telegram.ui = ui
 	messenger.ChatObject = ChatObject
 	messenger.DialogObject = DialogObject
+	messenger.ContactsController = ContactsController
 	messenger.UserConfig = UserConfig
 	messenger.AccountInstance = AccountInstance
 	messenger.ApplicationLoader = ApplicationLoader
@@ -1879,6 +1928,7 @@ def install_modules():
 		TL_channels_deleteMessages=_DeleteChannelMessages,
 		TL_channels_getParticipant=_GetChannelParticipant,
 		TL_channels_getParticipants=_GetChannelParticipants,
+		TL_contact=TLContact,
 		TL_channelParticipantsRecent=_channel_participants_filter("recent"),
 		TL_channelParticipantsAdmins=_channel_participants_filter("admins"),
 		TL_channelParticipantsBots=_channel_participants_filter("bots"),
