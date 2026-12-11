@@ -827,6 +827,24 @@ class Plugin(BasePlugin):
         self.assertEqual(plugin.get_setting("chaquopy_proxy_imports"), [
             "ready", "module-ready"])
 
+    def test_telegram_messageobject_and_utilities_imports(self):
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from org.telegram.messenger import MessageObject, R, Utilities
+from java import dynamic_proxy
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        class Callback(dynamic_proxy(Utilities.Callback)):
+            def run(self, value): return value + 1
+        message = MessageObject({"id": 7, "text": "hello"})
+        self.set_setting("telegram_model_imports", [
+            isinstance(message, MessageObject), message.messageText,
+            Callback().run(4), hasattr(R, "drawable"),
+        ])
+''')
+        self.assertEqual(plugin.get_setting("telegram_model_imports"), [
+            True, "hello", 5, False])
+
     def test_tgnet_base_types_and_request_delegate_imports(self):
         plugin = self._plugin('''
 from base_plugin import BasePlugin

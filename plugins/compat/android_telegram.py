@@ -2570,6 +2570,50 @@ class AndroidUtilities:
 		return value
 
 
+class _JavaRunnable:
+	def run(self):
+		raise NotImplementedError
+
+
+class _UtilitiesCallback:
+	def run(self, value):
+		raise NotImplementedError
+
+
+class _DesktopLooper:
+	_main = None
+
+	@classmethod
+	def getMainLooper(cls):
+		if cls._main is None:
+			cls._main = cls()
+		return cls._main
+
+	@classmethod
+	def myLooper(cls):
+		return cls.getMainLooper()
+
+
+class _DesktopHandler:
+	def __init__(self, looper=None):
+		if looper is not None and not isinstance(looper, _DesktopLooper):
+			raise TypeError("Handler expects a Looper or None")
+		self.looper = looper or _DesktopLooper.getMainLooper()
+
+	def post(self, runnable):
+		return self.postDelayed(runnable, 0)
+
+	def postDelayed(self, runnable, delay):
+		if isinstance(delay, bool) or not isinstance(delay, int) or delay < 0:
+			raise ValueError("Handler delay must be a non-negative integer")
+		AndroidUtilities.runOnUIThread(runnable, delay)
+		return True
+
+	def removeCallbacks(self, runnable):
+		AndroidUtilities.cancelRunOnUIThread(runnable)
+		return None
+
+
 class _DesktopFileOutputStream:
 	def __init__(self, path):
 		self._stream = open(os.fspath(path), "wb")
@@ -2931,6 +2975,10 @@ def install_modules():
 	messenger.MessagesController = MessagesController
 	messenger.AndroidUtilities = AndroidUtilities
 	messenger.SendMessagesHelper = _SendMessagesHelper
+	from runtime import DesktopMessage
+	messenger.MessageObject = DesktopMessage
+	messenger.R = SimpleNamespace()
+	messenger.Utilities = SimpleNamespace(Callback=_UtilitiesCallback)
 	ui.LaunchActivity = LaunchActivity
 	tgnet.ConnectionsManager = ConnectionsManager
 	tgnet.TLRPC = SimpleNamespace(
@@ -3011,6 +3059,7 @@ def install_modules():
 	java_lang.Object = _JavaObject
 	java_lang.StringBuilder = _JavaStringBuilder
 	java_lang.Class = _JavaClassObject
+	java_lang.Runnable = _JavaRunnable
 	java_reflect = package("java.lang.reflect")
 	java_lang.reflect = java_reflect
 	java_reflect.Array = _JavaReflectionArray
@@ -3046,6 +3095,10 @@ def install_modules():
 	java.io = java_io
 	java_io.FileOutputStream = _DesktopFileOutputStream
 	android = package("android")
+	android_os = package("android.os")
+	android.os = android_os
+	android_os.Handler = _DesktopHandler
+	android_os.Looper = _DesktopLooper
 	android_graphics = package("android.graphics")
 	android_media = package("android.media")
 	android.graphics = android_graphics
@@ -3058,4 +3111,4 @@ def install_modules():
 		"org.telegram.ui", "org.telegram.ui.ActionBar", "java", "java.lang",
 		"java.util", "java.io",
 		"java.chaquopy", "java.chaquopy.dynamic_proxy",
-		"android", "android.graphics", "android.media")
+		"android", "android.graphics", "android.media", "android.os")

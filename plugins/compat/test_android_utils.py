@@ -79,6 +79,33 @@ class AndroidUtilsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             run_on_ui_thread(lambda: None, delay=float("inf"))
 
+    def test_android_handler_posts_and_cancels_runnable_callbacks(self):
+        from android_telegram import install_modules
+        install_modules()
+        from android.os import Handler, Looper
+        from java.lang import Runnable
+        seen = []
+
+        class Callback(Runnable):
+            def run(self): seen.append("posted")
+
+        handler = Handler(Looper.getMainLooper())
+        callback = Callback()
+        with collect_effects() as effects:
+            self.assertTrue(handler.postDelayed(callback, 25))
+        self.assertEqual(effects[0]["delay_ms"], 25)
+        dispatch_ui_callback(effects[0]["callback_id"])
+        self.assertEqual(seen, ["posted"])
+
+        callback = Callback()
+        with collect_effects() as effects:
+            self.assertTrue(handler.post(callback))
+            self.assertIsNone(handler.removeCallbacks(callback))
+        self.assertEqual([item["type"] for item in effects], [
+            "schedule_ui_callback", "cancel_ui_callback"])
+        dispatch_ui_callback(effects[0]["callback_id"])
+        self.assertEqual(seen, ["posted"])
+
     def test_listener_adapters_dispatch_expected_arguments_and_results(self):
         clicks = []
         click = OnClickListener(clicks.append)
