@@ -507,6 +507,31 @@ class Plugin(BasePlugin):
         self.assertIsNone(self.runtime._plugins["rpc_event_hooks"][0]
             .get_setting("post_error"))
 
+    def test_post_request_hook_decodes_generated_tl_response(self):
+        path = self.plugin("tl_response_hook", '''
+from base_plugin import BasePlugin, HookResult
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_hook("TL_messages_getHistory")
+    def post_request_hook(self, name, account, response, error):
+        self.set_setting("observed", [getattr(response, "__tl_type__"),
+            response.messages[0].message])
+        return HookResult(response=response)
+''')
+        self.runtime.load(path)
+        dump = '''{ messages
+  messages: [ vector<0x00000000> (1)
+    { message
+      id: 42 [INT],
+      message: "hello" [STRING]
+    },
+  ]
+}'''
+        result = self.runtime.dispatch_event_hook("post_request",
+            "TL_messages_getHistory", 2, {"__tl_dump__": dump})
+        self.assertEqual(result["response"]["__tl_type__"], "messages")
+        self.assertEqual(self.runtime._plugins["tl_response_hook"][0]
+            .get_setting("observed"), ["messages", "hello"])
+
     def test_pre_request_cancel_drops_pending_request_callback(self):
         from desktop_effects import collect_effects
         from worker import dispatch

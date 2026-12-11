@@ -738,10 +738,14 @@ class PluginRuntime:
             and isinstance(payload.get("params"), dict)
         mtp_response = kind == "post_request" and isinstance(payload, dict) \
             and isinstance(payload.get("__mtp_response__"), dict)
+        tl_response = kind == "post_request" and isinstance(payload, dict) \
+            and isinstance(payload.get("__tl_dump__"), str)
         if mtp_request:
             current = _hook_object(payload["params"])
         elif mtp_response:
             current = _hook_object(payload["__mtp_response__"])
+        elif tl_response:
+            current = _hook_object(_decode_tl_dump(payload))
         elif kind in ("update", "updates") and isinstance(payload, dict):
             current = _hook_object(_decode_tl_dump(payload))
         else:
@@ -773,7 +777,7 @@ class PluginRuntime:
                     stopped = True
         if mtp_request:
             current = {"method": payload["method"], "params": _hook_json(current)}
-        elif mtp_response:
+        elif mtp_response or tl_response:
             current = _hook_json(current)
         elif kind in ("update", "updates"):
             current = _hook_json(current)

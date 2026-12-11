@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "apiwrap.h"
 
+#include "ayu/plugins/plugin_service.h"
+
 #include "api/api_ai_compose_styles.h"
 #include "api/api_attached_stickers.h"
 #include "api/api_authorizations.h"
@@ -95,10 +97,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/iv_rich_message_serializer.h"
 #include "lang/lang_keys.h"
 #include "main/main_account.h"
+#include "main/main_domain.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
 #include "mainwidget.h"
 #include "mtproto/mtproto_config.h"
+#include "mtproto/details/mtproto_dump_to_text.h"
 #include "settings/sections/settings_premium.h"
 #include "speech/speech_catalog.h"
 #include "speech/speech_store.h"
@@ -3897,6 +3901,30 @@ void ApiWrap::requestHistory(
 		return request(
 			std::move(prepared)
 		).done([=](const Api::HistoryRequestResult &result) {
+			const auto eventName = QStringLiteral("TL_messages_getHistory");
+			const auto account = [&] {
+				for (const auto &[index, candidate] : Core::App().domain().accounts()) {
+					if (candidate && candidate->maybeSession() == _session) {
+						return index;
+					}
+				}
+				return -1;
+			}();
+			if (account >= 0
+				&& Ayu::Plugins::HooksActive()
+				&& Ayu::Plugins::HookMayExist(
+					QStringLiteral("post_request"), eventName)) {
+				mtpBuffer serialized;
+				result.write(serialized);
+				if (!serialized.isEmpty()) {
+					const auto *from = serialized.constData();
+					Ayu::Plugins::DispatchHook(
+						QStringLiteral("post_request"), account, eventName,
+						QJsonObject{{QStringLiteral("__tl_dump__"),
+							MTP::details::DumpToText(
+								from, from + serialized.size())}});
+				}
+			}
 			const auto callbacks = _historyRequests.take(key);
 			auto parsed = Api::ParseHistoryResult(
 				peer,

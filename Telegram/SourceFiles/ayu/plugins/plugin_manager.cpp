@@ -142,15 +142,13 @@ bool Manager::pluginHook(const QString &kind, const QString &eventName, int acco
 		&& kind != QStringLiteral("updates")) {
 		return false;
 	}
-	const auto updateHook = kind == QStringLiteral("update")
-		|| kind == QStringLiteral("updates");
 	const auto cacheKey = kind + QLatin1Char('\n') + eventName;
 	return _worker.request({{"op", "plugin_hook"}, {"kind", kind},
 		{"event_name", eventName}, {"account", account},
 		{"payload", std::move(payload)}, {"error", std::move(error)}},
-		[this, updateHook, cacheKey, callback = std::move(callback)](
+		[this, cacheKey, callback = std::move(callback)](
 				QJsonObject response) mutable {
-		if (updateHook && response.value(QStringLiteral("ok")).toBool()) {
+		if (response.value(QStringLiteral("ok")).toBool()) {
 			const auto plugins = response.value(QStringLiteral("result"))
 				.toObject().value(QStringLiteral("plugins")).toArray();
 			if (plugins.isEmpty()) {
@@ -159,7 +157,7 @@ bool Manager::pluginHook(const QString &kind, const QString &eventName, int acco
 				invalidateHookCache();
 				_knownUnobservedEvents.remove(cacheKey);
 			}
-		} else if (!updateHook) {
+		} else {
 			invalidateHookCache();
 		}
 		callback(std::move(response));
