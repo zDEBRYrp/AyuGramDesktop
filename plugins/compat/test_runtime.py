@@ -519,6 +519,40 @@ class Plugin(BasePlugin):
         self.assertEqual(basic_callback_effects, [{"type": "bulletin",
             "text": "8", "kind": "info", "duration": 2500}])
 
+    def test_chat_member_count_plugin_reads_java_style_participant_vector(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("chat_member_count_participants", '''
+from base_plugin import BasePlugin, HookResult, HookStrategy
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+from ui.bulletin import BulletinHelper
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        if params.message != ".members": return HookResult()
+        request = TLRPC.TL_messages_getFullChat()
+        request.chat_id = 77
+        send_request(request, self.on_result)
+        return HookResult(strategy=HookStrategy.CANCEL)
+    def on_result(self, response, error):
+        members = response.full_chat.participants.participants
+        BulletinHelper.show_info(str(members.size()))
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            result = self.runtime.send_message(3, ".members", {
+                "dialog_id": -77, "chat": {"id": 77, "is_channel": False}})
+        self.assertTrue(result["cancelled"])
+        request_id = effects[0]["request_id"]
+        with collect_effects() as callback_effects:
+            dispatch(self.runtime, {"op": "request_result",
+                "request_id": request_id, "response": {"full_chat": {
+                    "participants": {"participants": [
+                        {"user_id": 1}, {"user_id": 2}, {"user_id": 3}]}}}})
+        self.assertEqual(callback_effects, [{"type": "bulletin",
+            "text": "3", "kind": "info", "duration": 2500}])
+
     def test_send_request_can_target_explicit_account_and_scopes_callback(self):
         from desktop_effects import collect_effects
         from worker import dispatch
