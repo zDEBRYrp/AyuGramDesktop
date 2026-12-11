@@ -435,6 +435,44 @@ bool WelcomeMessagesWidget::confirmSendingFiles(
 	if (!list.pluginMediaHooksApplied
 		&& Ayu::Plugins::HasEnabledPlugins(cWorkingDir())
 		&& list.error == Ui::PreparedList::Error::None
+		&& (!list.files.empty() || !list.filesToProcess.empty())) {
+		auto accountIndex = -1;
+		for (const auto &[index, account] :
+				_history->session().account().domain().accounts()) {
+			if (account.get() == &_history->session().account()) {
+				accountIndex = index;
+				break;
+			}
+		}
+		const auto history = _history;
+		const auto peer = _history->peer;
+		const auto dispatch = Ayu::Plugins::PrepareOutgoingMedia(
+			cWorkingDir(),
+			accountIndex,
+			std::move(list),
+			st::sendMediaPreviewSize,
+			controller()->session().user()->isPremium(),
+			crl::guard(this, [=](bool ok, Ui::PreparedList &&prepared) {
+				if (_history != history || _history->peer != peer) {
+					controller()->showToast(u"Чат изменился. Файлы не отправлены."_q);
+					return;
+				}
+				if (!ok) {
+					controller()->showToast(u"Ошибка плагина. Файлы не отправлены."_q);
+					return;
+				}
+				confirmSendingFiles(std::move(prepared), insertTextOnCancel);
+			}));
+		if (dispatch == Ayu::Plugins::MediaHookDispatch::Queued) {
+			return true;
+		} else if (dispatch == Ayu::Plugins::MediaHookDispatch::Failed) {
+			controller()->showToast(u"Плагины недоступны. Файлы не отправлены."_q);
+			return false;
+		}
+	}
+	if (!list.pluginMediaHooksApplied
+		&& Ayu::Plugins::HasEnabledPlugins(cWorkingDir())
+		&& list.error == Ui::PreparedList::Error::None
 		&& (!list.files.empty() || !list.filesToProcess.empty())
 		&& ranges::all_of(list.files, [](const Ui::PreparedFile &file) {
 			return !file.path.isEmpty();

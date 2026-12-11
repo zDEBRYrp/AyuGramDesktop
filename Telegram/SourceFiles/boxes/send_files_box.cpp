@@ -88,6 +88,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
+#include "ayu/plugins/plugin_service.h"
 #include "base/unixtime.h"
 #include "ayu/utils/telegram_helpers.h"
 #include <QApplication>
@@ -2696,6 +2697,37 @@ void SendFilesBox::applySendImagesAsPhotosOverride(
 bool SendFilesBox::addFiles(Ui::PreparedList list) {
 	if (list.error != Ui::PreparedList::Error::None) {
 		return false;
+	}
+	if (!list.pluginMediaHooksApplied
+		&& Ayu::Plugins::HasEnabledPlugins(cWorkingDir())
+		&& (!list.files.empty() || !list.filesToProcess.empty())) {
+		auto accountIndex = -1;
+		for (const auto &[index, account] :
+				_show->session().account().domain().accounts()) {
+			if (account.get() == &_show->session().account()) {
+				accountIndex = index;
+				break;
+			}
+		}
+		const auto dispatch = Ayu::Plugins::PrepareOutgoingMedia(
+			cWorkingDir(),
+			accountIndex,
+			std::move(list),
+			st::sendMediaPreviewSize,
+			_show->session().premium(),
+			crl::guard(this, [=](bool ok, Ui::PreparedList &&prepared) {
+				if (!ok) {
+					showToast(u"Ошибка плагина. Файлы не добавлены."_q);
+					return;
+				}
+				addFiles(std::move(prepared));
+			}));
+		if (dispatch == Ayu::Plugins::MediaHookDispatch::Queued) {
+			return true;
+		} else if (dispatch == Ayu::Plugins::MediaHookDispatch::Failed) {
+			showToast(u"Плагины недоступны. Файлы не добавлены."_q);
+			return false;
+		}
 	}
 	applySendImagesAsPhotosOverride(list);
 	const auto count = int(_list.files.size());

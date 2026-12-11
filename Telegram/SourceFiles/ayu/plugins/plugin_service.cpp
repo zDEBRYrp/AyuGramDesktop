@@ -1,19 +1,28 @@
 #include "ayu/plugins/plugin_service.h"
 
 #include "ayu/plugins/plugin_manager.h"
+#include "storage/storage_media_prepare.h"
+#include "ui/chat/attach/attach_prepare.h"
 
+#include <QtCore/QBuffer>
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDebug>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 #include <QtCore/QFile>
+#include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QMimeDatabase>
 #include <QtCore/QPointer>
 #include <QtCore/QMap>
 #include <QtCore/QSettings>
 #include <QtCore/QStandardPaths>
+#include <QtCore/QTemporaryFile>
 #include <QtGui/QGuiApplication>
+
+#include <memory>
+#include <vector>
 
 namespace Ayu::Plugins {
 namespace {
@@ -255,6 +264,148 @@ bool HasEnabledPlugins(const QString &workingDirectory) {
 		if (!enabled.isBool() || enabled.toBool()) return true;
 	}
 	return false;
+}
+
+MediaHookDispatch PrepareOutgoingMedia(
+		const QString &workingDirectory,
+		int account,
+		Ui::PreparedList &&list,
+		int previewWidth,
+		bool premium,
+		PreparedMediaCallback callback) {
+	if (!HasEnabledPlugins(workingDirectory)) {
+		return MediaHookDispatch::NotApplicable;
+	}
+	const auto manager = Instance();
+	if (!manager->active() || account < 0 || !callback) {
+		return MediaHookDispatch::Failed;
+	}
+	if (list.pluginMediaHooksApplied
+		|| list.error != Ui::PreparedList::Error::None
+		|| (list.files.empty() && list.filesToProcess.empty())) {
+		return MediaHookDispatch::NotApplicable;
+	}
+
+	struct Source {
+		Ui::PreparedFile *file = nullptr;
+		QString path;
+		std::shared_ptr<QTemporaryFile> temporary;
+	};
+	auto sources = std::vector<Source>();
+	sources.reserve(list.files.size() + list.filesToProcess.size());
+	const auto addSource = [&](Ui::PreparedFile &file) {
+		if (file.archive) {
+			return false;
+		}
+		auto source = Source{ .file = &file, .path = file.path };
+		if (source.path.isEmpty()) {
+			auto content = std::move(file.content);
+			if (content.isEmpty() && file.information) {
+				if (const auto image = std::get_if<Ui::PreparedFileInformation::Image>(
+						&file.information->media);
+					image && !image->animated && !image->data.isNull()) {
+					auto buffer = QBuffer(&content);
+					if (!buffer.open(QIODevice::WriteOnly)
+						|| !image->data.save(&buffer, "PNG")) {
+						return false;
+					}
+				} else {
+					return false;
+				}
+			}
+			if (content.isEmpty()) {
+				return false;
+			}
+			const auto suffix = QMimeDatabase()
+				.mimeTypeForData(content).preferredSuffix();
+			const auto extension = suffix.isEmpty()
+				? QStringLiteral("bin")
+				: suffix;
+			source.temporary = std::make_shared<QTemporaryFile>(
+				QDir::tempPath() + QStringLiteral("/ayu_plugin_XXXXXX.") + extension);
+			if (!source.temporary->open()
+				|| source.temporary->write(content) != content.size()) {
+				return false;
+			}
+			source.path = source.temporary->fileName();
+			source.temporary->close();
+		}
+		sources.push_back(std::move(source));
+		return true;
+	};
+	for (auto &file : list.files) {
+		if (!addSource(file)) return MediaHookDispatch::Failed;
+	}
+	for (auto &file : list.filesToProcess) {
+		if (!addSource(file)) return MediaHookDispatch::Failed;
+	}
+
+	auto paths = QStringList();
+	paths.reserve(int(sources.size()));
+	auto keepAlive = std::make_shared<
+		std::vector<std::shared_ptr<const QString>>>();
+	for (auto &source : sources) {
+		paths.push_back(source.path);
+		if (source.file->temporaryPath) {
+			keepAlive->push_back(source.file->temporaryPath);
+		}
+		if (source.temporary) {
+			const auto temporary = source.temporary;
+			keepAlive->push_back(std::shared_ptr<const QString>(
+				new QString(source.path), [temporary](const QString *value) {
+					delete value;
+				}));
+		}
+	}
+	if (paths.isEmpty()) {
+		return MediaHookDispatch::NotApplicable;
+	}
+	for (auto &source : sources) {
+		if (source.temporary) {
+			source.file->path = source.path;
+		}
+	}
+	const auto overrideWay = list.overrideSendImagesAsPhotos;
+	const auto accepted = manager->prepareMediaPaths(account, paths,
+		QStringLiteral("prepareSendingMedia"),
+		[callback = std::move(callback), keepAlive = std::move(keepAlive),
+			previewWidth, premium, overrideWay](QJsonObject response) mutable {
+		if (!response.value(QStringLiteral("ok")).toBool()) {
+			callback(false, Ui::PreparedList());
+			return;
+		}
+		const auto jsonPaths = response.value(QStringLiteral("result")).toObject()
+			.value(QStringLiteral("paths")).toArray();
+		if (jsonPaths.isEmpty()) {
+			callback(false, Ui::PreparedList());
+			return;
+		}
+		auto paths = QStringList();
+		for (const auto &path : jsonPaths) {
+			if (!path.isString() || path.toString().isEmpty()) {
+				callback(false, Ui::PreparedList());
+				return;
+			}
+			paths.push_back(path.toString());
+		}
+		auto prepared = Storage::PrepareMediaList(paths, previewWidth, premium);
+		if (prepared.error != Ui::PreparedList::Error::None) {
+			callback(false, Ui::PreparedList());
+			return;
+		}
+		prepared.overrideSendImagesAsPhotos = overrideWay;
+		prepared.pluginMediaHooksApplied = true;
+		if (!keepAlive->empty()) {
+			const auto lease = std::shared_ptr<const QString>(
+				keepAlive, keepAlive->front().get());
+			for (auto &file : prepared.files) file.temporaryPath = lease;
+			for (auto &file : prepared.filesToProcess) file.temporaryPath = lease;
+		}
+		callback(true, std::move(prepared));
+	});
+	return accepted
+		? MediaHookDispatch::Queued
+		: MediaHookDispatch::Failed;
 }
 
 bool HooksActive() {
