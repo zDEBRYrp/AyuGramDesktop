@@ -2183,10 +2183,16 @@ class Plugin(BasePlugin):
     def test_java_time_unit_namespace_is_available_to_plugins(self):
         path = self.plugin("android_api", '''
 from base_plugin import BasePlugin
-from java.util.concurrent import TimeUnit
+from java.util.concurrent import Executors, TimeUnit
 class Plugin(BasePlugin):
     def on_plugin_load(self):
-        self.interval_ms = TimeUnit.SECONDS.toMillis(2)
+        executor = Executors.newSingleThreadExecutor()
+        try:
+            self.interval_ms = executor.submit(
+                lambda: TimeUnit.SECONDS.toMillis(2)).get(1, TimeUnit.SECONDS)
+        finally:
+            executor.shutdown()
+            executor.awaitTermination(1, TimeUnit.SECONDS)
 ''')
         self.runtime.load(path)
         plugin = self.runtime._plugins["android_api"][0]

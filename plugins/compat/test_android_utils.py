@@ -332,6 +332,29 @@ class AndroidUtilsTests(unittest.TestCase):
         self.assertEqual(TimeUnit.valueOf("HOURS"), TimeUnit.HOURS)
         self.assertEqual(len(TimeUnit.values()), 7)
 
+    def test_java_executor_service_submits_with_context_and_terminates(self):
+        import contextvars
+        from android_telegram import _JavaExecutionException, install_modules
+        install_modules()
+        from java.util.concurrent import Executors, TimeUnit
+
+        token = contextvars.ContextVar("executor-context")
+        token.set("plugin-state")
+        executor = Executors.newSingleThreadExecutor()
+        try:
+            future = executor.submit(lambda: token.get())
+            self.assertEqual(future.get(1, TimeUnit.SECONDS), "plugin-state")
+            self.assertTrue(future.isDone())
+            failed = executor.submit(lambda: 1 / 0)
+            with self.assertRaises(_JavaExecutionException) as raised:
+                failed.get()
+            self.assertIsInstance(raised.exception.getCause(), ZeroDivisionError)
+        finally:
+            executor.shutdown()
+        self.assertTrue(executor.awaitTermination(1, TimeUnit.SECONDS))
+        self.assertTrue(executor.isShutdown())
+        self.assertTrue(executor.isTerminated())
+
     def test_java_http_stream_read_fills_mutable_buffer(self):
         from android_telegram import _DesktopHttpInputStream
         from io import BytesIO

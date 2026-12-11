@@ -8,6 +8,7 @@ import io
 import threading
 import contextvars
 import gc
+import concurrent.futures
 import math
 import random
 import time
@@ -3113,6 +3114,134 @@ for _time_unit_name, _time_unit_factor in _JavaTimeUnit._UNITS:
 		_JavaTimeUnit(_time_unit_name, _time_unit_factor))
 
 
+class _JavaCallable:
+	def call(self):
+		raise NotImplementedError
+
+
+class _JavaExecutionException(Exception):
+	def __init__(self, cause):
+		super().__init__(str(cause))
+		self._cause = cause
+
+	def getCause(self):
+		return self._cause
+
+
+class _JavaFuture:
+	def __init__(self, future):
+		self._future = future
+
+	def cancel(self, mayInterruptIfRunning=False):
+		return self._future.cancel()
+
+	def isCancelled(self):
+		return self._future.cancelled()
+
+	def isDone(self):
+		return self._future.done()
+
+	def get(self, timeout=None, unit=None):
+		if timeout is not None:
+			if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+				raise TypeError("Future timeout must be numeric")
+			if unit is not None and not isinstance(unit, _JavaTimeUnit):
+				raise TypeError("Future timeout unit must be a TimeUnit")
+			timeout = (timeout / 1000 if unit is None
+				else timeout * unit._nanos_per_unit / 1_000_000_000)
+		try:
+			return self._future.result(timeout)
+		except concurrent.futures.CancelledError:
+			raise RuntimeError("Future was cancelled") from None
+		except concurrent.futures.TimeoutError:
+			raise TimeoutError("Future timed out") from None
+		except BaseException as error:
+			raise _JavaExecutionException(error) from error
+
+
+class _JavaExecutorService:
+	def __init__(self, max_workers, thread_name_prefix="plugin-executor"):
+		self._executor = concurrent.futures.ThreadPoolExecutor(
+			max_workers=max_workers, thread_name_prefix=thread_name_prefix)
+		self._shutdown = False
+
+	@staticmethod
+	def _invoke(task):
+		call = getattr(task, "call", None)
+		if callable(call):
+			return call()
+		run = getattr(task, "run", None)
+		if callable(run):
+			return run()
+		if callable(task):
+			return task()
+		raise TypeError("executor task must be callable, Runnable, or Callable")
+
+	def submit(self, task, *args):
+		if self._shutdown:
+			raise RuntimeError("Executor has been shut down")
+		if args:
+			callback = getattr(task, "call", None) or getattr(task, "run", None)
+			if not callable(callback):
+				if not callable(task):
+					raise TypeError("executor task must be callable")
+				callback = task
+			task = lambda: callback(*args)
+		context = contextvars.copy_context()
+		return _JavaFuture(self._executor.submit(
+			lambda: context.run(self._invoke, task)))
+
+	def execute(self, task):
+		self.submit(task)
+		return None
+
+	def shutdown(self):
+		if not self._shutdown:
+			self._shutdown = True
+			self._executor.shutdown(wait=False)
+
+	def shutdownNow(self):
+		self._shutdown = True
+		self._executor.shutdown(wait=False, cancel_futures=True)
+		return []
+
+	def isShutdown(self):
+		return self._shutdown
+
+	def isTerminated(self):
+		return (self._shutdown and all(not thread.is_alive()
+			for thread in self._executor._threads))
+
+	def awaitTermination(self, timeout, unit):
+		if not self._shutdown:
+			return False
+		if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+			raise TypeError("termination timeout must be numeric")
+		if not isinstance(unit, _JavaTimeUnit):
+			raise TypeError("termination timeout unit must be a TimeUnit")
+		seconds = max(0, timeout) * unit._nanos_per_unit / 1_000_000_000
+		deadline = time.monotonic() + seconds
+		for thread in tuple(self._executor._threads):
+			thread.join(max(0, deadline - time.monotonic()))
+		return self.isTerminated()
+
+
+class _JavaExecutors:
+	@staticmethod
+	def newSingleThreadExecutor():
+		return _JavaExecutorService(1)
+
+	@staticmethod
+	def newFixedThreadPool(count):
+		if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+			raise ValueError("thread pool size must be a positive integer")
+		return _JavaExecutorService(count)
+
+	@staticmethod
+	def newCachedThreadPool():
+		return _JavaExecutorService(min(32, (os.cpu_count() or 1) + 4))
+
+
 class _UtilitiesCallback:
 	def run(self, value):
 		raise NotImplementedError
@@ -4073,6 +4202,10 @@ def install_modules():
 	java_util_concurrent = package("java.util.concurrent")
 	java_util.concurrent = java_util_concurrent
 	java_util_concurrent.TimeUnit = _JavaTimeUnit
+	java_util_concurrent.Callable = _JavaCallable
+	java_util_concurrent.Future = _JavaFuture
+	java_util_concurrent.ExecutorService = _JavaExecutorService
+	java_util_concurrent.Executors = _JavaExecutors
 	java_util.ArrayList = _MutableVector
 	java_util.List = _MutableVector
 	java_util.Collection = _MutableVector
