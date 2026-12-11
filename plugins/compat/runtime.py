@@ -397,7 +397,15 @@ class PluginRuntime:
 					and source_digest != inspection.sha256:
                 raise ValueError("Plugin changed during loading")
             try:
-                exec(compile(source, str(plugin_source), "exec"), module.__dict__)
+                if plugin_source.suffix.lower() == ".pyc":
+                    from importlib.machinery import SourcelessFileLoader
+                    code = SourcelessFileLoader(
+                        module_name, str(plugin_source)).get_code(module_name)
+                    if code is None:
+                        raise ValueError("Elyx bytecode did not produce a code object")
+                    exec(code, module.__dict__)
+                else:
+                    exec(compile(source, str(plugin_source), "exec"), module.__dict__)
             except ModuleNotFoundError as error:
                 if error.name and any(error.name == root
                         or error.name.startswith(root + ".")

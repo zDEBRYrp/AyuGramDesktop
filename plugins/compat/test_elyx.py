@@ -1,4 +1,5 @@
 import json
+import py_compile
 import tempfile
 import unittest
 import zipfile
@@ -81,6 +82,44 @@ class Probe(BasePlugin):
             extracted = runtime._extracts["elyx_probe"]
             runtime.unload("elyx_probe")
             self.assertFalse(extracted.exists())
+        finally:
+            runtime.close()
+
+    def test_compiled_pyc_archive_runs_with_metadata_from_metainfo(self):
+        source = self.root / "compiled_source.py"
+        source.write_text('''
+from base_plugin import BasePlugin, HookResult, HookStrategy
+from .helper import SUFFIX
+__id__ = "elyx_probe"
+__name__ = "Elyx Probe"
+class Probe(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        params.message += SUFFIX
+        return HookResult(strategy=HookStrategy.MODIFY, params=params)
+''', encoding="utf-8")
+        helper = self.root / "helper.py"
+        helper.write_text('SUFFIX = " compiled"\n', encoding="utf-8")
+        bytecode = self.root / "main.pyc"
+        helper_bytecode = self.root / "helper.pyc"
+        py_compile.compile(str(source), cfile=str(bytecode), doraise=True)
+        py_compile.compile(str(helper), cfile=str(helper_bytecode), doraise=True)
+        self.archive = self.root / "compiled.eaf"
+        with zipfile.ZipFile(self.archive, "w", zipfile.ZIP_DEFLATED) as output:
+            output.writestr("refmap.yml", json.dumps({
+                "metainfo": "metainfo.yml", "main": "src/main.pyc"}))
+            output.writestr("metainfo.yml", json.dumps({
+                "id": "elyx_probe", "name": "Compiled Probe"}))
+            output.write(bytecode, "src/main.pyc")
+            output.write(helper_bytecode, "src/helper.pyc")
+        inspection = inspect_source(self.archive)
+        self.assertEqual(inspection.main_file, "src/main.pyc")
+        self.assertIn("base_plugin", inspection.imports)
+        runtime = PluginRuntime()
+        try:
+            runtime.load(self.archive)
+            self.assertEqual(runtime.send_message(0, "hello")["message"],
+                "hello compiled")
         finally:
             runtime.close()
 

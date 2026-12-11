@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import ast
+import dis
 import hashlib
 import io
 import json
+import importlib.util
+import marshal
 import tokenize
+import types
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -160,6 +164,25 @@ def _yaml_scalar(value: str):
 		return value.split(" #", 1)[0].strip()
 
 
+def _pyc_code(raw: bytes, filename: str):
+	if len(raw) < 16 or raw[:4] != importlib.util.MAGIC_NUMBER:
+		actual = raw[:4].hex() if len(raw) >= 4 else "truncated"
+		expected = importlib.util.MAGIC_NUMBER.hex()
+		raise ValueError(
+			f"Elyx bytecode is incompatible with this Python runtime "
+			f"({actual}; expected {expected}): {filename}")
+	flags = int.from_bytes(raw[4:8], "little")
+	if flags & ~0b11:
+		raise ValueError(f"Invalid Elyx bytecode header flags: {filename}")
+	try:
+		code = marshal.loads(raw[16:])
+	except (EOFError, ValueError, TypeError, RecursionError) as error:
+		raise ValueError(f"Invalid Elyx bytecode: {filename}: {error}") from error
+	if not isinstance(code, types.CodeType):
+		raise ValueError(f"Elyx bytecode does not contain a module: {filename}")
+	return code
+
+
 def inspect_elyx(path: Path) -> Inspection:
 	"""Read Elyx metadata and main-module imports without running plugin code."""
 	path = Path(path)
@@ -208,7 +231,11 @@ def inspect_elyx(path: Path) -> Inspection:
 			main_file = refmap.get("main", "main.py")
 			main_file = _safe_member(main_file) if isinstance(main_file, str) else "main.py"
 			if main_file not in members or members[main_file].is_dir():
-				raise ValueError(f"Elyx main file not found: {main_file}")
+				compiled = main_file[:-3] + ".pyc" if main_file.endswith(".py") else ""
+				if compiled and compiled in members and not members[compiled].is_dir():
+					main_file = compiled
+				else:
+					raise ValueError(f"Elyx main file not found: {main_file}")
 			if members[main_file].file_size > MAX_SOURCE_BYTES:
 				raise ValueError("Elyx main module exceeds 64 MiB")
 			main_source = archive.read(members[main_file])
@@ -222,16 +249,27 @@ def inspect_elyx(path: Path) -> Inspection:
 			canonical[name] = value
 	if "min_version" in canonical and "app_version" not in canonical:
 		canonical["app_version"] = ">=" + str(canonical["min_version"])
-	try:
-		tree = ast.parse(main_source.decode("utf-8-sig"), filename=f"{path}!/{main_file}")
-	except (UnicodeError, SyntaxError) as error:
-		raise ValueError(f"Invalid Elyx main module: {error}") from error
 	imports = set()
-	for node in ast.walk(tree):
-		if isinstance(node, ast.Import):
-			imports.update(alias.name for alias in node.names)
-		elif isinstance(node, ast.ImportFrom) and node.module:
-			imports.add(node.module)
+	if main_file.endswith(".pyc"):
+		code = _pyc_code(main_source, f"{path}!/{main_file}")
+		pending = [code]
+		while pending:
+			current = pending.pop()
+			for instruction in dis.get_instructions(current):
+				if instruction.opname == "IMPORT_NAME":
+					imports.add(str(instruction.argval))
+			pending.extend(value for value in current.co_consts
+				if isinstance(value, types.CodeType))
+	else:
+		try:
+			tree = ast.parse(main_source.decode("utf-8-sig"), filename=f"{path}!/{main_file}")
+		except (UnicodeError, SyntaxError) as error:
+			raise ValueError(f"Invalid Elyx main module: {error}") from error
+		for node in ast.walk(tree):
+			if isinstance(node, ast.Import):
+				imports.update(alias.name for alias in node.names)
+			elif isinstance(node, ast.ImportFrom) and node.module:
+				imports.add(node.module)
 	warnings = []
 	if not canonical.get("id"):
 		warnings.append("Plugin ID is missing")
