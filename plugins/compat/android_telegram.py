@@ -505,6 +505,18 @@ class ConnectionsManager:
 	def getConnectionState(self):
 		return self._states.get(self.account, self.ConnectionStateWaitingForNetwork)
 
+	def sendRequest(self, request, delegate, flags=0):
+		if isinstance(flags, bool) or not isinstance(flags, int):
+			raise TypeError("ConnectionsManager.sendRequest flags must be an integer")
+		if flags != 0:
+			raise NotImplementedError(
+				"ConnectionsManager.sendRequest only supports default request flags")
+		from client_utils import send_request
+		callback = getattr(delegate, "run", None)
+		if not callable(callback):
+			callback = delegate
+		return send_request(request, callback, account=self.account)
+
 
 for _notification_name, _notification_id in NotificationCenter._notification_ids.items():
 	setattr(NotificationCenter, _notification_name, _notification_id)
@@ -566,6 +578,9 @@ class AccountInstance:
 
 	def getUserConfig(self):
 		return UserConfig.getInstance(self.account)
+
+	def getConnectionsManager(self):
+		return ConnectionsManager.getInstance(self.account)
 
 	def getNotificationCenter(self):
 		return NotificationCenter.getInstance(self.account)

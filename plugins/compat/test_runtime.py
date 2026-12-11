@@ -249,6 +249,47 @@ class Plugin(BasePlugin):
         plugin = self.runtime._plugins["connection_state_notification"][0]
         self.assertEqual(plugin.get_setting("event"), [137, 4, [], 3])
 
+    def test_connections_manager_direct_send_request_uses_desktop_bridge(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("connection_manager_request", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import get_account_instance, get_connections_manager
+from org.telegram.tgnet import RequestDelegate, TLRPC
+class Delegate(RequestDelegate):
+    def __init__(self, plugin): self.plugin = plugin
+    def run(self, response, error):
+        self.plugin.set_setting("result", [
+            getattr(getattr(response, "full_chat", None), "participants_count", None),
+            getattr(error, "text", None)])
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        manager = get_connections_manager()
+        request = TLRPC.TL_messages_getFullChat()
+        request.chat_id = 77
+        self.set_setting("account", manager.account)
+        self.set_setting("same_manager", manager is
+            get_account_instance().getConnectionsManager())
+        self.set_setting("request_id", manager.sendRequest(request, Delegate(self)))
+        return HookResult()
+''')
+        self.runtime.set_selected_account(1)
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(3, "trigger")
+        self.assertEqual(len(effects), 1)
+        self.assertEqual({key: value for key, value in effects[0].items()
+            if key != "request_id"}, {"type": "rpc_request", "account": 3,
+            "method": "messages.getFullChat", "params": {"chat_id": 77}})
+        plugin = self.runtime._plugins["connection_manager_request"][0]
+        self.assertEqual(plugin.get_setting("account"), 3)
+        self.assertTrue(plugin.get_setting("same_manager"))
+        dispatch(self.runtime, {"op": "request_result",
+            "request_id": effects[0]["request_id"],
+            "response": {"full_chat": {"participants_count": 19}}})
+        self.assertEqual(plugin.get_setting("result"), [19, None])
+
     def test_upstream_sdk_import_surface_and_account_queue(self):
         path = self.plugin("portable_sdk", '''
 from base_plugin import (BasePlugin, HookResult, HookStrategy, MenuItemData,

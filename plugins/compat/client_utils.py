@@ -656,6 +656,9 @@ class AccountClient:
 	def get_messages_controller(self):
 		return get_messages_controller(self.account)
 
+	def get_connections_manager(self):
+		return get_connections_manager(self.account)
+
 	def get_user_config(self):
 		return get_user_config(self.account)
 
@@ -711,6 +714,17 @@ def get_messages_controller(account=None):
 		raise ValueError("MessagesController account does not match the current plugin callback")
 	from android_telegram import MessagesController
 	return MessagesController.getInstance(account)
+
+
+def get_connections_manager(account=None):
+	if account is None:
+		account = get_hook_account()
+	if account is None:
+		account = get_selected_account()
+	if isinstance(account, bool) or not isinstance(account, int) or account < 0:
+		raise ValueError("ConnectionsManager account must be non-negative")
+	from android_telegram import ConnectionsManager
+	return ConnectionsManager.getInstance(account)
 
 
 def get_account_instance(account=None):
@@ -1012,7 +1026,7 @@ def __getattr__(name):
 		raise AttributeError(name)
 	if name in {"send_request", "get_last_fragment",
 		"get_messages_controller", "get_contacts_controller", "get_media_data_controller",
-		"get_connections_manager", "get_location_controller", "get_notifications_controller",
+		"get_location_controller", "get_notifications_controller",
 		"get_messages_storage", "get_send_messages_helper", "get_file_loader", "get_secret_chat_helper",
 		"get_download_controller", "get_notifications_settings", "get_media_controller"}:
 		return _unsupported(name)
