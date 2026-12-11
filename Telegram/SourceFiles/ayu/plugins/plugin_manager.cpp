@@ -1,5 +1,6 @@
 #include "ayu/plugins/plugin_manager.h"
 
+#include <QtCore/QJsonArray>
 #include <QtCore/QFileInfo>
 
 #include <utility>
@@ -11,6 +12,14 @@ Manager::Manager(QObject *parent) : QObject(parent) {
 
 bool Manager::active() const {
 	return _worker.active();
+}
+
+bool Manager::mayHaveHook(const QString &kind, const QString &eventName) const {
+	return !_knownUnobservedEvents.contains(kind + QLatin1Char('\n') + eventName);
+}
+
+void Manager::invalidateHookCache() {
+	_knownUnobservedEvents.clear();
 }
 
 bool Manager::start(const QString &python, const QString &workerScript, const QString &registryPath) {
@@ -25,15 +34,36 @@ bool Manager::inspect(const QString &filePath, Callback callback) {
 }
 
 bool Manager::registerPlugin(const QString &filePath, Callback callback) {
-	return _worker.request({{"op", "register"}, {"path", filePath}}, std::move(callback));
+	invalidateHookCache();
+	return _worker.request({{"op", "register"}, {"path", filePath}},
+		[this, callback = std::move(callback)](QJsonObject response) mutable {
+			if (response.value(QStringLiteral("ok")).toBool()) {
+				invalidateHookCache();
+			}
+			callback(std::move(response));
+		});
 }
 
 bool Manager::enable(const QString &id, Callback callback) {
-	return _worker.request({{"op", "enable"}, {"id", id}}, std::move(callback), 20000);
+	invalidateHookCache();
+	return _worker.request({{"op", "enable"}, {"id", id}},
+		[this, callback = std::move(callback)](QJsonObject response) mutable {
+			if (response.value(QStringLiteral("ok")).toBool()) {
+				invalidateHookCache();
+			}
+			callback(std::move(response));
+		}, 20000);
 }
 
 bool Manager::disable(const QString &id, Callback callback) {
-	return _worker.request({{"op", "disable"}, {"id", id}}, std::move(callback));
+	invalidateHookCache();
+	return _worker.request({{"op", "disable"}, {"id", id}},
+		[this, callback = std::move(callback)](QJsonObject response) mutable {
+			if (response.value(QStringLiteral("ok")).toBool()) {
+				invalidateHookCache();
+			}
+			callback(std::move(response));
+		});
 }
 
 bool Manager::list(Callback callback) {
@@ -41,7 +71,14 @@ bool Manager::list(Callback callback) {
 }
 
 bool Manager::restore(Callback callback) {
-	return _worker.request({{"op", "restore"}}, std::move(callback), 30000);
+	invalidateHookCache();
+	return _worker.request({{"op", "restore"}},
+		[this, callback = std::move(callback)](QJsonObject response) mutable {
+			if (response.value(QStringLiteral("ok")).toBool()) {
+				invalidateHookCache();
+			}
+			callback(std::move(response));
+		}, 30000);
 }
 
 bool Manager::settings(const QString &id, Callback callback) {
@@ -50,20 +87,31 @@ bool Manager::settings(const QString &id, Callback callback) {
 
 bool Manager::setSetting(const QString &id, const QString &key, QJsonValue value, Callback callback) {
 	return _worker.request({{"op", "save_setting"}, {"id", id}, {"key", key},
-		{"value", std::move(value)}}, std::move(callback));
+		{"value", std::move(value)}},
+		[this, callback = std::move(callback)](QJsonObject response) mutable {
+			invalidateHookCache();
+			callback(std::move(response));
+		});
 }
 
 bool Manager::invokeSettingAction(const QString &id, int rowIndex, Callback callback) {
 	if (rowIndex < 0) return false;
 	return _worker.request({{"op", "invoke_setting_action"}, {"id", id},
-		{"row_index", rowIndex}}, std::move(callback), 5000);
+		{"row_index", rowIndex}},
+		[this, callback = std::move(callback)](QJsonObject response) mutable {
+			invalidateHookCache();
+			callback(std::move(response));
+		}, 5000);
 }
 
 bool Manager::sendMessage(int account, QJsonObject peerContext,
 		const QString &text, Callback callback) {
 	return _worker.request({{"op", "send_message"}, {"account", account},
 		{"message", text}, {"peer_context", std::move(peerContext)}},
-		std::move(callback), 1000);
+		[this, callback = std::move(callback)](QJsonObject response) mutable {
+			invalidateHookCache();
+			callback(std::move(response));
+		}, 1000);
 }
 
 bool Manager::menuItems(const QString &menuType, Callback callback,
@@ -79,7 +127,11 @@ bool Manager::invokeMenuItem(const QString &pluginId, const QString &itemId,
 		QJsonObject context, bool longPress, Callback callback) {
 	return _worker.request({{"op", "invoke_menu_item"}, {"plugin_id", pluginId},
 		{"item_id", itemId}, {"context", std::move(context)},
-		{"long_press", longPress}}, std::move(callback), 5000);
+		{"long_press", longPress}},
+		[this, callback = std::move(callback)](QJsonObject response) mutable {
+			invalidateHookCache();
+			callback(std::move(response));
+		}, 5000);
 }
 
 bool Manager::pluginHook(const QString &kind, const QString &eventName, int account,
@@ -90,18 +142,40 @@ bool Manager::pluginHook(const QString &kind, const QString &eventName, int acco
 		&& kind != QStringLiteral("updates")) {
 		return false;
 	}
+	const auto updateHook = kind == QStringLiteral("update")
+		|| kind == QStringLiteral("updates");
+	const auto cacheKey = kind + QLatin1Char('\n') + eventName;
 	return _worker.request({{"op", "plugin_hook"}, {"kind", kind},
 		{"event_name", eventName}, {"account", account},
 		{"payload", std::move(payload)}, {"error", std::move(error)}},
-		std::move(callback), 5000);
+		[this, updateHook, cacheKey, callback = std::move(callback)](
+				QJsonObject response) mutable {
+		if (updateHook && response.value(QStringLiteral("ok")).toBool()) {
+			const auto plugins = response.value(QStringLiteral("result"))
+				.toObject().value(QStringLiteral("plugins")).toArray();
+			if (plugins.isEmpty()) {
+				_knownUnobservedEvents.insert(cacheKey);
+			} else {
+				invalidateHookCache();
+				_knownUnobservedEvents.remove(cacheKey);
+			}
+		} else if (!updateHook) {
+			invalidateHookCache();
+		}
+		callback(std::move(response));
+	}, 5000);
 }
 
 bool Manager::appEvent(const QString &event, Callback callback) {
 	return _worker.request({{"op", "app_event"}, {"event", event}},
-		std::move(callback), 5000);
+		[this, callback = std::move(callback)](QJsonObject response) mutable {
+			invalidateHookCache();
+			callback(std::move(response));
+		}, 5000);
 }
 
 void Manager::stop() {
+	invalidateHookCache();
 	_worker.stop();
 }
 

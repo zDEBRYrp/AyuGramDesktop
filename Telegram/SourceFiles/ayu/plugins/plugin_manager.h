@@ -3,6 +3,7 @@
 #include "ayu/plugins/plugin_worker.h"
 
 #include <QtCore/QJsonValue>
+#include <QtCore/QSet>
 
 namespace Ayu::Plugins {
 
@@ -14,6 +15,8 @@ public:
 
 	bool start(const QString &python, const QString &workerScript, const QString &registryPath);
 	[[nodiscard]] bool active() const;
+	[[nodiscard]] bool mayHaveHook(const QString &kind,
+		const QString &eventName) const;
 	bool inspect(const QString &filePath, Callback callback);
 	bool registerPlugin(const QString &filePath, Callback callback);
 	bool enable(const QString &id, Callback callback);
@@ -35,7 +38,10 @@ public:
 	void stop();
 
 private:
+	void invalidateHookCache();
+
 	Worker _worker;
+	QSet<QString> _knownUnobservedEvents;
 };
 
 } // namespace Ayu::Plugins

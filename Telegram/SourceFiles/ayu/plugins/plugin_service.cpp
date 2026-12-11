@@ -113,6 +113,10 @@ bool HooksActive() {
 	return Instance()->active();
 }
 
+bool HookMayExist(const QString &kind, const QString &eventName) {
+	return Instance()->mayHaveHook(kind, eventName);
+}
+
 void DispatchHook(
 		const QString &kind,
 		int account,

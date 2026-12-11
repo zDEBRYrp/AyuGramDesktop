@@ -173,6 +173,8 @@ endif()
 set(ayugram_files
         ayu/plugins/plugin_service.cpp
         ayu/plugins/plugin_service.h
+        ayu/plugins/plugin_event_names.cpp
+        ayu/plugins/plugin_event_names.h
         ayu/plugins/plugin_dialog.cpp
         ayu/plugins/plugin_dialog.h
         ayu/plugins/plugin_manager.cpp

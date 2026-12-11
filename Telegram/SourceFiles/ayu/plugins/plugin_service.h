@@ -16,6 +16,8 @@ void RestoreAtStartup(const QString &workingDirectory);
 // registry data is treated as enabled to avoid silently bypassing plugins.
 bool HasEnabledPlugins(const QString &workingDirectory);
 [[nodiscard]] bool HooksActive();
+[[nodiscard]] bool HookMayExist(const QString &kind,
+	const QString &eventName);
 // Deliver observational update hooks without blocking Telegram's update loop.
 void DispatchHook(const QString &kind, int account, QString eventName,
 	QJsonValue payload);
