@@ -157,7 +157,11 @@ class Plugin(BasePlugin):
     def test_java_class_array_and_reflection_import_pattern(self):
         plugin = self._plugin('''
 from base_plugin import BasePlugin
+from base_plugin import MethodHook, HookResult, HookStrategy
 from hook_utils import find_class, jarray
+from android_utils import run_on_ui_thread, log
+from ui.bulletin import BulletinHelper
+from ui.settings import Header, Switch, Input, Divider
 from java import jclass
 from java.lang import Boolean, Integer, Long
 from java.util import ArrayList, Arrays, Locale
