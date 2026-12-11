@@ -805,6 +805,28 @@ class Plugin(BasePlugin):
         self.assertEqual(plugin.get_setting("java_sdk_imports"), [
             True, True, [0, 127, -128], "_JavaArray", True, [0, 0, 0]])
 
+    def test_chaquopy_dynamic_proxy_import_paths(self):
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from java.chaquopy import dynamic_proxy
+from java.chaquopy.dynamic_proxy import dynamic_proxy as module_dynamic_proxy
+class Callback:
+    def ready(self): raise NotImplementedError
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        Proxy = dynamic_proxy(Callback)
+        ModuleProxy = module_dynamic_proxy(Callback)
+        class Listener(Proxy):
+            def ready(self): return "ready"
+        class ModuleListener(ModuleProxy):
+            def ready(self): return "module-ready"
+        self.set_setting("chaquopy_proxy_imports", [
+            Listener().ready(), ModuleListener().ready(),
+        ])
+''')
+        self.assertEqual(plugin.get_setting("chaquopy_proxy_imports"), [
+            "ready", "module-ready"])
+
     def test_tgnet_base_types_and_request_delegate_imports(self):
         plugin = self._plugin('''
 from base_plugin import BasePlugin

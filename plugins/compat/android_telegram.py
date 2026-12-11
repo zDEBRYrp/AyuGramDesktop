@@ -3015,6 +3015,13 @@ def install_modules():
 	java.dynamic_proxy = dynamic_proxy
 	java.jarray = jarray
 	java.jbyte = _JavaByte
+	chaquopy = package("java.chaquopy")
+	chaquopy.dynamic_proxy = dynamic_proxy
+	chaquopy_dynamic_proxy = types.ModuleType(
+		"java.chaquopy.dynamic_proxy")
+	chaquopy_dynamic_proxy.dynamic_proxy = dynamic_proxy
+	sys.modules[chaquopy_dynamic_proxy.__name__] = chaquopy_dynamic_proxy
+	java.chaquopy = chaquopy
 	java_io = package("java.io")
 	java.io = java_io
 	java_io.FileOutputStream = _DesktopFileOutputStream
@@ -3030,4 +3037,5 @@ def install_modules():
 	return ("org", "org.telegram", "org.telegram.messenger", "org.telegram.tgnet",
 		"org.telegram.ui", "org.telegram.ui.ActionBar", "java", "java.lang",
 		"java.util", "java.io",
+		"java.chaquopy", "java.chaquopy.dynamic_proxy",
 		"android", "android.graphics", "android.media")
