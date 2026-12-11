@@ -23,7 +23,7 @@ def find_class(name):
             continue
         if isinstance(value, type):
             from android_telegram import _JavaClassAdapter
-            return _JavaClassAdapter(value)
+            return _JavaClassAdapter(value, name)
         return value
     return None
 
@@ -52,12 +52,41 @@ def java_class(clazz):
         "void": (type(None), "void"),
     }
     if isinstance(clazz, str):
+        if clazz.endswith("[]") or clazz.startswith("["):
+            if clazz.endswith("[]"):
+                component_name = clazz[:-2]
+            else:
+                component_descriptor = clazz[1:]
+                descriptor_primitives = {
+                    "Z": "boolean", "B": "byte", "C": "char", "S": "short",
+                    "I": "int", "J": "long", "F": "float", "D": "double",
+                }
+                if component_descriptor.startswith("L") and component_descriptor.endswith(";"):
+                    component_name = component_descriptor[1:-1]
+                else:
+                    component_name = descriptor_primitives.get(component_descriptor,
+                        component_descriptor)
+            component = java_class(component_name)
+            if component is None or component.getName() == "void":
+                return None
+            from android_telegram import _JavaArray
+            primitive_descriptors = {
+                "boolean": "Z", "byte": "B", "char": "C", "short": "S",
+                "int": "I", "long": "J", "float": "F", "double": "D",
+            }
+            component_name = component.getName()
+            resolved_name = component.getName()
+            name = ("[" + resolved_name if resolved_name.startswith("[") else
+                "[" + primitive_descriptors[resolved_name]
+                if resolved_name in primitive_descriptors else
+                "[L" + resolved_name + ";")
+            return _JavaClassReflection(_JavaArray, name, component)
         primitive = primitives.get(clazz)
         if primitive is not None:
             return _JavaClassReflection(*primitive)
         clazz = find_class(clazz)
     if isinstance(clazz, _JavaClassAdapter):
-        clazz = clazz._target
+        return _JavaClassReflection(clazz._target, clazz._name)
     elif not isinstance(clazz, type) and hasattr(clazz, "getClass"):
         try:
             result = clazz.getClass()

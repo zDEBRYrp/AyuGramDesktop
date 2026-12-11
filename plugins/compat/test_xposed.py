@@ -361,7 +361,7 @@ class Plugin(BasePlugin):
     def test_java_class_resolves_sdk_class_inputs(self):
         plugin = self._plugin('''
 from base_plugin import BasePlugin
-from hook_utils import java_class
+from hook_utils import java_class, jarray
 from java import jclass
 from java.lang import StringBuilder
 class Parent: pass
@@ -372,6 +372,10 @@ class Plugin(BasePlugin):
         primitive = java_class("int")
         parent = java_class(Parent)
         child = java_class(Child)
+        primitive_array = java_class("int[]")
+        primitive_array_descriptor = java_class("[I")
+        nested_array = java_class("int[][]")
+        object_array = java_class("java.lang.String[]")
         builder = StringBuilder()
         self.set_setting("class_lookup", [
             string_builder.getName(), string_builder.isInstance(builder),
@@ -379,14 +383,21 @@ class Plugin(BasePlugin):
             java_class(builder.getClass()).getName(),
             primitive.getName(), primitive.isPrimitive(),
             parent.isAssignableFrom(child), child.getSuperclass().getName(),
+            primitive_array.getName(), primitive_array.isArray(),
+            primitive_array.getComponentType().getName(),
+            primitive_array.isInstance(jarray(primitive_array.getComponentType())([1, 2])),
+            primitive_array_descriptor.getName(), nested_array.getName(),
+            nested_array.getComponentType().getName(),
+            object_array.getName(), object_array.getComponentType().getName(),
             java_class("android.missing.Type") is None,
         ])
 ''')
         self.assertEqual(plugin.get_setting("class_lookup"), [
-            "android_telegram._JavaStringBuilder", True,
-            "android_telegram._JavaStringBuilder",
-            "android_telegram._JavaStringBuilder", "int", True,
-            True, "Xposed Test.Parent", True])
+            "java.lang.StringBuilder", True,
+            "java.lang.StringBuilder", "java.lang.StringBuilder", "int", True,
+            True, "Xposed Test.Parent", "[I", True, "int", True,
+            "[I", "[[I", "[I",
+            "[Ljava.lang.String;", "java.lang.String", True])
 
 
 if __name__ == "__main__":

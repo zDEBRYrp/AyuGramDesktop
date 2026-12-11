@@ -6,6 +6,8 @@ from types import SimpleNamespace
 
 from client_utils import get_peer_context, get_selected_account
 
+_java_class_names = {}
+
 
 class NotificationCenterDelegate:
 	"""Python callback base matching Telegram's notification delegate."""
@@ -651,19 +653,28 @@ class _JavaLocale:
 
 
 class _JavaClassReflection:
-	def __init__(self, target, name=None):
+	def __init__(self, target, name=None, component_type=None):
 		self.target = target
 		self._name = name
+		self._component_type = component_type
 
 	def getName(self):
 		if self._name is not None:
 			return self._name
+		if self.target in _java_class_names:
+			return _java_class_names[self.target]
 		return getattr(self.target, "__module__", "") + "." + getattr(
 			self.target, "__name__", type(self.target).__name__)
 
 	def isPrimitive(self):
 		return self._name in {"boolean", "byte", "char", "short", "int",
 			"long", "float", "double", "void"}
+
+	def isArray(self):
+		return self._component_type is not None
+
+	def getComponentType(self):
+		return self._component_type
 
 	def isInstance(self, value):
 		return isinstance(value, self.target)
@@ -741,8 +752,11 @@ class _JavaStringBuilder(_JavaObject):
 
 class _JavaClassAdapter:
 	"""Java class-like access restricted to classes backed by desktop shims."""
-	def __init__(self, target):
+	def __init__(self, target, name=None):
 		self._target = target
+		self._name = name
+		if name is not None:
+			_java_class_names.setdefault(target, name)
 
 	def __call__(self, *args, **kwargs):
 		return self._target(*args, **kwargs)
@@ -751,7 +765,7 @@ class _JavaClassAdapter:
 		return getattr(self._target, name)
 
 	def getClass(self):
-		return _JavaClassReflection(self._target)
+		return _JavaClassReflection(self._target, self._name)
 
 	def getName(self):
 		return self.getClass().getName()
