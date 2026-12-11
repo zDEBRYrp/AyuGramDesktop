@@ -727,6 +727,11 @@ def get_connections_manager(account=None):
 	return ConnectionsManager.getInstance(account)
 
 
+def get_last_fragment():
+	from android_telegram import DesktopFragment
+	return DesktopFragment.getInstance(get_selected_account())
+
+
 def get_account_instance(account=None):
 	if account is None:
 		account = get_hook_account()
@@ -1024,7 +1029,7 @@ def _unsupported(name):
 def __getattr__(name):
 	if name.startswith("__"):
 		raise AttributeError(name)
-	if name in {"send_request", "get_last_fragment",
+	if name in {"send_request",
 		"get_messages_controller", "get_contacts_controller", "get_media_data_controller",
 		"get_location_controller", "get_notifications_controller",
 		"get_messages_storage", "get_send_messages_helper", "get_file_loader", "get_secret_chat_helper",

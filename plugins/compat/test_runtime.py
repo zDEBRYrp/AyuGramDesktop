@@ -366,6 +366,45 @@ class Plugin(BasePlugin):
             "request_method": "channels.getFullChannel",
         })
 
+    def test_last_fragment_exposes_read_only_desktop_peer_context(self):
+        path = self.plugin("last_fragment", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import get_last_fragment
+from org.telegram.ui import LaunchActivity
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        fragment = get_last_fragment()
+        chat = fragment.getCurrentChat()
+        self.set_setting("observed", {
+            "same_fragment": fragment is LaunchActivity.getSafeLastFragment(),
+            "account": fragment.account,
+            "dialog_id": fragment.getDialogId(),
+            "topic_id": fragment.getTopicId(),
+            "chat_title": getattr(chat, "title", None),
+            "parent_activity": fragment.getParentActivity(),
+            "controller_account": fragment.getMessagesController().account,
+            "connection_account": fragment.getConnectionsManager().account,
+            "user_id": fragment.getUserConfig().getClientUserId(),
+        })
+        return HookResult()
+''')
+        self.runtime.set_selected_account(4)
+        self.runtime.load(path)
+        self.runtime.send_message(4, "trigger", {
+            "dialog_id": -77, "topic_id": 9,
+            "self_user_id": 501,
+            "chat": {"id": 77, "title": "Example", "is_channel": True,
+                "access_hash": 456, "megagroup": True},
+        })
+        self.assertEqual(self.runtime._plugins["last_fragment"][0]
+            .get_setting("observed"), {
+                "same_fragment": True, "account": 4, "dialog_id": -77,
+                "topic_id": 9, "chat_title": "Example",
+                "parent_activity": None, "controller_account": 4,
+                "connection_account": 4, "user_id": 501,
+            })
+
     def test_chat_member_count_plugin_request_callback_round_trip(self):
         from desktop_effects import collect_effects
         from worker import dispatch

@@ -682,6 +682,64 @@ class MessagesController:
 		return InputChannel(channel_id, getattr(chat, "access_hash", 0))
 
 
+class DesktopFragment:
+	"""Read-only fragment context for the open desktop peer."""
+	_instances = {}
+
+	def __init__(self, account):
+		self.account = account
+
+	@classmethod
+	def getInstance(cls, account):
+		return cls._instances.setdefault(account, cls(account))
+
+	def getDialogId(self):
+		value = get_peer_context().get("dialog_id", 0)
+		return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+	def getTopicId(self):
+		context = get_peer_context()
+		value = context.get("topic_id", context.get("thread_id", 0))
+		return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+	def getCurrentChat(self):
+		chat = get_peer_context().get("chat")
+		return SimpleNamespace(**chat) if isinstance(chat, dict) else None
+
+	def getCurrentEncryptedChat(self):
+		chat = get_peer_context().get("encrypted_chat")
+		return SimpleNamespace(**chat) if isinstance(chat, dict) else None
+
+	def getChatMode(self):
+		return 0
+
+	def getSavedDialogId(self):
+		return 0
+
+	def getMergeDialogId(self):
+		return 0
+
+	def getMessagesController(self):
+		return MessagesController.getInstance(self.account)
+
+	def getConnectionsManager(self):
+		return ConnectionsManager.getInstance(self.account)
+
+	def getUserConfig(self):
+		return UserConfig.getInstance(self.account)
+
+	def getParentActivity(self):
+		# Android Activity methods and objects cannot be represented by Qt widgets.
+		return None
+
+
+class LaunchActivity:
+	@staticmethod
+	def getSafeLastFragment():
+		from client_utils import get_last_fragment
+		return get_last_fragment()
+
+
 from tl_shims import RequestDelegate, TLObject
 
 
@@ -1486,9 +1544,11 @@ def install_modules():
 	telegram = package("org.telegram")
 	messenger = package("org.telegram.messenger")
 	tgnet = package("org.telegram.tgnet")
+	ui = package("org.telegram.ui")
 	org.telegram = telegram
 	telegram.messenger = messenger
 	telegram.tgnet = tgnet
+	telegram.ui = ui
 	messenger.ChatObject = ChatObject
 	messenger.DialogObject = DialogObject
 	messenger.UserConfig = UserConfig
@@ -1496,6 +1556,7 @@ def install_modules():
 	messenger.NotificationCenterDelegate = NotificationCenterDelegate
 	messenger.NotificationCenter = NotificationCenter
 	messenger.MessagesController = MessagesController
+	ui.LaunchActivity = LaunchActivity
 	tgnet.ConnectionsManager = ConnectionsManager
 	tgnet.TLRPC = SimpleNamespace(
 		TL_channels_getFullChannel=_GetFullChannel,
@@ -1581,4 +1642,4 @@ def install_modules():
 	java.jarray = jarray
 	java.jbyte = _JavaByte
 	return ("org", "org.telegram", "org.telegram.messenger", "org.telegram.tgnet",
-		"java", "java.lang", "java.util")
+		"org.telegram.ui", "java", "java.lang", "java.util")
