@@ -17,6 +17,7 @@
 #include "main/main_account.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
+#include "mtproto/details/mtproto_dump_to_text.h"
 #include "storage/localimageloader.h"
 #include "storage/storage_media_prepare.h"
 #include "ui/toast/toast.h"
@@ -211,8 +212,11 @@ void ApplyPostRequestHook(
 		{"event_name", std::move(eventName)},
 		{"account", account},
 	};
+	const auto responsePayload = response.contains(QStringLiteral("__tl_dump__"))
+		? QJsonValue(response)
+		: QJsonValue(QJsonObject{{QStringLiteral("__mtp_response__"), response}});
 	hook.insert(QStringLiteral("payload"), error.isEmpty()
-		? QJsonValue(QJsonObject{{QStringLiteral("__mtp_response__"), response}})
+		? responsePayload
 		: QJsonValue(QJsonValue::Null));
 	if (!error.isEmpty()) {
 		hook.insert(QStringLiteral("error"), error);
@@ -395,6 +399,37 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 			complete(QJsonObject{
 				{QStringLiteral("pts"), data.vpts().v},
 				{QStringLiteral("pts_count"), data.vpts_count().v}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
+	} else if (method == QStringLiteral("messages.getMessages")) {
+		const auto values = params.value(QStringLiteral("id")).toArray();
+		if (values.isEmpty() || values.size() > 100) {
+			complete({}, QStringLiteral("MESSAGE_IDS_INVALID"));
+			return;
+		}
+		auto ids = QVector<MTPInputMessage>();
+		ids.reserve(values.size());
+		for (const auto &value : values) {
+			const auto id = SafeJsonInteger(value);
+			if (!id || *id <= 0 || *id > INT_MAX) {
+				complete({}, QStringLiteral("MESSAGE_IDS_INVALID"));
+				return;
+			}
+			ids.push_back(MTP_inputMessageID(MTP_int(int(*id))));
+		}
+		session->api().request(MTPmessages_GetMessages(
+			MTP_vector<MTPInputMessage>(std::move(ids))
+		)).done([complete](const MTPmessages_Messages &result) {
+			mtpBuffer serialized;
+			result.write(serialized);
+			if (serialized.isEmpty()) {
+				complete({}, QStringLiteral("EMPTY_RESPONSE"));
+				return;
+			}
+			const auto *from = serialized.constData();
+			complete(QJsonObject{{QStringLiteral("__tl_dump__"),
+				MTP::details::DumpToText(from, from + serialized.size())}});
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();

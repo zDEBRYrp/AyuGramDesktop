@@ -149,6 +149,12 @@ def send_request(request, callback):
 				or item <= 0 or item > 2147483647 for item in ids):
 			raise ValueError("messages.readMessageContents requires positive message ids")
 		params = {"id": ids}
+	elif request.method == "messages.getMessages":
+		ids = list(request.id)
+		if not ids or any(isinstance(item, bool) or not isinstance(item, int)
+				or item <= 0 or item > 2147483647 for item in ids):
+			raise ValueError("messages.getMessages requires positive message ids")
+		params = {"id": ids}
 	else:
 		raise NotImplementedError(f"MTProto request {request.method!r} is not supported yet")
 	from plugin_settings import _plugin
@@ -183,6 +189,9 @@ class _Vector:
 	def __iter__(self):
 		return iter(self._values)
 
+	def __getitem__(self, index):
+		return self._values[index]
+
 
 def _response_object(value):
 	if isinstance(value, dict):
@@ -210,6 +219,9 @@ def dispatch_request_result(request_id, response=None, error=None):
 	plugin, callback, account, peer_context = entry
 	from runtime import _plugin_scope
 	with _plugin_scope(plugin, account), peer_scope(peer_context):
+		if isinstance(response, dict) and isinstance(response.get("__tl_dump__"), str):
+			from runtime import _decode_tl_dump
+			response = _decode_tl_dump(response)
 		callback(_response_object(response) if response is not None else None,
 			SimpleNamespace(text=str(error)) if error else None)
 	return {"delivered": True}

@@ -87,6 +87,14 @@ class _ReadMessageContents(TLRequest):
 		self.id = _MutableVector()
 
 
+class _GetMessages(TLRequest):
+	method = "messages.getMessages"
+
+	def __init__(self):
+		super().__init__()
+		self.id = _MutableVector()
+
+
 class _MutableVector(list):
 	def add(self, value):
 		self.append(value)
@@ -118,6 +126,7 @@ def install_modules():
 	tgnet.TLRPC = SimpleNamespace(
 		TL_channels_getFullChannel=_GetFullChannel,
 		TL_messages_getFullChat=_GetFullChat,
+		TL_messages_getMessages=_GetMessages,
 		TL_messages_readMessageContents=_ReadMessageContents,
 	)
 	java = package("java")

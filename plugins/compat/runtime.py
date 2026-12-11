@@ -199,6 +199,8 @@ def _decode_tl_dump(payload):
         result = _TlDumpParser(dump).parse()
     except (ValueError, RecursionError):
         return payload
+    result.update((key, value) for key, value in payload.items()
+        if key != "__tl_dump__")
     result["__tl_dump__"] = dump
     return result
 
