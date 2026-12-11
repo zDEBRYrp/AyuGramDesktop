@@ -40,7 +40,7 @@ class Inspection:
 def inspect_source(path: Path) -> Inspection:
     """Inspect a Python or Elyx plugin; never execute or import its code."""
     path = Path(path)
-    if path.suffix.lower() == ".elyx":
+    if path.suffix.lower() in {".elyx", ".eaf"}:
         return inspect_elyx(path)
     if path.suffix.lower() not in {".plugin", ".py"}:
         raise ValueError(f"Unsupported plugin format: {path.suffix}")

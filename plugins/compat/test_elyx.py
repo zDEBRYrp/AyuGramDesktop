@@ -68,6 +68,22 @@ class Probe(BasePlugin):
         finally:
             runtime.close()
 
+    def test_eaf_archive_is_inspected_loaded_and_unloaded(self):
+        self.archive = self.root / "portable.eaf"
+        self.write_archive()
+        result = inspect_source(self.archive)
+        self.assertEqual(result.metadata["id"], "elyx_probe")
+        runtime = PluginRuntime()
+        try:
+            runtime.load(self.archive)
+            self.assertEqual(runtime.send_message(0, "hello")["message"],
+                "hello from elyx")
+            extracted = runtime._extracts["elyx_probe"]
+            runtime.unload("elyx_probe")
+            self.assertFalse(extracted.exists())
+        finally:
+            runtime.close()
+
     def test_archive_rejects_path_traversal(self):
         self.write_archive({"../escape.py": "x = 1\n"})
         with self.assertRaisesRegex(ValueError, "Unsafe Elyx archive path"):

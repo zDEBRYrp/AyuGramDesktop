@@ -370,7 +370,7 @@ class PluginRuntime:
             raise ValueError(f"Plugin {plugin_id!r} is already loaded")
         extraction = None
         plugin_source = path
-        if Path(path).suffix.lower() == ".elyx":
+        if Path(path).suffix.lower() in {".elyx", ".eaf"}:
             extraction = self._extract_elyx(Path(path), inspection.sha256)
             plugin_source = extraction / (inspection.main_file or "main.py")
         package_name = "_ayugram_plugin_" + uuid.uuid4().hex
@@ -393,7 +393,8 @@ class PluginRuntime:
                 source = source_file.read()
             # Fail if the inspected file changed before execution.
             source_digest = hashlib.sha256(source).hexdigest()
-            if Path(path).suffix.lower() != ".elyx" and source_digest != inspection.sha256:
+            if Path(path).suffix.lower() not in {".elyx", ".eaf"} \
+					and source_digest != inspection.sha256:
                 raise ValueError("Plugin changed during loading")
             try:
                 exec(compile(source, str(plugin_source), "exec"), module.__dict__)
