@@ -105,6 +105,31 @@ class Hello(BasePlugin):
         self.assertTrue(UserObject.isAnonymous(UserObject.ANONYMOUS))
         self.assertTrue(UserObject.isService(777000))
 
+    def test_dialog_object_classifies_and_builds_telegram_dialog_ids(self):
+        from types import SimpleNamespace
+        from org.telegram.messenger import DialogObject
+
+        encrypted = DialogObject.makeEncryptedDialogId(42)
+        folder = DialogObject.makeFolderDialogId(3)
+        self.assertTrue(DialogObject.isEncryptedDialog(encrypted))
+        self.assertEqual(DialogObject.getEncryptedChatId(encrypted), 42)
+        self.assertFalse(DialogObject.isEncryptedDialog(-encrypted))
+        self.assertTrue(DialogObject.isFolderDialogId(folder))
+        self.assertEqual(DialogObject.getFolderId(folder), 3)
+        self.assertFalse(DialogObject.isUserDialog(folder))
+        self.assertTrue(DialogObject.isUserDialog(42))
+        self.assertTrue(DialogObject.isChatDialog(-42))
+        self.assertFalse(DialogObject.isChatDialog(encrypted))
+        self.assertEqual(DialogObject.getDialogId(SimpleNamespace(
+            id=42, first_name="Alice")), 42)
+        self.assertEqual(DialogObject.getDialogId(SimpleNamespace(
+            id=42, title="Group")), -42)
+        self.assertEqual(DialogObject.getPeerDialogId(SimpleNamespace(
+            user_id=42, chat_id=0, channel_id=0)), 42)
+        self.assertTrue(DialogObject.isChannel(SimpleNamespace(is_channel=True)))
+        self.assertEqual(DialogObject.getLastMessageOrDraftDate(
+            SimpleNamespace(last_message_date=10), SimpleNamespace(date=12)), 12)
+
     def test_order_and_final(self):
         first = self.plugin("first", '''
 class First(BasePlugin):

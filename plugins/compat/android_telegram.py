@@ -797,13 +797,98 @@ class UserObject:
 
 
 class DialogObject:
+	_ENCRYPTED_MASK = 0x4000000000000000
+	_FOLDER_MASK = 0x2000000000000000
+	_SIGN_MASK = 0x8000000000000000
+	_ID_MASK = 0xFFFFFFFF
+
+	@staticmethod
+	def _valid_dialog_id(dialog_id):
+		return isinstance(dialog_id, int) and not isinstance(dialog_id, bool)
+
 	@staticmethod
 	def isEncryptedDialog(dialog_id):
-		return isinstance(dialog_id, int) and dialog_id > 0xFFFFFFFF
+		return bool(DialogObject._valid_dialog_id(dialog_id)
+			and dialog_id & DialogObject._ENCRYPTED_MASK
+			and not dialog_id & DialogObject._SIGN_MASK)
+
+	@staticmethod
+	def isFolderDialogId(dialog_id):
+		return bool(DialogObject._valid_dialog_id(dialog_id)
+			and dialog_id & DialogObject._FOLDER_MASK
+			and not dialog_id & DialogObject._SIGN_MASK)
+
+	@staticmethod
+	def isChannel(dialog):
+		if dialog is None:
+			return False
+		flags = getattr(dialog, "flags", 0)
+		return bool(getattr(dialog, "is_channel", False)
+			or isinstance(flags, int) and not isinstance(flags, bool) and flags & 1)
+
+	@staticmethod
+	def isChatDialog(dialog_id):
+		return (DialogObject._valid_dialog_id(dialog_id) and dialog_id < 0
+			and not DialogObject.isEncryptedDialog(dialog_id)
+			and not DialogObject.isFolderDialogId(dialog_id))
+
+	@staticmethod
+	def isUserDialog(dialog_id):
+		return (DialogObject._valid_dialog_id(dialog_id) and dialog_id > 0
+			and not DialogObject.isEncryptedDialog(dialog_id)
+			and not DialogObject.isFolderDialogId(dialog_id))
+
+	@staticmethod
+	def makeEncryptedDialogId(chat_id):
+		return DialogObject._ENCRYPTED_MASK | (chat_id & DialogObject._ID_MASK)
 
 	@staticmethod
 	def getEncryptedChatId(dialog_id):
-		return (dialog_id >> 32) & 0xFFFFFFFF
+		return dialog_id & DialogObject._ID_MASK
+
+	@staticmethod
+	def makeFolderDialogId(folder_id):
+		return DialogObject._FOLDER_MASK | (folder_id & DialogObject._ID_MASK)
+
+	@staticmethod
+	def getFolderId(dialog_id):
+		return dialog_id & DialogObject._ID_MASK
+
+	@staticmethod
+	def getDialogId(obj):
+		if obj is None:
+			return 0
+		kind = getattr(obj, "kind", None)
+		if kind == "self":
+			return 0
+		if kind in {"user", "chat", "channel"}:
+			value = getattr(obj, "id", getattr(obj,
+				{"user": "user_id", "chat": "chat_id",
+				"channel": "channel_id"}[kind], 0))
+			return value if kind == "user" else -value
+		for field, sign in (("user_id", 1), ("chat_id", -1),
+				("channel_id", -1)):
+			value = getattr(obj, field, 0)
+			if isinstance(value, int) and not isinstance(value, bool) and value:
+				return sign * value
+		value = getattr(obj, "id", 0)
+		if isinstance(value, bool) or not isinstance(value, int):
+			return 0
+		if hasattr(obj, "first_name") or hasattr(obj, "bot"):
+			return value
+		if hasattr(obj, "title") or hasattr(obj, "participants_count"):
+			return -value
+		return 0
+
+	@staticmethod
+	def getPeerDialogId(peer):
+		return DialogObject.getDialogId(peer)
+
+	@staticmethod
+	def getLastMessageOrDraftDate(dialog, draft):
+		last_message = getattr(dialog, "last_message_date", 0) if dialog else 0
+		draft_date = getattr(draft, "date", 0) if draft else 0
+		return draft_date if draft and draft_date >= last_message else last_message
 
 
 class UserConfig:
