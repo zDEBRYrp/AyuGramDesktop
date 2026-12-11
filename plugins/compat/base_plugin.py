@@ -177,6 +177,7 @@ class BasePlugin:
         self._event_hooks = {}
         self._menu_items = {}
         self._method_hook_handles = []
+        self._intent_hook_handles = []
 
     def on_plugin_load(self):
         pass
@@ -283,10 +284,43 @@ class BasePlugin:
             "This plugin uses an Android/Xposed hook that AyuGram Desktop cannot run"
         )
 
-    add_file_hook = _unsupported_android_hook
-    remove_file_hook = _unsupported_android_hook
-    add_intent_hook = _unsupported_android_hook
-    remove_intent_hook = _unsupported_android_hook
+    def add_file_hook(self, file_info):
+        from file_utils import FilesController
+        return FilesController.register(file_info)
+
+    def remove_file_hook(self, file_info_or_ext, secret=None):
+        from file_utils import FilesController
+        if isinstance(file_info_or_ext, FilesController.FileInfo):
+            ext = file_info_or_ext.ext
+            handlers = getattr(self, "_file_handlers", {})
+            secret = next((token for token, handler in handlers.items()
+                if handler["ext"] == str(ext).strip().lower().lstrip(".")), None)
+        else:
+            ext = file_info_or_ext
+        if secret is None:
+            return False
+        FilesController.unregister(ext, secret)
+        return True
+
+    def add_intent_hook(self, hook_type, handler_info):
+        from intents import IntentsManager
+        if not isinstance(hook_type, IntentHookType):
+            raise TypeError("hook_type must be an IntentHookType")
+        if hook_type is IntentHookType.BEFORE:
+            handle = IntentsManager.new_global_before_handler(handler_info)
+        else:
+            handle = IntentsManager.new_global_after_handler(handler_info)
+        self._intent_hook_handles.append(handle)
+        return handle
+
+    def remove_intent_hook(self, handle):
+        from intents import IntentsManager
+        if not isinstance(handle, IntentsManager.HandlerHandle):
+            raise TypeError("handle must be an IntentsManager.HandlerHandle")
+        handle.unhandle()
+        if handle in self._intent_hook_handles:
+            self._intent_hook_handles.remove(handle)
+        return True
     def hook_method(self, method_or_constructor, xposed_hook=None, priority=None, *,
             before=None, after=None, before_filters=None, after_filters=None):
         from xposed import hook_method
@@ -315,7 +349,14 @@ class BasePlugin:
 
     def unhook_all(self):
         from xposed import unhook_all
-        return unhook_all(self)
+        removed = unhook_all(self)
+        for handle in tuple(self._intent_hook_handles):
+            try:
+                handle.unhandle()
+            except Exception:
+                self.logger.exception("Failed to remove intent hook")
+        self._intent_hook_handles.clear()
+        return removed
 
     @property
     def hooking_available(self):

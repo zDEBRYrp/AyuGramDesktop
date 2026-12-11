@@ -86,6 +86,24 @@ class Plugin(BasePlugin):
 		self.assertTrue(plugin.get_setting("first"))
 		self.assertFalse(plugin.get_setting("second", False))
 
+	def test_legacy_base_plugin_intent_hook_api_dispatches_and_unhooks(self):
+		plugin = self.load_plugin('''
+from base_plugin import BasePlugin, IntentHookType
+from intents import IntentsManager
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        info = IntentsManager.HandlerInfo(callback=self.on_link, scheme="tg", host="legacy")
+        self.handle = self.add_intent_hook(IntentHookType.BEFORE, info)
+    def on_link(self, intent):
+        self.set_setting("legacy_url", intent.getDataString())
+        return True
+''')
+		self.assertTrue(self.runtime.dispatch_intent("tg://legacy/open")["handled"])
+		self.assertEqual(plugin.get_setting("legacy_url"), "tg://legacy/open")
+		plugin.remove_intent_hook(plugin.handle)
+		self.assertFalse(self.runtime.has_intent_handlers())
+
+
 
 if __name__ == "__main__":
 	unittest.main()

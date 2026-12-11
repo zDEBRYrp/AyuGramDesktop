@@ -83,7 +83,7 @@ class IntentsManager:
 		handler_id: str
 
 		def unhandle(self):
-			IntentsManager.unhandle(self.handler_id)
+			return IntentsManager.unhandle(self.handler_id)
 
 	class HandlerNotRegistered(Exception):
 		def __init__(self, handler_id):
@@ -134,8 +134,9 @@ class IntentsManager:
 	@classmethod
 	def unhandle(cls, handler_id):
 		if handler_id not in cls._handlers:
-			raise cls.HandlerNotRegistered(handler_id)
+			return False
 		del cls._handlers[handler_id]
+		return True
 
 	@classmethod
 	def has_handlers(cls):
