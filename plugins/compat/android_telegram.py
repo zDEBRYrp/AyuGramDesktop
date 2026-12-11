@@ -2295,6 +2295,48 @@ class ApplicationLoader:
 	applicationContext = _DesktopApplicationContext()
 
 
+class AndroidUtilities:
+	_callbacks = {}
+
+	@staticmethod
+	def _run(runnable):
+		callback = getattr(runnable, "run", None)
+		if callable(callback):
+			return callback()
+		if callable(runnable):
+			return runnable()
+		raise TypeError("runOnUIThread requires a Runnable or callable")
+
+	@classmethod
+	def runOnUIThread(cls, runnable, delay=0):
+		from android_utils import run_on_ui_thread
+		entry = {"runnable": runnable, "handle": None}
+		def invoke():
+			try:
+				return cls._run(runnable)
+			finally:
+				entries = cls._callbacks.get(id(runnable), [])
+				if entry in entries:
+					entries.remove(entry)
+				if not entries:
+					cls._callbacks.pop(id(runnable), None)
+		entry["handle"] = run_on_ui_thread(invoke, delay=delay)
+		cls._callbacks.setdefault(id(runnable), []).append(entry)
+		return None
+
+	@classmethod
+	def cancelRunOnUIThread(cls, runnable):
+		entries = cls._callbacks.pop(id(runnable), [])
+		for entry in entries:
+			if entry["runnable"] is runnable and entry["handle"] is not None:
+				entry["handle"].cancel()
+		return None
+
+	@staticmethod
+	def dp(value):
+		return value
+
+
 class _DesktopFileOutputStream:
 	def __init__(self, path):
 		self._stream = open(os.fspath(path), "wb")
@@ -2650,6 +2692,7 @@ def install_modules():
 	messenger.NotificationCenterDelegate = NotificationCenterDelegate
 	messenger.NotificationCenter = NotificationCenter
 	messenger.MessagesController = MessagesController
+	messenger.AndroidUtilities = AndroidUtilities
 	messenger.SendMessagesHelper = _SendMessagesHelper
 	ui.LaunchActivity = LaunchActivity
 	tgnet.ConnectionsManager = ConnectionsManager

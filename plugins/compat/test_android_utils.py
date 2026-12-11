@@ -43,6 +43,34 @@ class AndroidUtilsTests(unittest.TestCase):
             run_on_ui_thread(None)
         with self.assertRaises(TypeError):
             run_on_ui_thread(lambda: None, delay=True)
+
+    def test_android_utilities_run_on_ui_thread_accepts_java_runnable(self):
+        from android_telegram import install_modules
+        install_modules()
+        from org.telegram.messenger import AndroidUtilities
+        from android_utils import R
+        seen = []
+        runnable = R(lambda: seen.append("ran"))
+        with collect_effects() as effects:
+            self.assertIsNone(AndroidUtilities.runOnUIThread(runnable, 15))
+        self.assertEqual(effects[0]["type"], "schedule_ui_callback")
+        self.assertEqual(effects[0]["delay_ms"], 15)
+        self.assertIsNone(dispatch_ui_callback(effects[0]["callback_id"]))
+        self.assertEqual(seen, ["ran"])
+
+    def test_android_utilities_cancel_run_on_ui_thread_cancels_pending_runnable(self):
+        from android_telegram import install_modules
+        install_modules()
+        from org.telegram.messenger import AndroidUtilities
+        from android_utils import R
+        seen = []
+        runnable = R(lambda: seen.append("ran"))
+        with collect_effects() as effects:
+            AndroidUtilities.runOnUIThread(runnable)
+            self.assertIsNone(AndroidUtilities.cancelRunOnUIThread(runnable))
+        self.assertEqual(effects[1]["type"], "cancel_ui_callback")
+        self.assertIsNone(dispatch_ui_callback(effects[0]["callback_id"]))
+        self.assertEqual(seen, [])
         with self.assertRaises(ValueError):
             run_on_ui_thread(lambda: None, delay=float("inf"))
 
