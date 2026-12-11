@@ -551,6 +551,57 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime._plugins["get_replies"][0]
             .get_setting("result"), ("messages", 79, "reply", None))
 
+    def test_get_dialogs_request_and_tl_callback(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("get_dialogs", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_messages_getDialogs()
+        request.folder_id = 1
+        request.offset_date = 100
+        request.offset_id = 42
+        request.offset_peer = TLRPC.TL_inputPeerUser(9, 123)
+        request.limit = 20
+        send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", (response.__tl_type__,
+            response.dialogs[0].__tl_type__, getattr(error, "text", None)))
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "check", {})
+        self.assertEqual(effects[0]["method"], "messages.getDialogs")
+        self.assertEqual(effects[0]["params"], {
+            "folder_id": 1, "offset_date": 100, "offset_id": 42,
+            "offset_peer": {"kind": "user", "id": 9, "access_hash": "123"},
+            "limit": 20, "hash": 0})
+        dump = '''{ dialogs
+  dialogs: [ vector<0x00000000> (1)
+    { dialog
+      flags: 0 [FLAGS],
+      peer: { peerUser
+        user_id: 9 [LONG]
+      },
+      top_message: 42 [INT]
+    },
+  ],
+  messages: [ vector<0x00000000> (0) ],
+  chats: [ vector<0x00000000> (0) ],
+  users: [ vector<0x00000000> (0) ]
+}'''
+        with collect_effects():
+            dispatch(self.runtime, {"op": "request_result",
+                "request_id": effects[0]["request_id"],
+                "response": {"__tl_dump__": dump}})
+        self.assertEqual(self.runtime._plugins["get_dialogs"][0]
+            .get_setting("result"), ("dialogs", "dialog", None))
+
     def test_text_setting_click_callback_runs_in_plugin_scope(self):
         path = self.plugin("text_action", '''
 from base_plugin import BasePlugin

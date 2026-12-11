@@ -229,6 +229,31 @@ def send_request(request, callback):
 			raise ValueError("messages.getReplies msg_id must be positive")
 		if not 1 <= params["limit"] <= 100:
 			raise ValueError("messages.getReplies limit must be between 1 and 100")
+	elif request.method == "messages.getDialogs":
+		params = {}
+		for field in ("folder_id", "offset_date", "offset_id", "limit", "hash"):
+			value = getattr(request, field, 0)
+			if isinstance(value, bool) or not isinstance(value, int):
+				raise ValueError(f"messages.getDialogs {field} must be an integer")
+			params[field] = value
+		if not 1 <= params["limit"] <= 100:
+			raise ValueError("messages.getDialogs limit must be between 1 and 100")
+		offset_peer = getattr(request, "offset_peer", None)
+		if offset_peer is None:
+			params["offset_peer"] = {"kind": "empty", "id": 0, "access_hash": "0"}
+		else:
+			peer_kind = getattr(offset_peer, "kind", None)
+			peer_id = getattr(offset_peer, "id", None)
+			if peer_kind == "user":
+				peer_id = getattr(offset_peer, "user_id", peer_id)
+			elif peer_kind == "chat":
+				peer_id = getattr(offset_peer, "chat_id", peer_id)
+			elif peer_kind == "channel":
+				peer_id = getattr(offset_peer, "channel_id", peer_id)
+			if peer_kind not in {"user", "chat", "channel"} or isinstance(peer_id, bool) or not isinstance(peer_id, int) or peer_id <= 0:
+				raise ValueError("messages.getDialogs offset_peer must be a valid InputPeer")
+			params["offset_peer"] = {"kind": peer_kind, "id": peer_id,
+				"access_hash": str(getattr(offset_peer, "access_hash", 0))}
 	elif request.method in {"messages.deleteMessages", "channels.deleteMessages"}:
 		ids = list(request.id)
 		if not ids or len(ids) > 100 or any(isinstance(item, bool)
