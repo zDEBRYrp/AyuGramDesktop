@@ -274,7 +274,7 @@ from android_utils import run_on_ui_thread, log
 from ui.bulletin import BulletinHelper
 from ui.settings import Header, Switch, Input, Divider
 from java import jclass
-from java.lang import Boolean, Integer, Long
+from java.lang import Boolean, CharSequence, Integer, Long, Object, StringBuilder
 from java.util import ArrayList, Arrays, Collections, HashMap, HashSet, Locale
 from org.telegram.messenger import ChatObject
 class Plugin(BasePlugin):
@@ -307,6 +307,14 @@ class Plugin(BasePlugin):
             entries.next().getValue(), list(mapping.keySet()),
             first_add, second_add, unique.size(), list(values),
         ])
+        builder = StringBuilder("A")
+        builder.append("B").append(None)
+        java_object = Object()
+        self.set_setting("java_basics", [
+            CharSequence is str, java_object.equals(java_object),
+            java_object.getClass().getName(), builder.toString(), builder.length(),
+            find_class("java.lang.CharSequence") is not None,
+        ])
 ''')
         values = plugin.get_setting("java_compat")
         self.assertEqual(values[:8], [2, 2, "one", True, True,
@@ -315,6 +323,8 @@ class Plugin(BasePlugin):
         self.assertGreaterEqual(len(values[8]), 2)
         self.assertEqual(plugin.get_setting("java_collections"), [
             1, 42, True, 42, ["answer"], True, False, 1, ["one", "two"]])
+        self.assertEqual(plugin.get_setting("java_basics"), [
+            True, True, "android_telegram._JavaObject", "ABnull", 6, True])
 
 
 if __name__ == "__main__":

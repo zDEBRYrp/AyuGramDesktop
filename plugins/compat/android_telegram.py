@@ -673,6 +673,38 @@ class _JavaClassReflection:
 		return field
 
 
+class _JavaObject:
+	def getClass(self):
+		return _JavaClassReflection(type(self))
+
+	def equals(self, other):
+		return self is other
+
+	def hashCode(self):
+		return hash(self)
+
+	def toString(self):
+		return str(self)
+
+
+class _JavaStringBuilder:
+	def __init__(self, value=""):
+		self._parts = [str(value)]
+
+	def append(self, value):
+		self._parts.append("null" if value is None else str(value))
+		return self
+
+	def length(self):
+		return len(str(self))
+
+	def toString(self):
+		return str(self)
+
+	def __str__(self):
+		return "".join(self._parts)
+
+
 class _JavaClassAdapter:
 	"""Java class-like access restricted to classes backed by desktop shims."""
 	def __init__(self, target):
@@ -815,14 +847,22 @@ def install_modules():
 	java_lang.Integer = _JavaInteger
 	java_lang.Long = _JavaLong
 	java_lang.String = str
+	java_lang.CharSequence = str
+	java_lang.Object = _JavaObject
+	java_lang.StringBuilder = _JavaStringBuilder
 	java_lang.Class = _JavaClassObject
 	java_util = package("java.util")
 	java.util = java_util
 	java_util.ArrayList = _MutableVector
+	java_util.List = _MutableVector
+	java_util.Collection = _MutableVector
+	java_util.Iterator = _JavaIterator
 	java_util.HashMap = _JavaMap
 	java_util.LinkedHashMap = _JavaMap
+	java_util.Map = _JavaMap
 	java_util.HashSet = _JavaSet
 	java_util.LinkedHashSet = _JavaSet
+	java_util.Set = _JavaSet
 	java_util.Arrays = _JavaArrays
 	java_util.Collections = _JavaCollections
 	java_util.Locale = _JavaLocale
