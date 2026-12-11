@@ -616,6 +616,30 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();
+	} else if (method == QStringLiteral("contacts.search")) {
+		const auto query = params.value(QStringLiteral("q"));
+		const auto limit = SafeJsonInteger(params.value(QStringLiteral("limit")));
+		if (!query.isString() || !limit || *limit < 1 || *limit > 100) {
+			complete({}, QStringLiteral("CONTACTS_SEARCH_PARAMS_INVALID"));
+			return;
+		}
+		session->api().request(MTPcontacts_Search(
+			MTP_flags(MTPcontacts_Search::Flag()),
+			MTP_string(query.toString()),
+			MTP_int(int(*limit))
+		)).done([complete](const MTPcontacts_Found &result) {
+			mtpBuffer serialized;
+			result.write(serialized);
+			if (serialized.isEmpty()) {
+				complete({}, QStringLiteral("EMPTY_RESPONSE"));
+				return;
+			}
+			const auto *from = serialized.constData();
+			complete(QJsonObject{{QStringLiteral("__tl_dump__"),
+				MTP::details::DumpToText(from, from + serialized.size())}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
 	} else if (method == QStringLiteral("messages.readMessageContents")) {
 		const auto values = params.value(QStringLiteral("id")).toArray();
 		if (values.isEmpty() || values.size() > 100) {

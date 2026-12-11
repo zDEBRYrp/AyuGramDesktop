@@ -1043,6 +1043,15 @@ class _GetContacts(TLRequest):
 		self.hash = 0
 
 
+class _SearchContacts(TLRequest):
+	method = "contacts.search"
+
+	def __init__(self):
+		super().__init__()
+		self.q = ""
+		self.limit = 20
+
+
 class _ReadMessageContents(TLRequest):
 	method = "messages.readMessageContents"
 
@@ -2044,6 +2053,7 @@ def install_modules():
 		TL_messages_getFullChat=_GetFullChat,
 		TL_users_getFullUser=_GetFullUser,
 		TL_contacts_getContacts=_GetContacts,
+		TL_contacts_search=_SearchContacts,
 		TL_messages_getHistory=_GetHistory,
 		TL_messages_search=_SearchMessages,
 		TL_messages_getReplies=_GetReplies,

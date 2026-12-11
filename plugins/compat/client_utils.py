@@ -233,6 +233,15 @@ def send_request(request, callback, *, account=None):
 				or not -9223372036854775808 <= hash_value <= 9223372036854775807):
 			raise ValueError("contacts.getContacts hash must be a signed 64-bit integer")
 		params = {"hash": str(hash_value)}
+	elif request.method == "contacts.search":
+		query = getattr(request, "q", None)
+		limit = getattr(request, "limit", None)
+		if not isinstance(query, str):
+			raise ValueError("contacts.search q must be a string")
+		if (isinstance(limit, bool) or not isinstance(limit, int)
+				or not 1 <= limit <= 100):
+			raise ValueError("contacts.search limit must be between 1 and 100")
+		params = {"q": query, "limit": limit}
 	elif request.method == "users.getFullUser":
 		user = getattr(request, "id", None)
 		kind = getattr(user, "kind", None)
