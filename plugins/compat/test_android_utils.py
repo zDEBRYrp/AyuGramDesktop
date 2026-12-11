@@ -131,6 +131,17 @@ class AndroidUtilsTests(unittest.TestCase):
         self.assertFalse(scanner.hasNext())
         scanner.close()
 
+    def test_java_string_reports_utf16_length_and_character_access(self):
+        from android_telegram import install_modules
+        install_modules()
+        from java.lang import String
+
+        value = String("A😀")
+        self.assertEqual(value.length(), 3)
+        self.assertEqual(value.charAt(0), "A")
+        self.assertEqual(ord(value.charAt(1)), 0xD83D)
+        self.assertEqual(ord(value.charAt(2)), 0xDE00)
+
     def test_java_http_stream_read_fills_mutable_buffer(self):
         from android_telegram import _DesktopHttpInputStream
         from io import BytesIO

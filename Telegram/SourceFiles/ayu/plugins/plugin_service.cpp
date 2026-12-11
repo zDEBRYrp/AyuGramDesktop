@@ -19,6 +19,7 @@
 #include "data/data_msg_id.h"
 #include "dialogs/dialogs_row.h"
 #include "history/history.h"
+#include "history/history_item_components.h"
 #include "apiwrap.h"
 #include "main/main_session.h"
 #include "main/main_account.h"
@@ -201,6 +202,29 @@ QJsonArray PluginTextEntities(HistoryItem *item) {
 	return result;
 }
 
+QJsonValue PluginForwardedData(not_null<HistoryItem*> item) {
+	const auto forwarded = item->Get<HistoryMessageForwarded>();
+	if (!forwarded) return QJsonValue(QJsonValue::Null);
+	auto result = QJsonObject {
+		{QStringLiteral("date"), qint64(forwarded->originalDate)},
+		{QStringLiteral("channel_post"), qint64(forwarded->savedFromMsgId.bare)},
+		{QStringLiteral("from_name"), forwarded->originalPostAuthor},
+	};
+	if (const auto sender = forwarded->originalSender) {
+		result.insert(QStringLiteral("from_id"), PluginDialogId(sender->id));
+		result.insert(QStringLiteral("from_kind"), PluginPeerKind(sender->id));
+	}
+	if (const auto hidden = item->originalHiddenSenderInfo();
+			hidden && result.value(QStringLiteral("from_name")).toString().isEmpty()) {
+		result.insert(QStringLiteral("from_name"), hidden->name);
+	}
+	if (const auto source = forwarded->savedFromPeer) {
+		result.insert(QStringLiteral("saved_from_peer"), PluginDialogId(source->id));
+		result.insert(QStringLiteral("saved_from_kind"), PluginPeerKind(source->id));
+	}
+	return result;
+}
+
 QJsonObject MessageEventData(not_null<HistoryItem*> item, bool includeReply = true);
 
 QJsonObject MessageEventData(not_null<HistoryItem*> item, bool includeReply) {
@@ -228,6 +252,7 @@ QJsonObject MessageEventData(not_null<HistoryItem*> item, bool includeReply) {
 		{QStringLiteral("reply_to_msg_id"), qint64(item->replyToId())},
 		{QStringLiteral("reply_to_top_id"), qint64(item->replyToTop())},
 		{QStringLiteral("topic_id"), qint64(item->topicRootId())},
+		{QStringLiteral("fwd_from"), PluginForwardedData(item)},
 	};
 	if (includeReply) {
 		const auto replyId = item->replyToFullId();

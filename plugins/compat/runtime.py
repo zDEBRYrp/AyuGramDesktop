@@ -376,6 +376,19 @@ def _desktop_entities(values):
     return result
 
 
+def _desktop_forward_header(data):
+    if not isinstance(data, dict):
+        return None
+    result = dict(data)
+    if "from_id" in result:
+        result["from_id"] = _desktop_peer(
+            data, "from_kind", "from_id")
+    if "saved_from_peer" in result:
+        result["saved_from_peer"] = _desktop_peer(
+            data, "saved_from_kind", "saved_from_peer")
+    return types.SimpleNamespace(**result)
+
+
 class DesktopMessage:
     """Desktop message handle compatible with portable MessageObject helpers."""
 
@@ -416,6 +429,7 @@ class DesktopMessage:
                 reply_to_msg_id=self._data.get("reply_to_msg_id", 0),
                 reply_to_top_id=self._data.get("reply_to_top_id", 0),
             ) if self._data.get("reply_to_msg_id", 0) else None),
+            fwd_from=_desktop_forward_header(self._data.get("fwd_from")),
             entities=self.entities,
             media=self._media,
         )

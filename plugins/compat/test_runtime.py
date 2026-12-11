@@ -26,11 +26,19 @@ class RuntimeTests(unittest.TestCase):
             "peer_kind": "channel",
             "from_id": 456,
             "from_kind": "user",
+            "fwd_from": {"from_id": 789, "from_kind": "user",
+                "from_name": "Forwarded person", "channel_post": 11},
         })
         self.assertIsInstance(message.messageOwner.peer_id, TLRPC.TL_peerChannel)
         self.assertEqual(message.messageOwner.peer_id.channel_id, 123)
         self.assertIsInstance(message.messageOwner.from_id, TLRPC.TL_peerUser)
         self.assertEqual(message.messageOwner.from_id.user_id, 456)
+        self.assertIsInstance(message.messageOwner.fwd_from.from_id,
+            TLRPC.TL_peerUser)
+        self.assertEqual(message.messageOwner.fwd_from.from_id.user_id, 789)
+        self.assertEqual(message.messageOwner.fwd_from.from_name,
+            "Forwarded person")
+        self.assertIsNone(DesktopMessage({"id": 13}).messageOwner.fwd_from)
 
     def test_desktop_message_exposes_photo_document_and_reply_objects(self):
         from org.telegram.tgnet import TLRPC
@@ -110,6 +118,19 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(clone.kind, "text_link")
         clone.url = message.messageOwner.entities.get(1).url
         self.assertEqual(clone.url, "https://example.com")
+
+    def test_messages_controller_returns_tlrpc_peer_entity_types(self):
+        from org.telegram.tgnet import TLRPC
+        from android_telegram import MessagesController
+
+        self.runtime.set_selected_account(0)
+        self.runtime.set_account_context(0, {
+            "user": {"id": 9, "first_name": "Alice"},
+            "chat": {"id": 77, "title": "Channel", "is_channel": True},
+        })
+        controller = MessagesController.getInstance(0)
+        self.assertIsInstance(controller.getUser(9), TLRPC.TL_user)
+        self.assertIsInstance(controller.getChat(77), TLRPC.TL_channel)
 
     def test_shared_config_proxy_save_preserves_existing_secret_privately(self):
         from android_telegram import SharedConfig

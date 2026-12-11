@@ -1518,6 +1518,23 @@ class _InputDialogPeerCommunity(InputDialogPeer):
 		super().__init__("community", community)
 
 
+class _TLPeerEntity:
+	def __init__(self, **values):
+		self.__dict__.update(values)
+
+
+class _TLUser(_TLPeerEntity):
+	pass
+
+
+class _TLChat(_TLPeerEntity):
+	pass
+
+
+class _TLChannel(_TLPeerEntity):
+	pass
+
+
 class MessagesController:
 	_instances = {}
 
@@ -1537,7 +1554,7 @@ class MessagesController:
 		chat = _peer_context_for_account(self.account).get("chat")
 		if not isinstance(chat, dict) or chat.get("id") != chat_id:
 			return None
-		return SimpleNamespace(**chat)
+		return (_TLChannel if chat.get("is_channel", False) else _TLChat)(**chat)
 
 	def getChatFull(self, chat_id):
 		chat = self.getChat(chat_id)
@@ -1553,10 +1570,10 @@ class MessagesController:
 		context = _peer_context_for_account(self.account)
 		for user in (context.get("self_user"), context.get("user")):
 			if isinstance(user, dict) and user.get("id") == user_id:
-				return SimpleNamespace(**user)
+				return _TLUser(**user)
 		for user in context.get("contact_users", []):
 			if isinstance(user, dict) and user.get("id") == user_id:
-				return SimpleNamespace(**user)
+				return _TLUser(**user)
 		return None
 
 	def getUserFull(self, user_id):
@@ -2482,6 +2499,20 @@ class _JavaObject:
 
 	def toString(self):
 		return str(self)
+
+
+class _JavaString(str):
+	def length(self):
+		return len(self.encode("utf-16-le")) // 2
+
+	def charAt(self, index):
+		if isinstance(index, bool) or not isinstance(index, int):
+			raise TypeError("String index must be an integer")
+		encoded = self.encode("utf-16-le")
+		start = index * 2
+		if index < 0 or start + 2 > len(encoded):
+			raise IndexError("String index out of bounds")
+		return chr(int.from_bytes(encoded[start:start + 2], "little"))
 
 
 class _JavaStringBuilder(_JavaObject):
@@ -3531,6 +3562,9 @@ def install_modules():
 		TL_peerUser=TL_peerUser,
 		TL_peerChat=TL_peerChat,
 		TL_peerChannel=TL_peerChannel,
+		TL_user=_TLUser,
+		TL_chat=_TLChat,
+		TL_channel=_TLChannel,
 		TL_messageMediaPhoto=TL_messageMediaPhoto,
 		TL_messageMediaDocument=TL_messageMediaDocument,
 		TL_messageMediaEmpty=TL_messageMediaEmpty,
@@ -3545,7 +3579,7 @@ def install_modules():
 	java_lang.Boolean = _JavaBoolean
 	java_lang.Integer = _JavaInteger
 	java_lang.Long = _JavaLong
-	java_lang.String = str
+	java_lang.String = _JavaString
 	java_lang.CharSequence = str
 	java_lang.Object = _JavaObject
 	java_lang.StringBuilder = _JavaStringBuilder
