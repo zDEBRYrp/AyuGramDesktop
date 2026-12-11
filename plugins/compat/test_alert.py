@@ -19,7 +19,9 @@ __id__ = "dialog"
 __name__ = "Dialog"
 class Dialog(BasePlugin):
     def create_settings(self):
-        return [Text(text="Show", on_click=self.show_dialog)]
+        return [Text(text="Show", on_click=self.show_dialog),
+            Text(text="Progress", on_click=self.show_progress),
+            Text(text="Update", on_click=self.update_progress)]
     def show_dialog(self, view):
         self.builder = AlertDialogBuilder(None)
         self.builder.set_title("Title").set_message("Message")
@@ -29,6 +31,13 @@ class Dialog(BasePlugin):
         self.builder.set_on_back_button_listener(lambda builder, which: self.set_setting("back", which))
         self.builder.set_on_dismiss_listener(lambda builder: self.set_setting("dismissed", True))
         self.builder.show()
+    def show_progress(self, view):
+        self.builder = AlertDialogBuilder(None, AlertDialogBuilder.ALERT_TYPE_LOADING)
+        self.builder.set_title("Progress").set_message("Working")
+        self.builder.set_progress(15)
+        self.builder.set_on_cancel_listener(lambda builder: self.set_setting("progress_cancel", True))
+        self.builder.show()
+    def update_progress(self, view): self.builder.set_progress(64)
     def accepted(self, builder, which): self.set_setting("choice", which)
     def cancelled(self, builder, which): self.set_setting("choice", which)
 ''', encoding="utf-8")
@@ -39,9 +48,9 @@ class Dialog(BasePlugin):
 		self.runtime.close()
 		self.temp.cleanup()
 
-	def _show(self):
+	def _show(self, row=0):
 		with collect_effects() as effects:
-			self.runtime.invoke_setting_action("dialog", 0)
+			self.runtime.invoke_setting_action("dialog", row)
 		self.assertEqual(len(effects), 1)
 		return effects[0]
 
@@ -80,11 +89,22 @@ class Dialog(BasePlugin):
 			self.runtime.unload("dialog")
 		self.assertEqual(effects[0]["type"], "dismiss_alert_dialog")
 
-	def test_progress_dialogs_fail_explicitly_on_desktop(self):
+	def test_progress_dialog_updates_and_cancel_callbacks(self):
+		effect = self._show(row=1)
+		self.assertEqual(effect["progress_style"], 1)
+		self.assertEqual(effect["progress"], 15)
+		with collect_effects() as effects:
+			self.runtime.invoke_setting_action("dialog", 2)
+		self.assertEqual(effects, [{"type": "update_alert_progress",
+			"dialog_id": effect["dialog_id"], "progress": 64}])
+		dispatch(self.runtime, {"op": "alert_dialog_closed",
+			"dialog_id": effect["dialog_id"], "cancelled": True})
+		self.assertTrue(self.runtime._plugins["dialog"][0]
+			.get_setting("progress_cancel"))
+
+	def test_message_dialog_rejects_progress_updates(self):
 		from ui.alert import AlertDialogBuilder
-		with self.assertRaises(NotImplementedError):
-			AlertDialogBuilder(None, AlertDialogBuilder.ALERT_TYPE_SPINNER)
-		with self.assertRaises(NotImplementedError):
+		with self.assertRaises(RuntimeError):
 			AlertDialogBuilder(None).set_progress(50)
 
 

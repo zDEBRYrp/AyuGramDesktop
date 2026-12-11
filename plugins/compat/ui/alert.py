@@ -30,8 +30,7 @@ class AlertDialogBuilder:
 		if progress_style not in (ALERT_TYPE_MESSAGE, ALERT_TYPE_LOADING,
 				ALERT_TYPE_SPINNER):
 			raise ValueError("Unknown AlertDialogBuilder progress style")
-		if progress_style != ALERT_TYPE_MESSAGE:
-			raise NotImplementedError("Progress dialogs are not available in AyuGram Desktop")
+		self.progress_style = progress_style
 		self.title = ""
 		self.message = ""
 		self.items = []
@@ -104,7 +103,15 @@ class AlertDialogBuilder:
 		return self.set_cancelable(cancel)
 
 	def set_progress(self, progress):
-		raise NotImplementedError("Progress dialogs are not available in AyuGram Desktop")
+		if self.progress_style == ALERT_TYPE_MESSAGE:
+			raise RuntimeError("set_progress requires a progress dialog style")
+		if isinstance(progress, bool) or not isinstance(progress, int) or not 0 <= progress <= 100:
+			raise ValueError("progress must be an integer from 0 to 100")
+		self._progress = progress
+		if self._dialog_id in _dialogs:
+			emit_effect({"type": "update_alert_progress",
+				"dialog_id": self._dialog_id, "progress": progress})
+		return self
 
 	def create(self):
 		return self
@@ -116,6 +123,8 @@ class AlertDialogBuilder:
 			raise RuntimeError("AlertDialogBuilder must be shown from a plugin callback")
 		if self._dialog_id is not None:
 			raise RuntimeError("A dismissed dialog builder cannot be shown again")
+		if self.progress_style != ALERT_TYPE_MESSAGE and (self.buttons or self.items):
+			raise NotImplementedError("Progress dialog buttons and items are unavailable on Desktop")
 		self._dialog_id = next(_ids)
 		_dialogs[self._dialog_id] = (plugin, self)
 		buttons = []
@@ -126,7 +135,8 @@ class AlertDialogBuilder:
 			buttons.append({"which": index, "text": text, "role": "item"})
 		emit_effect({"type": "alert_dialog", "dialog_id": self._dialog_id,
 			"title": self.title, "message": self.message, "buttons": buttons,
-			"cancelable": self.cancelable})
+			"cancelable": self.cancelable, "progress_style": self.progress_style,
+			"progress": self._progress})
 		return self
 
 	def dismiss(self):
@@ -138,7 +148,7 @@ class AlertDialogBuilder:
 		return self if self._dialog_id in _dialogs else None
 
 	def get_button(self, button_type):
-		return self.buttons.get(button_type)
+		raise NotImplementedError("Android View buttons are not available on Desktop")
 
 
 def dispatch_action(dialog_id, which):

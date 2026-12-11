@@ -38,6 +38,8 @@
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QAbstractButton>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QDialog>
+#include <QtWidgets/QProgressDialog>
 
 #include <climits>
 #include <cmath>
@@ -129,6 +131,7 @@ bool AppendTextEntities(TextWithTags &text, const QJsonArray &entities) {
 void ApplyBulletinEffect(const QJsonObject &effect);
 void ApplyAlertDialogEffect(Worker *worker, const QJsonObject &effect);
 void DismissAlertDialogEffect(const QJsonObject &effect);
+void UpdateAlertProgressEffect(const QJsonObject &effect);
 void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect);
 void ApplySendMessageEffect(const QJsonObject &effect);
 void ApplySendMediaEffect(const QJsonObject &effect);
@@ -150,6 +153,8 @@ void ApplyEffects(Worker *worker, const QJsonObject &response) {
 			ApplyAlertDialogEffect(worker, effect);
 		} else if (type == QStringLiteral("dismiss_alert_dialog")) {
 			DismissAlertDialogEffect(effect);
+		} else if (type == QStringLiteral("update_alert_progress")) {
+			UpdateAlertProgressEffect(effect);
 		} else if (type == QStringLiteral("rpc_request")) {
 			ApplyRpcRequestEffect(worker, effect);
 		} else if (type == QStringLiteral("send_text")
@@ -166,8 +171,8 @@ void ApplyEffects(Worker *worker, const QJsonObject &response) {
 
 namespace {
 
-QHash<qint64, QPointer<QMessageBox>> &AlertDialogs() {
-	static auto dialogs = QHash<qint64, QPointer<QMessageBox>>();
+QHash<qint64, QPointer<QDialog>> &AlertDialogs() {
+	static auto dialogs = QHash<qint64, QPointer<QDialog>>();
 	return dialogs;
 }
 
@@ -205,8 +210,14 @@ void ApplyAlertDialogEffect(Worker *worker, const QJsonObject &effect) {
 	const auto title = effect.value(QStringLiteral("title"));
 	const auto message = effect.value(QStringLiteral("message"));
 	const auto buttons = effect.value(QStringLiteral("buttons")).toArray();
+	const auto progressStyle = SafeJsonInteger(
+		effect.value(QStringLiteral("progress_style")));
+	const auto progress = SafeJsonInteger(
+		effect.value(QStringLiteral("progress")));
 	if (!dialogIdValue || *dialogIdValue <= 0 || !title.isString()
-		|| !message.isString() || buttons.size() > 100) {
+		|| !message.isString() || !progressStyle || *progressStyle < 0
+		|| *progressStyle > 2 || !progress || *progress < 0
+		|| *progress > 100 || buttons.size() > 100) {
 		return;
 	}
 	const auto dialogId = *dialogIdValue;
@@ -215,17 +226,41 @@ void ApplyAlertDialogEffect(Worker *worker, const QJsonObject &effect) {
 	}
 	auto parent = Core::App().activeWindow();
 	auto parentWidget = parent ? parent->widget().get() : nullptr;
-	auto dialog = new QMessageBox(QMessageBox::Information,
-		title.toString(), message.toString(), QMessageBox::NoButton,
-		parentWidget);
+	auto dialog = static_cast<QDialog*>(nullptr);
+	auto messageDialog = static_cast<QMessageBox*>(nullptr);
+	if (*progressStyle == 0) {
+		messageDialog = new QMessageBox(QMessageBox::Information,
+			title.toString(), message.toString(), QMessageBox::NoButton,
+			parentWidget);
+		dialog = messageDialog;
+	} else {
+		const auto spinner = (*progressStyle == 2);
+		const auto cancelText = effect.value(QStringLiteral("cancelable")).toBool(true)
+			? QStringLiteral("Cancel")
+			: QString();
+		auto progressDialog = new QProgressDialog(message.toString(),
+			cancelText, 0, spinner ? 0 : 100, parentWidget);
+		progressDialog->setWindowTitle(title.toString());
+		progressDialog->setWindowModality(Qt::WindowModal);
+		progressDialog->setMinimumDuration(0);
+		progressDialog->setAutoClose(false);
+		progressDialog->setAutoReset(false);
+		progressDialog->setValue(int(*progress));
+		QObject::connect(progressDialog, &QProgressDialog::canceled,
+			progressDialog, [progressDialog] {
+			progressDialog->setProperty("ayugramCancelled", true);
+			progressDialog->reject();
+		});
+		dialog = progressDialog;
+	}
 	dialog->setAttribute(Qt::WA_DeleteOnClose);
 	const auto cancelable = effect.value(QStringLiteral("cancelable")).toBool(true);
 	dialog->setWindowFlag(Qt::WindowCloseButtonHint, cancelable);
-	if (buttons.isEmpty()) {
-		dialog->addButton(QMessageBox::Ok)->setProperty(
+	if (messageDialog && buttons.isEmpty()) {
+		messageDialog->addButton(QMessageBox::Ok)->setProperty(
 			"ayugramWhich", -1);
 	}
-	for (const auto &value : buttons) {
+	for (const auto &value : (messageDialog ? buttons : QJsonArray())) {
 		if (!value.isObject()) continue;
 		const auto button = value.toObject();
 		const auto text = button.value(QStringLiteral("text"));
@@ -237,12 +272,12 @@ void ApplyAlertDialogEffect(Worker *worker, const QJsonObject &effect) {
 		const auto role = roleName == QStringLiteral("negative")
 			? QMessageBox::RejectRole
 			: QMessageBox::ActionRole;
-		auto abstractButton = dialog->addButton(text.toString(), role);
+		auto abstractButton = messageDialog->addButton(text.toString(), role);
 		abstractButton->setProperty("ayugramWhich", int(*which));
 	}
 	AlertDialogs().insert(dialogId, dialog);
 	const auto workerGuard = QPointer<Worker>(worker);
-	QObject::connect(dialog, &QMessageBox::buttonClicked, dialog,
+	if (messageDialog) QObject::connect(messageDialog, &QMessageBox::buttonClicked, dialog,
 		[workerGuard, dialogId, dialog](QAbstractButton *button) {
 			if (!button) return;
 			const auto which = button->property("ayugramWhich");
@@ -259,7 +294,7 @@ void ApplyAlertDialogEffect(Worker *worker, const QJsonObject &effect) {
 				dialog->setProperty("ayugramBack", true);
 			}
 		});
-	QObject::connect(dialog, &QMessageBox::finished, dialog,
+	QObject::connect(dialog, &QDialog::finished, dialog,
 		[workerGuard, dialogId, dialog](int) {
 			AlertDialogs().remove(dialogId);
 			RequestAlertDialogCallback(workerGuard, dialogId,
@@ -277,6 +312,17 @@ void DismissAlertDialogEffect(const QJsonObject &effect) {
 	if (!dialogId) return;
 	const auto dialog = AlertDialogs().value(*dialogId);
 	if (dialog) dialog->close();
+}
+
+void UpdateAlertProgressEffect(const QJsonObject &effect) {
+	const auto dialogId = SafeJsonInteger(
+		effect.value(QStringLiteral("dialog_id")));
+	const auto progress = SafeJsonInteger(
+		effect.value(QStringLiteral("progress")));
+	if (!dialogId || !progress || *progress < 0 || *progress > 100) return;
+	const auto dialog = qobject_cast<QProgressDialog*>(
+		AlertDialogs().value(*dialogId).data());
+	if (dialog) dialog->setValue(int(*progress));
 }
 
 void ApplyBulletinEffect(const QJsonObject &effect) {
