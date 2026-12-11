@@ -1,11 +1,16 @@
 #include "ayu/plugins/plugin_worker.h"
 
 #include "api/api_common.h"
+#include "api/api_editing.h"
+#include "api/api_text_entities.h"
 #include "apiwrap.h"
+#include "chat_helpers/message_field.h"
 #include "core/application.h"
 #include "data/data_peer_id.h"
 #include "data/data_session.h"
+#include "data/data_web_page.h"
 #include "history/history.h"
+#include "history/history_item.h"
 #include "main/main_account.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
@@ -51,6 +56,64 @@ std::optional<qint64> SafeJsonInteger(const QJsonValue &value) {
 		return std::nullopt;
 	}
 	return static_cast<qint64>(number);
+}
+
+bool AppendTextEntities(TextWithTags &text, const QJsonArray &entities) {
+	const auto tagFor = [](const QJsonObject &part) {
+		const auto type = part.value(QStringLiteral("type")).toString();
+		if (type == QStringLiteral("bold")) return Ui::InputField::kTagBold;
+		if (type == QStringLiteral("italic")) return Ui::InputField::kTagItalic;
+		if (type == QStringLiteral("underline")) return Ui::InputField::kTagUnderline;
+		if (type == QStringLiteral("strike")) return Ui::InputField::kTagStrikeOut;
+		if (type == QStringLiteral("code")) return Ui::InputField::kTagCode;
+		if (type == QStringLiteral("pre")) {
+			return Ui::InputField::kTagPre
+				+ part.value(QStringLiteral("language")).toString();
+		}
+		if (type == QStringLiteral("spoiler")) return Ui::InputField::kTagSpoiler;
+		if (type == QStringLiteral("blockquote")) {
+			return part.value(QStringLiteral("collapsed")).toBool()
+				? Ui::InputField::kTagBlockquoteCollapsed
+				: Ui::InputField::kTagBlockquote;
+		}
+		if (type == QStringLiteral("text_link")) {
+			return part.value(QStringLiteral("url")).toString();
+		}
+		if (type == QStringLiteral("custom_emoji")) {
+			const auto documentId = SafeJsonInteger(
+				part.value(QStringLiteral("document_id")));
+			return documentId && *documentId > 0
+				? Ui::InputField::kCustomEmojiTagStart
+					+ QString::number(*documentId)
+				: QString();
+		}
+		return QString();
+	};
+	for (const auto &entityValue : entities) {
+		const auto entity = entityValue.toObject();
+		const auto offset = SafeJsonInteger(entity.value(QStringLiteral("offset")));
+		const auto length = SafeJsonInteger(entity.value(QStringLiteral("length")));
+		if (!offset || !length || *offset < 0 || *length <= 0
+			|| *offset > text.text.size()
+			|| *length > text.text.size() - *offset) {
+			return false;
+		}
+		auto tag = QString();
+		if (entity.value(QStringLiteral("type")).toString()
+			== QStringLiteral("tag_set")) {
+			for (const auto &part : entity.value(QStringLiteral("tags")).toArray()) {
+				const auto value = tagFor(part.toObject());
+				if (value.isEmpty()) return false;
+				if (!tag.isEmpty()) tag += QChar('\\');
+				tag += value;
+			}
+		} else {
+			tag = tagFor(entity);
+		}
+		if (tag.isEmpty()) return false;
+		text.tags.push_back({ int(*offset), int(*length), std::move(tag) });
+	}
+	return true;
 }
 
 void ApplySendMessageEffect(const QJsonObject &effect) {
@@ -106,65 +169,9 @@ void ApplySendMessageEffect(const QJsonObject &effect) {
 		static_cast<Data::Thread*>(history.operator->()));
 	auto message = Api::MessageToSend(Api::SendAction(thread));
 	message.textWithTags.text = textValue.toString();
-	const auto entities = effect.value(QStringLiteral("entities")).toArray();
-	for (const auto &entityValue : entities) {
-		const auto entity = entityValue.toObject();
-		const auto offset = SafeJsonInteger(entity.value(QStringLiteral("offset")));
-		const auto length = SafeJsonInteger(entity.value(QStringLiteral("length")));
-		if (!offset || !length || *offset < 0 || *length <= 0
-			|| *offset > message.textWithTags.text.size()
-			|| *length > message.textWithTags.text.size() - *offset) {
-			return;
-		}
-		const auto type = entity.value(QStringLiteral("type")).toString();
-		const auto tagFor = [](const QJsonObject &part) {
-			const auto partType = part.value(QStringLiteral("type")).toString();
-			if (partType == QStringLiteral("bold")) {
-				return Ui::InputField::kTagBold;
-			} else if (partType == QStringLiteral("italic")) {
-				return Ui::InputField::kTagItalic;
-			} else if (partType == QStringLiteral("underline")) {
-				return Ui::InputField::kTagUnderline;
-			} else if (partType == QStringLiteral("strike")) {
-				return Ui::InputField::kTagStrikeOut;
-			} else if (partType == QStringLiteral("code")) {
-				return Ui::InputField::kTagCode;
-			} else if (partType == QStringLiteral("pre")) {
-				return Ui::InputField::kTagPre
-					+ part.value(QStringLiteral("language")).toString();
-			} else if (partType == QStringLiteral("spoiler")) {
-				return Ui::InputField::kTagSpoiler;
-			} else if (partType == QStringLiteral("blockquote")) {
-				return part.value(QStringLiteral("collapsed")).toBool()
-					? Ui::InputField::kTagBlockquoteCollapsed
-					: Ui::InputField::kTagBlockquote;
-			} else if (partType == QStringLiteral("text_link")) {
-				return part.value(QStringLiteral("url")).toString();
-			} else if (partType == QStringLiteral("custom_emoji")) {
-				const auto documentId = SafeJsonInteger(
-					part.value(QStringLiteral("document_id")));
-				return documentId && *documentId > 0
-					? Ui::InputField::kCustomEmojiTagStart
-						+ QString::number(*documentId)
-					: QString();
-			}
-			return QString();
-		};
-		auto tag = QString();
-		if (type == QStringLiteral("tag_set")) {
-			const auto parts = entity.value(QStringLiteral("tags")).toArray();
-			for (const auto &partValue : parts) {
-				const auto partTag = tagFor(partValue.toObject());
-				if (partTag.isEmpty()) return;
-				if (!tag.isEmpty()) tag += QChar('\\');
-				tag += partTag;
-			}
-		} else {
-			tag = tagFor(entity);
-		}
-		if (tag.isEmpty()) return;
-		message.textWithTags.tags.push_back({
-			int(*offset), int(*length), std::move(tag) });
+	if (!AppendTextEntities(message.textWithTags,
+		effect.value(QStringLiteral("entities")).toArray())) {
+		return;
 	}
 
 	const auto replyTo = effect.value(QStringLiteral("replyToMsg"));
@@ -326,58 +333,7 @@ void ApplySendMediaEffect(const QJsonObject &effect) {
 	file.caption.text = captionValue.toString();
 	const auto entitiesValue = effect.value(QStringLiteral("entities"));
 	if (!entitiesValue.isUndefined() && !entitiesValue.isArray()) return;
-	for (const auto &entityValue : entitiesValue.toArray()) {
-		const auto entity = entityValue.toObject();
-		const auto offset = SafeJsonInteger(entity.value(QStringLiteral("offset")));
-		const auto length = SafeJsonInteger(entity.value(QStringLiteral("length")));
-		if (!offset || !length || *offset < 0 || *length <= 0
-			|| *offset > file.caption.text.size()
-			|| *length > file.caption.text.size() - *offset) return;
-		const auto tagFor = [](const QJsonObject &part) {
-			const auto type = part.value(QStringLiteral("type")).toString();
-			if (type == QStringLiteral("bold")) return Ui::InputField::kTagBold;
-			if (type == QStringLiteral("italic")) return Ui::InputField::kTagItalic;
-			if (type == QStringLiteral("underline")) return Ui::InputField::kTagUnderline;
-			if (type == QStringLiteral("strike")) return Ui::InputField::kTagStrikeOut;
-			if (type == QStringLiteral("code")) return Ui::InputField::kTagCode;
-			if (type == QStringLiteral("pre")) {
-				return Ui::InputField::kTagPre
-					+ part.value(QStringLiteral("language")).toString();
-			}
-			if (type == QStringLiteral("spoiler")) return Ui::InputField::kTagSpoiler;
-			if (type == QStringLiteral("blockquote")) {
-				return part.value(QStringLiteral("collapsed")).toBool()
-					? Ui::InputField::kTagBlockquoteCollapsed
-					: Ui::InputField::kTagBlockquote;
-			}
-			if (type == QStringLiteral("text_link")) {
-				return part.value(QStringLiteral("url")).toString();
-			}
-			if (type == QStringLiteral("custom_emoji")) {
-				const auto documentId = SafeJsonInteger(
-					part.value(QStringLiteral("document_id")));
-				return documentId && *documentId > 0
-					? Ui::InputField::kCustomEmojiTagStart
-						+ QString::number(*documentId)
-					: QString();
-			}
-			return QString();
-		};
-		auto tag = QString();
-		if (entity.value(QStringLiteral("type")).toString()
-			== QStringLiteral("tag_set")) {
-			for (const auto &part : entity.value(QStringLiteral("tags")).toArray()) {
-				const auto value = tagFor(part.toObject());
-				if (value.isEmpty()) return;
-				if (!tag.isEmpty()) tag += QChar('\\');
-				tag += value;
-			}
-		} else {
-			tag = tagFor(entity);
-		}
-		if (tag.isEmpty()) return;
-		file.caption.tags.push_back({ int(*offset), int(*length), std::move(tag) });
-	}
+	if (!AppendTextEntities(file.caption, entitiesValue.toArray())) return;
 	const auto nativeType = (mediaType == QStringLiteral("document"))
 		? SendMediaType::File
 		: (mediaType == QStringLiteral("audio"))
@@ -385,6 +341,110 @@ void ApplySendMediaEffect(const QJsonObject &effect) {
 		: SendMediaType::Photo;
 	session->api().sendFiles(std::move(list), nativeType, nullptr,
 		std::move(action));
+}
+
+void ApplyEditMessageEffect(const QJsonObject &effect) {
+	const auto peerValue = SafeJsonInteger(effect.value(QStringLiteral("peer")));
+	const auto messageValue = SafeJsonInteger(effect.value(QStringLiteral("message_id")));
+	const auto textValue = effect.value(QStringLiteral("text"));
+	const auto pathValue = effect.value(QStringLiteral("file_path"));
+	const auto withSpoiler = effect.value(QStringLiteral("with_spoiler"));
+	const auto hasText = textValue.isString();
+	const auto hasPath = pathValue.isString() && !pathValue.toString().isEmpty();
+	if (!peerValue || !*peerValue || !messageValue || *messageValue <= 0
+		|| (!hasText && !hasPath)
+		|| (!textValue.isUndefined() && !textValue.isNull() && !hasText)
+		|| (!pathValue.isUndefined() && !pathValue.isNull()
+			&& !pathValue.isString())
+		|| (!withSpoiler.isUndefined() && !withSpoiler.isBool())
+		|| !Core::App().domain().started()) {
+		return;
+	}
+	const auto path = hasPath ? pathValue.toString() : QString();
+	if (hasPath) {
+		const auto info = QFileInfo(path);
+		if (!info.exists() || !info.isFile() || !info.isReadable()) return;
+	}
+
+	auto session = static_cast<Main::Session*>(nullptr);
+	const auto accountValue = effect.value(QStringLiteral("account"));
+	if (accountValue.isNull() || accountValue.isUndefined()) {
+		session = Core::App().domain().active().maybeSession();
+	} else if (const auto index = SafeJsonInteger(accountValue);
+			index && *index >= 0 && *index <= INT_MAX) {
+		for (const auto &[accountIndex, account] : Core::App().domain().accounts()) {
+			if (accountIndex == *index && account) {
+				session = account->maybeSession();
+				break;
+			}
+		}
+	} else {
+		return;
+	}
+	if (!session) return;
+
+	const auto rawPeer = *peerValue;
+	const auto magnitude = static_cast<quint64>(rawPeer < 0 ? -rawPeer : rawPeer);
+	auto peer = PeerId();
+	if (rawPeer > 0) {
+		peer = peerFromUser(UserId(magnitude));
+		if (!session->data().peerLoaded(peer)) return;
+	} else {
+		const auto chat = session->data().chatLoaded(ChatId(magnitude));
+		const auto channel = session->data().channelLoaded(ChannelId(magnitude));
+		if (bool(chat) == bool(channel)) return;
+		peer = chat
+			? peerFromChat(ChatId(magnitude))
+			: peerFromChannel(ChannelId(magnitude));
+	}
+	const auto item = session->data().message(peer, MsgId(*messageValue));
+	if (!item) return;
+
+	auto caption = TextWithTags();
+	if (hasText) {
+		caption.text = textValue.toString();
+		const auto entities = effect.value(QStringLiteral("entities"));
+		if (!entities.isUndefined() && !entities.isArray()) return;
+		if (!AppendTextEntities(caption, entities.toArray())) return;
+	} else {
+		const auto current = item->originalText();
+		caption.text = current.text;
+		caption.tags = TextUtilities::ConvertEntitiesToTextTags(current.entities);
+	}
+	const auto spoilered = withSpoiler.toBool();
+	if (hasPath) {
+		auto list = Storage::PrepareMediaList(QStringList{ path },
+			st::sendMediaPreviewSize, session->user()->isPremium());
+		if (list.error != Ui::PreparedList::Error::None || list.files.empty()) return;
+		auto &file = list.files.front();
+		const auto type = (file.type == Ui::PreparedFile::Type::Photo
+			|| file.type == Ui::PreparedFile::Type::Video)
+			? SendMediaType::Photo
+			: SendMediaType::File;
+		if (type == SendMediaType::File) {
+			file.type = Ui::PreparedFile::Type::File;
+		}
+		file.spoiler = spoilered;
+		const auto thread = not_null<Data::Thread*>(
+			static_cast<Data::Thread*>(item->history().operator->()));
+		auto action = Api::SendAction(thread);
+		action.replaceMediaOf = MsgId(*messageValue);
+		session->api().editMedia(std::move(list), type,
+			std::move(caption), action);
+	} else {
+		auto entities = TextWithEntities{
+			caption.text,
+			TextUtilities::ConvertTextTagsToEntities(caption.tags)
+		};
+		Api::EditTextMessage(
+			not_null<HistoryItem*>(item),
+			entities,
+			Data::WebPageDraft(),
+			Api::SendOptions(),
+			nullptr,
+			nullptr,
+			spoilered);
+	}
 }
 
 } // namespace
@@ -500,6 +560,8 @@ void Worker::readOutput() {
 			} else if (type == QStringLiteral("send_document")
 				|| type == QStringLiteral("send_media")) {
 				ApplySendMediaEffect(effect);
+			} else if (type == QStringLiteral("edit_message")) {
+				ApplyEditMessageEffect(effect);
 			}
 		}
 		const auto guard = QPointer<Worker>(this);

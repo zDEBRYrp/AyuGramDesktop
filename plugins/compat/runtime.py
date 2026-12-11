@@ -38,7 +38,7 @@ class MessageParams:
 
 
 class DesktopMessage:
-    """Read-only subset of Android MessageObject used by portable menu plugins."""
+    """Desktop message handle compatible with portable MessageObject helpers."""
 
     def __init__(self, data):
         if not isinstance(data, dict):

@@ -116,21 +116,26 @@ class AccountClient:
 	def send_message(self, params, parse_mode=None):
 		return send_message(params, parse_mode, account=self.account)
 
-	def send_document(self, peer, path, *, caption="", **kwargs):
+	def send_document(self, peer, path, caption="", **kwargs):
 		return send_document(peer, path, caption=caption,
 			account=self.account, **kwargs)
 
-	def send_photo(self, peer, path, *, caption="", **kwargs):
+	def send_photo(self, peer, path, caption="", high_quality=False, **kwargs):
 		return send_photo(peer, path, caption=caption,
-			account=self.account, **kwargs)
+			high_quality=high_quality, account=self.account, **kwargs)
 
-	def send_video(self, peer, path, *, caption="", **kwargs):
+	def send_video(self, peer, path, caption="", **kwargs):
 		return send_video(peer, path, caption=caption,
 			account=self.account, **kwargs)
 
-	def send_audio(self, peer, path, *, caption="", **kwargs):
+	def send_audio(self, peer, path, caption="", **kwargs):
 		return send_audio(peer, path, caption=caption,
 			account=self.account, **kwargs)
+
+	def edit_message(self, message, text=None, file_path=None,
+			with_spoiler=False, parse_mode=None):
+		return edit_message(message, text, file_path, with_spoiler,
+			parse_mode, account=self.account)
 
 	def __getattr__(self, name):
 		return _unsupported(name)
@@ -326,29 +331,71 @@ def _send_file(media_type, peer, path, *, caption="", account=None,
 	return None
 
 
-def send_document(peer, path, *, caption="", account=None, parse_mode=None, **kwargs):
+def send_document(peer, path, caption="", *, account=None, parse_mode=None, **kwargs):
 	"""Send a local file as a document using Desktop's native upload pipeline."""
 	return _send_file("document", peer, path, caption=caption,
 		account=account, parse_mode=parse_mode, **kwargs)
 
 
-def send_photo(peer, path, *, caption="", high_quality=False,
-		account=None, parse_mode=None, **kwargs):
+def send_photo(peer, path, caption="", high_quality=False,
+		*, account=None, parse_mode=None, **kwargs):
 	"""Send a local image as a Telegram photo."""
 	return _send_file("photo", peer, path, caption=caption,
 		high_quality=high_quality, account=account, parse_mode=parse_mode, **kwargs)
 
 
-def send_video(peer, path, *, caption="", account=None, parse_mode=None, **kwargs):
+def send_video(peer, path, caption="", *, account=None, parse_mode=None, **kwargs):
 	"""Send a local video using Desktop's media preparation pipeline."""
 	return _send_file("video", peer, path, caption=caption,
 		account=account, parse_mode=parse_mode, **kwargs)
 
 
-def send_audio(peer, path, *, caption="", account=None, parse_mode=None, **kwargs):
+def send_audio(peer, path, caption="", *, account=None, parse_mode=None, **kwargs):
 	"""Send a local audio file using Desktop's media preparation pipeline."""
 	return _send_file("audio", peer, path, caption=caption,
 		account=account, parse_mode=parse_mode, **kwargs)
+
+
+def edit_message(message, text=None, file_path=None, with_spoiler=False,
+		parse_mode=None, *, account=None):
+	"""Edit a message represented by the desktop's read-only menu proxy."""
+	data = getattr(message, "_data", None)
+	if not isinstance(data, dict):
+		raise TypeError("message must be a DesktopMessage context object")
+	try:
+		message_id = message.getId()
+		peer = message.getDialogId()
+	except (AttributeError, KeyError, TypeError) as error:
+		raise TypeError("message must expose getId() and getDialogId()") from error
+	if isinstance(message_id, bool) or not isinstance(message_id, int) or message_id <= 0:
+		raise TypeError("message id must be a positive integer")
+	if isinstance(peer, bool) or not isinstance(peer, int) or peer == 0:
+		raise TypeError("message dialog id must be a non-zero integer")
+	if text is not None and not isinstance(text, str):
+		raise TypeError("text must be a string or None")
+	if file_path is not None and (not isinstance(file_path, str) or not file_path):
+		raise TypeError("file_path must be a non-empty local path or None")
+	if text is None and file_path is None:
+		raise ValueError("edit_message requires text or file_path")
+	if type(with_spoiler) is not bool:
+		raise TypeError("with_spoiler must be a boolean")
+	if parse_mode not in (None, "") and not isinstance(parse_mode, str):
+		raise TypeError("parse_mode must be a string or None")
+	if account is None:
+		account = data.get("account")
+	if account is not None and (isinstance(account, bool) or not isinstance(account, int)
+		or account < 0 or account > 9007199254740991):
+		raise TypeError("account must be a non-negative integer")
+	formatted = {"message": text, "entities": []}
+	if text is not None and parse_mode:
+		from text_formatting import parse_text
+		formatted = parse_text(text, parse_mode)
+	from desktop_effects import emit_effect
+	emit_effect({"type": "edit_message", "account": account,
+		"peer": peer, "message_id": message_id,
+		"text": formatted["message"], "entities": formatted["entities"],
+		"file_path": file_path, "with_spoiler": with_spoiler})
+	return None
 
 
 def _unsupported(name):
@@ -362,7 +409,7 @@ def _unsupported(name):
 def __getattr__(name):
 	if name.startswith("__"):
 		raise AttributeError(name)
-	if name in {"send_request", "edit_message", "get_last_fragment", "get_account_instance",
+	if name in {"send_request", "get_last_fragment", "get_account_instance",
 		"get_messages_controller", "get_contacts_controller", "get_media_data_controller",
 		"get_connections_manager", "get_location_controller", "get_notifications_controller",
 		"get_messages_storage", "get_send_messages_helper", "get_file_loader", "get_secret_chat_helper",

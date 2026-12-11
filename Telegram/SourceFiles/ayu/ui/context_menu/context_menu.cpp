@@ -103,6 +103,7 @@ void AddPluginMessageActions(
 		{ QStringLiteral("is_channel"), peer->isChannel() },
 		{ QStringLiteral("has_media"), item->media() != nullptr },
 		{ QStringLiteral("message"), QJsonObject{
+			{ QStringLiteral("account"), accountIndex },
 			{ QStringLiteral("id"), messageId },
 			{ QStringLiteral("text"), messageText },
 			{ QStringLiteral("dialog_id"), qint64(dialogId) },

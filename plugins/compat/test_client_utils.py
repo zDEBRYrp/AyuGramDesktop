@@ -1,12 +1,44 @@
 import unittest
 from concurrent.futures import CancelledError
 
-from client_utils import account_scope, get_client, get_hook_account, run_on_queue, send_audio, send_document, send_message, send_photo, send_text, send_video
+from client_utils import account_scope, edit_message, get_client, get_hook_account, run_on_queue, send_audio, send_document, send_message, send_photo, send_text, send_video
 from desktop_effects import collect_effects
 from text_formatting import parse_text
 
 
 class ClientUtilsTests(unittest.TestCase):
+    class MessageProxy:
+        _data = {"account": 4}
+
+        def getId(self):
+            return 91
+
+        def getDialogId(self):
+            return -42
+
+    def test_edit_message_formats_text_and_uses_message_account(self):
+        with collect_effects() as effects:
+            edit_message(self.MessageProxy(), "<b>edited</b>", None, False, "HTML")
+        self.assertEqual(effects[0], {
+            "type": "edit_message", "account": 4, "peer": -42,
+            "message_id": 91, "text": "edited",
+            "entities": [{"type": "tag_set", "offset": 0, "length": 6,
+                "tags": [{"type": "bold"}]}],
+            "file_path": None, "with_spoiler": False})
+
+    def test_edit_message_can_replace_media_without_changing_caption(self):
+        with collect_effects() as effects:
+            edit_message(self.MessageProxy(), file_path="/tmp/new.jpg",
+                with_spoiler=True, account=7)
+        self.assertEqual(effects[0]["account"], 7)
+        self.assertIsNone(effects[0]["text"])
+        self.assertEqual(effects[0]["file_path"], "/tmp/new.jpg")
+        self.assertTrue(effects[0]["with_spoiler"])
+
+    def test_edit_message_rejects_non_desktop_objects(self):
+        with self.assertRaises(TypeError):
+            edit_message(object(), text="edited")
+
     def test_send_document_uses_native_file_effect(self):
         with collect_effects() as effects:
             self.assertIsNone(send_document(-42, r"C:\\tmp\\file.bin",
