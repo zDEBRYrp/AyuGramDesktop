@@ -83,6 +83,37 @@ class AndroidUtilsTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Input is disabled"):
             connection.getInputStream()
 
+    def test_http_connection_can_disable_redirect_following_per_instance(self):
+        from android_telegram import _DesktopHttpConnection
+        from unittest.mock import Mock
+        response = io.BytesIO(b"redirect")
+        response.status = 302
+        response.reason = "Found"
+        response.headers = Message()
+        opener = Mock()
+        opener.open.return_value = response
+        connection = _DesktopHttpConnection("https://example.test/start")
+        self.assertTrue(connection.getInstanceFollowRedirects())
+        connection.setInstanceFollowRedirects(False)
+        self.assertFalse(connection.getInstanceFollowRedirects())
+        with patch("android_telegram.urllib.request.build_opener",
+                return_value=opener) as build_opener:
+            self.assertEqual(connection.getResponseCode(), 302)
+        build_opener.assert_called_once()
+        opener.open.assert_called_once()
+        connection.disconnect()
+
+    def test_http_connection_default_redirect_setting_is_restored(self):
+        from android_telegram import _DesktopHttpConnection
+        original = _DesktopHttpConnection.getFollowRedirects()
+        try:
+            _DesktopHttpConnection.setFollowRedirects(False)
+            self.assertFalse(_DesktopHttpConnection.getFollowRedirects())
+            self.assertFalse(_DesktopHttpConnection(
+                "https://example.test").getInstanceFollowRedirects())
+        finally:
+            _DesktopHttpConnection.setFollowRedirects(original)
+
     def test_http_connection_exposes_error_body_on_error_stream(self):
         from android_telegram import _DesktopHttpConnection
         error = urllib.error.HTTPError("https://example.test", 400,

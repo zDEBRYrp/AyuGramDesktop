@@ -2951,6 +2951,7 @@ class _DesktopHttpConnection:
 	HTTP_NOT_FOUND = 404
 	HTTP_BAD_REQUEST = 400
 	HTTP_INTERNAL_ERROR = 500
+	_default_follow_redirects = True
 
 	def __init__(self, url):
 		self.url = str(url)
@@ -2961,7 +2962,28 @@ class _DesktopHttpConnection:
 		self._do_input = True
 		self._do_output = False
 		self._use_caches = True
+		self._follow_redirects = type(self)._default_follow_redirects
 		self._output = io.BytesIO()
+
+	@classmethod
+	def setFollowRedirects(cls, enabled):
+		if not isinstance(enabled, bool):
+			raise TypeError("setFollowRedirects expects a boolean")
+		cls._default_follow_redirects = enabled
+
+	@classmethod
+	def getFollowRedirects(cls):
+		return cls._default_follow_redirects
+
+	def setInstanceFollowRedirects(self, enabled):
+		if not isinstance(enabled, bool):
+			raise TypeError("setInstanceFollowRedirects expects a boolean")
+		if self._response is not None:
+			raise RuntimeError("Cannot change redirect mode after connecting")
+		self._follow_redirects = enabled
+
+	def getInstanceFollowRedirects(self):
+		return self._follow_redirects
 
 	def setRequestProperty(self, key, value):
 		if self._response is not None:
@@ -3041,7 +3063,13 @@ class _DesktopHttpConnection:
 		request = urllib.request.Request(
 			self.url, data=body, headers=self.headers, method=self._method)
 		try:
-			self._response = urllib.request.urlopen(request, timeout=self.timeout)
+			if self._follow_redirects:
+				self._response = urllib.request.urlopen(request, timeout=self.timeout)
+			else:
+				handler = urllib.request.HTTPRedirectHandler()
+				handler.redirect_request = lambda *args, **kwargs: None
+				self._response = urllib.request.build_opener(handler).open(
+					request, timeout=self.timeout)
 		except urllib.error.HTTPError as error:
 			# Java exposes non-2xx bodies through getErrorStream().
 			self._response = error
