@@ -106,6 +106,10 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(message.messageOwner.entities.get(0).kind, "bold")
         self.assertEqual(message.messageOwner.entities.get(1).url,
             "https://example.com")
+        clone = type(message.messageOwner.entities.get(1))()
+        self.assertEqual(clone.kind, "text_link")
+        clone.url = message.messageOwner.entities.get(1).url
+        self.assertEqual(clone.url, "https://example.com")
 
     def test_shared_config_proxy_save_preserves_existing_secret_privately(self):
         from android_telegram import SharedConfig

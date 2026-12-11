@@ -2009,9 +2009,15 @@ class _MessageEntity:
 
 
 def _entity_constructor(kind, extra=()):
-	def construct(offset=0, length=0, *values):
-		return _MessageEntity(kind, offset, length, **dict(zip(extra, values)))
-	return construct
+	class Entity(_MessageEntity):
+		def __init__(self, offset=0, length=0, *values):
+			super().__init__(kind, offset, length,
+				**dict(zip(extra, values)))
+	name = {
+		"text_link": "TextUrl",
+		"custom_emoji": "CustomEmoji",
+	}.get(kind, kind.title().replace("_", ""))
+	return type("TL_messageEntity" + name, (Entity,), {})
 
 
 class _ForwardMessages(TLRequest):
