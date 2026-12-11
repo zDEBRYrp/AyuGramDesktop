@@ -255,6 +255,33 @@ class AndroidUtilsTests(unittest.TestCase):
         self.assertEqual(ord(value.charAt(1)), 0xD83D)
         self.assertEqual(ord(value.charAt(2)), 0xDE00)
 
+    def test_java_thread_runs_targets_with_copied_plugin_context(self):
+        import contextvars
+        from android_telegram import install_modules
+        install_modules()
+        from java.lang import Thread
+
+        token = contextvars.ContextVar("plugin-thread-test")
+        token.set("account-bound")
+        result = []
+        thread = Thread(lambda: result.append(token.get()), "plugin-worker")
+        self.assertEqual(thread.getName(), "plugin-worker")
+        thread.start()
+        thread.join(1000)
+        self.assertFalse(thread.isAlive())
+        self.assertEqual(thread.getName(), "plugin-worker")
+        self.assertEqual(result, ["account-bound"])
+
+        class Worker(Thread):
+            def run(self):
+                result.append("subclass")
+
+        worker = Worker()
+        worker.start()
+        worker.join()
+        self.assertEqual(result, ["account-bound", "subclass"])
+        self.assertIsNotNone(Thread.currentThread().getName())
+
     def test_java_http_stream_read_fills_mutable_buffer(self):
         from android_telegram import _DesktopHttpInputStream
         from io import BytesIO

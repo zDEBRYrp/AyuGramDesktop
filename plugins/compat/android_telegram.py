@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import inspect
 import io
+import threading
+import contextvars
 import time
 import email.utils
 import urllib.request
@@ -2808,9 +2810,98 @@ class _JavaRunnable:
 		raise NotImplementedError
 
 
+class _JavaThread:
+	MIN_PRIORITY = 1
+	NORM_PRIORITY = 5
+	MAX_PRIORITY = 10
+
+	def __init__(self, target=None, name=None):
+		if target is not None and not callable(target) \
+				and not callable(getattr(target, "run", None)):
+			raise TypeError("Thread target must be callable or Runnable")
+		self._target = target
+		self._context = contextvars.copy_context()
+		self._interrupted = threading.Event()
+		self._thread = threading.Thread(target=self._entry, name=name)
+
+	def _entry(self):
+		self._context.run(self.run)
+
+	def run(self):
+		if self._target is None:
+			return None
+		callback = getattr(self._target, "run", None)
+		return callback() if callable(callback) else self._target()
+
+	def start(self):
+		self._thread.start()
+
+	def join(self, milliseconds=None):
+		if milliseconds is None:
+			self._thread.join()
+			return None
+		if isinstance(milliseconds, bool) or not isinstance(milliseconds, (int, float)):
+			raise TypeError("Thread.join timeout must be numeric")
+		if milliseconds < 0:
+			raise ValueError("Thread.join timeout must be non-negative")
+		self._thread.join(milliseconds / 1000)
+		return None
+
+	def isAlive(self):
+		return self._thread.is_alive()
+
+	def is_alive(self):
+		return self.isAlive()
+
+	def getName(self):
+		return self._thread.name
+
+	def setName(self, name):
+		self._thread.name = str(name)
+
+	def getId(self):
+		return self._thread.ident or -1
+
+	def setDaemon(self, daemon):
+		self._thread.daemon = bool(daemon)
+
+	def isDaemon(self):
+		return self._thread.daemon
+
+	def interrupt(self):
+		self._interrupted.set()
+
+	def isInterrupted(self):
+		return self._interrupted.is_set()
+
+	@staticmethod
+	def sleep(milliseconds):
+		if isinstance(milliseconds, bool) or not isinstance(milliseconds, (int, float)):
+			raise TypeError("Thread.sleep duration must be numeric")
+		if milliseconds < 0:
+			raise ValueError("Thread.sleep duration must be non-negative")
+		time.sleep(milliseconds / 1000)
+
+	@staticmethod
+	def yield_():
+		time.sleep(0)
+
+	@classmethod
+	def currentThread(cls):
+		thread = cls.__new__(cls)
+		thread._thread = threading.current_thread()
+		thread._target = None
+		thread._context = contextvars.copy_context()
+		thread._interrupted = threading.Event()
+		return thread
+
+
 class _UtilitiesCallback:
 	def run(self, value):
 		raise NotImplementedError
+
+
+setattr(_JavaThread, "yield", staticmethod(_JavaThread.yield_))
 
 
 class _DesktopLooper:
@@ -3752,6 +3843,7 @@ def install_modules():
 	java_lang.StringBuilder = _JavaStringBuilder
 	java_lang.Class = _JavaClassObject
 	java_lang.Runnable = _JavaRunnable
+	java_lang.Thread = _JavaThread
 	java_reflect = package("java.lang.reflect")
 	java_lang.reflect = java_reflect
 	java_reflect.Array = _JavaReflectionArray
