@@ -47,14 +47,17 @@ class Hello(BasePlugin):
         from android_telegram import ConnectionsManager
         from unittest.mock import patch
 
-        with patch("client_utils.monotonic", return_value=200):
+        with patch("client_utils.monotonic", return_value=200), patch(
+                "client_utils.wall_time", return_value=1_699_999_990):
             self.runtime.set_account_context(5, {"server_time": 1_700_000_000})
         with patch("android_telegram.time.monotonic", return_value=200):
-            self.assertEqual(ConnectionsManager.getInstance(5).getCurrentTime(),
-                1_700_000_000)
+            manager = ConnectionsManager.getInstance(5)
+            self.assertEqual(manager.getCurrentTime(), 1_700_000_000)
+            self.assertEqual(manager.getCurrentTimeMillis(), 1_700_000_000_000)
+            self.assertEqual(manager.getTimeDifference(), 10)
         with patch("android_telegram.time.monotonic", return_value=205.9):
-            self.assertEqual(ConnectionsManager.getInstance(5).getCurrentTime(),
-                1_700_000_005)
+            self.assertEqual(manager.getCurrentTime(), 1_700_000_005)
+            self.assertEqual(manager.getCurrentTimeMillis(), 1_700_000_005_900)
 
     def test_connections_manager_current_time_falls_back_without_context(self):
         from android_telegram import ConnectionsManager

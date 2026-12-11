@@ -646,15 +646,31 @@ class ConnectionsManager:
 		return self._states.get(self.account, self.ConnectionStateWaitingForNetwork)
 
 	def getCurrentTime(self):
-		"""Return the account's latest server-time sample, advanced locally."""
+		return int(self._current_server_time())
+
+	def getCurrentTimeMillis(self):
+		return int(self._current_server_time() * 1000)
+
+	def getTimeDifference(self):
+		"""Return the account's sampled server-minus-local time difference."""
+		context = get_account_context(self.account)
+		server_time = context.get("server_time")
+		wall_time = context.get("server_time_wall")
+		if (isinstance(server_time, bool) or not isinstance(server_time, (int, float))
+				or isinstance(wall_time, bool)
+				or not isinstance(wall_time, (int, float))):
+			return 0
+		return int(server_time - wall_time)
+
+	def _current_server_time(self):
 		context = get_account_context(self.account)
 		server_time = context.get("server_time")
 		received_at = context.get("server_time_monotonic")
 		if (isinstance(server_time, bool) or not isinstance(server_time, (int, float))
 				or isinstance(received_at, bool)
 				or not isinstance(received_at, (int, float))):
-			return int(time.time())
-		return int(server_time + max(time.monotonic() - received_at, 0))
+			return time.time()
+		return server_time + max(time.monotonic() - received_at, 0)
 
 	def sendRequest(self, request, delegate, flags=0):
 		if isinstance(flags, bool) or not isinstance(flags, int):

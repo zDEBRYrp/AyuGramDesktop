@@ -9,7 +9,7 @@ from functools import partial
 from itertools import count
 import math
 from threading import Lock, Timer
-from time import monotonic
+from time import monotonic, time as wall_time
 from types import SimpleNamespace
 
 STAGE_QUEUE = "stageQueue"
@@ -108,6 +108,7 @@ def set_account_context(account, context):
 	if isinstance(stored.get("server_time"), (int, float)) and not isinstance(
 			stored.get("server_time"), bool):
 		stored["server_time_monotonic"] = monotonic()
+		stored["server_time_wall"] = wall_time()
 	_account_contexts[account] = stored
 	return True
 
