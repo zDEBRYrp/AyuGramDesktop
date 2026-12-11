@@ -2,6 +2,7 @@ import io
 import unittest
 import tempfile
 import urllib.error
+from email.message import Message
 from unittest.mock import patch
 from pathlib import Path
 
@@ -33,6 +34,9 @@ class AndroidUtilsTests(unittest.TestCase):
         response = io.BytesIO(b"accepted")
         response.status = 201
         response.reason = "Created"
+        response.headers = Message()
+        response.headers["Content-Type"] = "application/json"
+        response.headers["Content-Length"] = "8"
         seen = []
         def open_request(request, timeout=None):
             seen.append((request.get_method(), request.data, request.headers, timeout))
@@ -46,9 +50,27 @@ class AndroidUtilsTests(unittest.TestCase):
             self.assertEqual(connection.getResponseCode(), 201)
             self.assertIsNone(connection.getErrorStream())
             self.assertEqual(connection.getInputStream().read(), b"accepted")
+            self.assertEqual(connection.getContentType(), "application/json")
+            self.assertEqual(connection.getContentLength(), 8)
+            self.assertEqual(connection.getHeaderField("content-type"), "application/json")
+            self.assertEqual(connection.getHeaderFieldKey(0), "Content-Type")
+            self.assertEqual(connection.getHeaderField(0), "application/json")
+            self.assertEqual(connection.getHeaderFields()["Content-Length"], ["8"])
         self.assertEqual(seen[0][0:2], ("POST", b'{"ok":true}'))
         self.assertIn(("Content-type", "application/json"), seen[0][2].items())
         connection.disconnect()
+
+    def test_http_connection_input_and_cache_options(self):
+        from android_telegram import _DesktopHttpConnection
+        connection = _DesktopHttpConnection("https://example.test")
+        self.assertTrue(connection.getDoInput())
+        self.assertTrue(connection.getUseCaches())
+        connection.setDoInput(False)
+        connection.setUseCaches(False)
+        self.assertFalse(connection.getDoInput())
+        self.assertFalse(connection.getUseCaches())
+        with self.assertRaisesRegex(RuntimeError, "Input is disabled"):
+            connection.getInputStream()
 
     def test_http_connection_exposes_error_body_on_error_stream(self):
         from android_telegram import _DesktopHttpConnection

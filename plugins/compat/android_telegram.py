@@ -2957,7 +2957,9 @@ class _DesktopHttpConnection:
 		self.timeout = None
 		self._response = None
 		self._method = "GET"
+		self._do_input = True
 		self._do_output = False
+		self._use_caches = True
 		self._output = io.BytesIO()
 
 	def setRequestProperty(self, key, value):
@@ -2968,6 +2970,22 @@ class _DesktopHttpConnection:
 
 	def setReadTimeout(self, timeout):
 		self.timeout = max(0, int(timeout)) / 1000
+
+	def setDoInput(self, enabled):
+		if not isinstance(enabled, bool):
+			raise TypeError("setDoInput expects a boolean")
+		self._do_input = enabled
+
+	def getDoInput(self):
+		return self._do_input
+
+	def setUseCaches(self, enabled):
+		if not isinstance(enabled, bool):
+			raise TypeError("setUseCaches expects a boolean")
+		self._use_caches = enabled
+
+	def getUseCaches(self):
+		return self._use_caches
 
 	def setRequestMethod(self, method):
 		method = str(method).upper()
@@ -3007,6 +3025,8 @@ class _DesktopHttpConnection:
 		return int(self._response.status)
 
 	def getInputStream(self):
+		if not self._do_input:
+			raise RuntimeError("Input is disabled for this connection")
 		if self._response is None:
 			self.connect()
 		return _DesktopHttpInputStream(self._response)
@@ -3021,6 +3041,45 @@ class _DesktopHttpConnection:
 		if self._response is None:
 			self.connect()
 		return str(self._response.reason)
+
+	def getHeaderField(self, name):
+		if self._response is None:
+			self.connect()
+		if isinstance(name, bool):
+			raise TypeError("header index must be an integer or name")
+		if isinstance(name, int):
+			headers = list(self._response.headers.items())
+			return headers[name][1] if 0 <= name < len(headers) else None
+		return self._response.headers.get(str(name))
+
+	def getHeaderFieldKey(self, index):
+		if isinstance(index, bool) or not isinstance(index, int):
+			raise TypeError("header index must be an integer")
+		if self._response is None:
+			self.connect()
+		headers = list(self._response.headers.items())
+		return headers[index][0] if 0 <= index < len(headers) else None
+
+	def getHeaderFields(self):
+		if self._response is None:
+			self.connect()
+		return {name: [value] for name, value in self._response.headers.items()}
+
+	def getContentType(self):
+		return self.getHeaderField("Content-Type")
+
+	def getContentLength(self):
+		value = self.getHeaderField("Content-Length")
+		try:
+			return int(value)
+		except (TypeError, ValueError):
+			return -1
+
+	def getContentLengthLong(self):
+		return self.getContentLength()
+
+	def getURL(self):
+		return _DesktopUri(self.url)
 
 	def disconnect(self):
 		if self._response is not None:
