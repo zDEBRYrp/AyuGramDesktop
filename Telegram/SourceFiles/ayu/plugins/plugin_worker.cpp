@@ -17,8 +17,10 @@
 #include "main/main_session.h"
 #include "storage/localimageloader.h"
 #include "storage/storage_media_prepare.h"
+#include "ui/toast/toast.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/widgets/fields/input_field.h"
+#include "window/window_controller.h"
 #include "styles/style_boxes.h"
 
 #include <QtCore/QJsonDocument>
@@ -115,6 +117,49 @@ bool AppendTextEntities(TextWithTags &text, const QJsonArray &entities) {
 		text.tags.push_back({ int(*offset), int(*length), std::move(tag) });
 	}
 	return true;
+}
+
+void ApplyBulletinEffect(const QJsonObject &effect);
+void ApplySendMessageEffect(const QJsonObject &effect);
+void ApplySendMediaEffect(const QJsonObject &effect);
+void ApplyEditMessageEffect(const QJsonObject &effect);
+
+void ApplyEffects(const QJsonObject &response) {
+	for (const auto &effectValue : response.value(
+		QStringLiteral("effects")).toArray()) {
+		const auto effect = effectValue.toObject();
+		const auto type = effect.value(QStringLiteral("type")).toString();
+		if (type == QStringLiteral("clipboard")
+			&& effect.value(QStringLiteral("text")).isString()) {
+			if (const auto clipboard = QGuiApplication::clipboard()) {
+				clipboard->setText(effect.value(QStringLiteral("text")).toString());
+			}
+		} else if (type == QStringLiteral("bulletin")) {
+			ApplyBulletinEffect(effect);
+		} else if (type == QStringLiteral("send_text")
+			|| type == QStringLiteral("send_message")) {
+			ApplySendMessageEffect(effect);
+		} else if (type == QStringLiteral("send_document")
+			|| type == QStringLiteral("send_media")) {
+			ApplySendMediaEffect(effect);
+		} else if (type == QStringLiteral("edit_message")) {
+			ApplyEditMessageEffect(effect);
+		}
+	}
+}
+
+void ApplyBulletinEffect(const QJsonObject &effect) {
+	const auto text = effect.value(QStringLiteral("text"));
+	const auto duration = effect.value(QStringLiteral("duration"));
+	if (!text.isString() || text.toString().isEmpty()
+		|| !duration.isDouble() || !Core::App().domain().started()) {
+		return;
+	}
+	const auto milliseconds = SafeJsonInteger(duration);
+	if (!milliseconds || *milliseconds < 0 || *milliseconds > 60000) return;
+	if (const auto window = Core::App().activeWindow()) {
+		window->showToast(text.toString(), crl::time(*milliseconds));
+	}
 }
 
 void ApplySendMessageEffect(const QJsonObject &effect) {
@@ -546,25 +591,7 @@ void Worker::readOutput() {
 		}
 		auto callback = std::move(found->second);
 		_pending.erase(found);
-		const auto effects = response.value(QStringLiteral("effects")).toArray();
-		for (const auto &effectValue : effects) {
-			const auto effect = effectValue.toObject();
-			const auto type = effect.value(QStringLiteral("type")).toString();
-			if (type == QStringLiteral("clipboard")
-				&& effect.value(QStringLiteral("text")).isString()) {
-				if (const auto clipboard = QGuiApplication::clipboard()) {
-					clipboard->setText(effect.value(QStringLiteral("text")).toString());
-				}
-			} else if (type == QStringLiteral("send_text")
-				|| type == QStringLiteral("send_message")) {
-				ApplySendMessageEffect(effect);
-			} else if (type == QStringLiteral("send_document")
-				|| type == QStringLiteral("send_media")) {
-				ApplySendMediaEffect(effect);
-			} else if (type == QStringLiteral("edit_message")) {
-				ApplyEditMessageEffect(effect);
-			}
-		}
+		ApplyEffects(response);
 		const auto guard = QPointer<Worker>(this);
 		callback(response);
 		if (!guard) {

@@ -185,6 +185,20 @@ class Plugin(BasePlugin):
         result = __import__("client_utils").run_on_queue(lambda: 42).result(timeout=2)
         self.assertEqual(result, 42)
 
+    def test_bulletin_helper_emits_desktop_effects(self):
+        from desktop_effects import collect_effects
+        from ui.bulletin import BulletinHelper
+        with collect_effects() as effects:
+            self.assertTrue(BulletinHelper.show_info("Found 42 members"))
+            self.assertTrue(BulletinHelper.showSuccess("Done", duration=1000))
+            self.assertTrue(BulletinHelper.show_error("Failed", 3000))
+            self.assertFalse(BulletinHelper.show_info(""))
+        self.assertEqual(effects, [
+            {"type": "bulletin", "text": "Found 42 members", "kind": "info", "duration": 2500},
+            {"type": "bulletin", "text": "Done", "kind": "success", "duration": 1000},
+            {"type": "bulletin", "text": "Failed", "kind": "error", "duration": 3500},
+        ])
+
     def test_text_setting_click_callback_runs_in_plugin_scope(self):
         path = self.plugin("text_action", '''
 from base_plugin import BasePlugin
