@@ -358,6 +358,36 @@ class Plugin(BasePlugin):
         self.assertEqual(plugin.get_setting("java_basics"), [
             True, True, "android_telegram._JavaObject", "ABnull", 6, True])
 
+    def test_java_class_resolves_sdk_class_inputs(self):
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from hook_utils import java_class
+from java import jclass
+from java.lang import StringBuilder
+class Parent: pass
+class Child(Parent): pass
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        string_builder = java_class("java.lang.StringBuilder")
+        primitive = java_class("int")
+        parent = java_class(Parent)
+        child = java_class(Child)
+        builder = StringBuilder()
+        self.set_setting("class_lookup", [
+            string_builder.getName(), string_builder.isInstance(builder),
+            java_class(jclass("java.lang.StringBuilder")).getName(),
+            java_class(builder.getClass()).getName(),
+            primitive.getName(), primitive.isPrimitive(),
+            parent.isAssignableFrom(child), child.getSuperclass().getName(),
+            java_class("android.missing.Type") is None,
+        ])
+''')
+        self.assertEqual(plugin.get_setting("class_lookup"), [
+            "android_telegram._JavaStringBuilder", True,
+            "android_telegram._JavaStringBuilder",
+            "android_telegram._JavaStringBuilder", "int", True,
+            True, "Xposed Test.Parent", True])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -651,12 +651,38 @@ class _JavaLocale:
 
 
 class _JavaClassReflection:
-	def __init__(self, target):
+	def __init__(self, target, name=None):
 		self.target = target
+		self._name = name
 
 	def getName(self):
+		if self._name is not None:
+			return self._name
 		return getattr(self.target, "__module__", "") + "." + getattr(
 			self.target, "__name__", type(self.target).__name__)
+
+	def isPrimitive(self):
+		return self._name in {"boolean", "byte", "char", "short", "int",
+			"long", "float", "double", "void"}
+
+	def isInstance(self, value):
+		return isinstance(value, self.target)
+
+	def isAssignableFrom(self, other):
+		from hook_utils import java_class
+		other = java_class(other)
+		if other is None:
+			return False
+		try:
+			return issubclass(other.target, self.target)
+		except TypeError:
+			return False
+
+	def getSuperclass(self):
+		parent = getattr(self.target, "__base__", None)
+		if parent is None or parent is object:
+			return None
+		return _JavaClassReflection(parent)
 
 	def getDeclaredMethod(self, name, *parameter_types):
 		from hook_utils import get_method
@@ -695,7 +721,7 @@ class _JavaObject:
 		return str(self)
 
 
-class _JavaStringBuilder:
+class _JavaStringBuilder(_JavaObject):
 	def __init__(self, value=""):
 		self._parts = [str(value)]
 

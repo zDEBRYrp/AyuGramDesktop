@@ -28,6 +28,47 @@ def find_class(name):
     return None
 
 
+def java_class(clazz):
+    """Resolve an exteraGram-style class value to desktop reflection metadata.
+
+    The Android SDK returns ``java.lang.Class`` objects for strings, Java
+    proxies, and existing Class values. The desktop shim provides reflection
+    for its Python-backed classes and common primitive names; unavailable
+    Android classes return ``None`` rather than pretending to be supported.
+    """
+    from android_telegram import _JavaClassAdapter, _JavaClassReflection
+
+    if isinstance(clazz, _JavaClassReflection):
+        return clazz
+    primitives = {
+        "boolean": (bool, "boolean"),
+        "byte": (int, "byte"),
+        "char": (str, "char"),
+        "short": (int, "short"),
+        "int": (int, "int"),
+        "long": (int, "long"),
+        "float": (float, "float"),
+        "double": (float, "double"),
+        "void": (type(None), "void"),
+    }
+    if isinstance(clazz, str):
+        primitive = primitives.get(clazz)
+        if primitive is not None:
+            return _JavaClassReflection(*primitive)
+        clazz = find_class(clazz)
+    if isinstance(clazz, _JavaClassAdapter):
+        clazz = clazz._target
+    elif not isinstance(clazz, type) and hasattr(clazz, "getClass"):
+        try:
+            result = clazz.getClass()
+        except (AttributeError, TypeError):
+            return None
+        return result if isinstance(result, _JavaClassReflection) else None
+    if isinstance(clazz, type):
+        return _JavaClassReflection(clazz)
+    return None
+
+
 def _owner(value):
     if isinstance(value, str):
         value = find_class(value)
