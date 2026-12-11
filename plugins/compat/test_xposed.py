@@ -115,6 +115,38 @@ class Plugin(BasePlugin):
         self.assertTrue(plugin.unhook_partial(plugin.partial))
         self.assertFalse(plugin.invoke_channel_check(chat))
 
+    def test_field_read_and_write_partial_hooks_are_scoped_to_method(self):
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from hook_utils import get_field, get_method
+class Target:
+    value: int
+    def __init__(self):
+        self.value = 5
+    def read_value(self):
+        return self.value
+    def write_value(self, value):
+        self.value = value
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.target = Target()
+        field = get_field(Target, "value")
+        self.read_hook = self.hook_field_read(
+            get_method(Target, "read_value"), field,
+            lambda chain: chain.proceed() * 2)
+        self.write_hook = self.hook_field_write(
+            get_method(Target, "write_value"), field,
+            lambda chain: chain.proceed(min(chain.arg(0), 100)))
+''')
+        self.assertEqual(plugin.target.read_value(), 10)
+        self.assertEqual(plugin.target.value, 5)
+        plugin.target.write_value(150)
+        self.assertEqual(plugin.target.value, 100)
+        self.assertEqual(plugin.target.read_value(), 200)
+        self.assertTrue(plugin.unhook_partial(plugin.read_hook))
+        self.assertTrue(plugin.unhook_partial(plugin.write_hook))
+        self.assertEqual(plugin.target.read_value(), 100)
+
     def test_hook_load_failure_restores_patched_method(self):
         from org.telegram.messenger import ChatObject
 

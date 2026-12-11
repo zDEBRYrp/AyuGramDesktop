@@ -349,6 +349,14 @@ class BasePlugin:
         from xposed import hook_call_site
         return hook_call_site(self, in_method, callee, callback, occurrence, priority)
 
+    def hook_field_read(self, in_method, field, callback, occurrence=-1, priority=0):
+        from xposed import hook_field_read
+        return hook_field_read(self, in_method, field, callback, occurrence, priority)
+
+    def hook_field_write(self, in_method, field, callback, occurrence=-1, priority=0):
+        from xposed import hook_field_write
+        return hook_field_write(self, in_method, field, callback, occurrence, priority)
+
     def unhook_partial(self, handle):
         from xposed import unhook_partial
         return unhook_partial(self, handle)
@@ -370,8 +378,6 @@ class BasePlugin:
         # can be hooked; Android app/JVM methods are not present on Desktop.
         return False
 
-    hook_field_read = _unsupported_android_hook
-    hook_field_write = _unsupported_android_hook
     hook_string_constant = _unsupported_android_hook
 
     def client(self, account=None):

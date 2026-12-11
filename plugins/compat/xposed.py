@@ -11,6 +11,8 @@ from functools import wraps
 
 _logger = logging.getLogger("ayugram.plugin.hooks")
 _targets = {}
+_field_targets = {}
+_field_classes = {}
 _tokens = itertools.count(1)
 
 
@@ -335,6 +337,113 @@ def _dispatch_call_sites(key, this_object, args, invoke_original):
     return proceed(0, tuple(args))
 
 
+def _dispatch_field_access(instance, name, kind, invoke_original):
+    caller = inspect.currentframe().f_back.f_back
+    owner = type(instance)
+    state = None
+    for candidate in owner.__mro__:
+        state = _field_targets.get((candidate, name))
+        if state:
+            records = [record for record in state[kind]
+                if caller is not None and caller.f_code is record.caller_code]
+            if records:
+                break
+            state = None
+    if state is None:
+        return invoke_original()
+    records.sort(key=lambda record: (-record.priority, record.handle.token))
+    if kind == "read":
+        value = invoke_original()
+        base_args = (value,)
+        original = lambda _args: value
+    else:
+        base_args = (invoke_original[1],)
+        original = lambda values: invoke_original[0](values[0])
+
+    def proceed(index, args):
+        if index >= len(records):
+            return original(args)
+        record = records[index]
+        chain = PartialChain(instance, args,
+            lambda replacement: proceed(index + 1, replacement))
+        return record.callback(chain)
+
+    return proceed(0, base_args)
+
+
+def _install_field_class(owner):
+    if owner in _field_classes:
+        return
+    original_getattribute = owner.__dict__.get("__getattribute__")
+    original_setattr = owner.__dict__.get("__setattr__")
+    if original_getattribute is None or original_setattr is None:
+        inherited = next((_field_classes[parent] for parent in owner.__mro__[1:]
+            if parent in _field_classes), None)
+        if inherited is not None:
+            original_getattribute = original_getattribute or inherited[0]
+            original_setattr = original_setattr or inherited[1]
+    original_getattribute = original_getattribute or owner.__getattribute__
+    original_setattr = original_setattr or owner.__setattr__
+
+    def getattribute(instance, name):
+        if not isinstance(name, str):
+            return original_getattribute(instance, name)
+        return _dispatch_field_access(instance, name, "read",
+            lambda: original_getattribute(instance, name))
+
+    def setattr_(instance, name, value):
+        if not isinstance(name, str):
+            return original_setattr(instance, name, value)
+        return _dispatch_field_access(instance, name, "write",
+            (lambda replacement: original_setattr(instance, name, replacement), value))
+
+    _field_classes[owner] = (original_getattribute, original_setattr,
+        getattribute, setattr_)
+    owner.__getattribute__ = getattribute
+    owner.__setattr__ = setattr_
+
+
+def _restore_field_class_if_unused(owner):
+    if any(field_owner is owner and (state["read"] or state["write"])
+            for (field_owner, _name), state in _field_targets.items()):
+        return
+    state = _field_classes.pop(owner, None)
+    if state is None:
+        return
+    original_getattribute, original_setattr, getattribute, setattr_ = state
+    if owner.__dict__.get("__getattribute__") is getattribute:
+        owner.__getattribute__ = original_getattribute
+    if owner.__dict__.get("__setattr__") is setattr_:
+        owner.__setattr__ = original_setattr
+
+
+def _hook_field(plugin, in_method, field, callback, kind, occurrence, priority):
+    if not isinstance(in_method, MethodReference) or not isinstance(field, FieldReference):
+        raise TypeError(f"hook_field_{kind} expects reflection method and field references")
+    if not callable(callback):
+        raise TypeError("partial hook callback must be callable")
+    if isinstance(occurrence, bool) or not isinstance(occurrence, int):
+        raise TypeError("occurrence must be an integer")
+    if occurrence != -1:
+        raise NotImplementedError(
+            "Python-backed methods do not expose distinct bytecode field occurrences")
+    if isinstance(priority, bool) or not isinstance(priority, int):
+        raise TypeError("Hook priority must be an integer")
+    caller_code = _method_code(in_method)
+    if caller_code is None:
+        raise TypeError("in_method is not a Python-backed method")
+    key = (field.owner, field.name)
+    state = _field_targets.setdefault(key, {"read": [], "write": []})
+    _install_field_class(field.owner)
+    token = next(_tokens)
+    handle = HookHandle(field.owner, field.name, token)
+    record = _PartialRecord(handle, plugin, callback, priority)
+    record.caller_code = caller_code
+    state[kind].append(record)
+    plugin._partial_hook_handles.append(handle)
+    return handle
+
+
 def _install_target(owner, name):
     key = (owner, name)
     if key in _targets:
@@ -503,6 +612,7 @@ class _PartialRecord:
     plugin: object
     callback: object
     priority: int
+    caller_code: object = None
 
 
 @dataclass
@@ -564,26 +674,47 @@ def unhook_partial(plugin, handle):
         return False
     key = (handle.owner, handle.name)
     target = _targets.get(key)
-    if target is None:
-        return False
-    records = target["partial_records"]
-    call_site_records = target["call_site_records"]
-    selected = records
-    match = next((record for record in records
-        if record.handle == handle and record.plugin is plugin), None)
-    if match is None:
-        selected = call_site_records
-        match = next((record for record in call_site_records
+    if target is not None:
+        records = target["partial_records"]
+        call_site_records = target["call_site_records"]
+        selected = records
+        match = next((record for record in records
             if record.handle == handle and record.plugin is plugin), None)
-    if match is None:
+        if match is None:
+            selected = call_site_records
+            match = next((record for record in call_site_records
+                if record.handle == handle and record.plugin is plugin), None)
+        if match is not None:
+            selected.remove(match)
+            if handle in plugin._partial_hook_handles:
+                plugin._partial_hook_handles.remove(handle)
+            if not records and not call_site_records and not target["records"]:
+                setattr(handle.owner, handle.name, target["descriptor"])
+                _targets.pop(key, None)
+            return True
+    field_target = _field_targets.get(key)
+    if field_target is None:
         return False
-    selected.remove(match)
-    if handle in plugin._partial_hook_handles:
-        plugin._partial_hook_handles.remove(handle)
-    if not records and not call_site_records and not target["records"]:
-        setattr(handle.owner, handle.name, target["descriptor"])
-        _targets.pop(key, None)
-    return True
+    for kind in ("read", "write"):
+        match = next((record for record in field_target[kind]
+            if record.handle == handle and record.plugin is plugin), None)
+        if match is not None:
+            field_target[kind].remove(match)
+            if handle in plugin._partial_hook_handles:
+                plugin._partial_hook_handles.remove(handle)
+            if not field_target["read"] and not field_target["write"]:
+                _field_targets.pop(key, None)
+                _restore_field_class_if_unused(handle.owner)
+            return True
+    return False
+
+
+def hook_field_read(plugin, in_method, field, callback, occurrence=-1, priority=0):
+    return _hook_field(plugin, in_method, field, callback, "read", occurrence, priority)
+
+
+def hook_field_write(plugin, in_method, field, callback, occurrence=-1, priority=0):
+    return _hook_field(plugin, in_method, field, callback, "write", occurrence, priority)
 
 
 def has_hooks(plugin):
