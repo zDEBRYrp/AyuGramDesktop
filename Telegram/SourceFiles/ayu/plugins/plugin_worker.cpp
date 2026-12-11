@@ -167,6 +167,75 @@ void ApplyBulletinEffect(const QJsonObject &effect) {
 	}
 }
 
+QString RequestHookName(const QString &method) {
+	auto result = QStringLiteral("TL_") + method;
+	result.replace(QChar('.'), QChar('_'));
+	return result;
+}
+
+void CompleteRpcRequest(
+		Worker *worker,
+		qint64 requestId,
+		QJsonObject response,
+		QString error) {
+	if (!worker) return;
+	auto message = QJsonObject{
+		{"op", "request_result"},
+		{"request_id", double(requestId)},
+	};
+	if (error.isEmpty()) {
+		message.insert(QStringLiteral("response"), std::move(response));
+	} else {
+		message.insert(QStringLiteral("error"), std::move(error));
+	}
+	worker->request(std::move(message), [](QJsonObject) {}, 30000);
+}
+
+void CancelRpcRequest(Worker *worker, qint64 requestId) {
+	if (!worker) return;
+	worker->request({{"op", "cancel_request"},
+		{"request_id", double(requestId)}}, [](QJsonObject) {}, 30000);
+}
+
+void ApplyPostRequestHook(
+		Worker *worker,
+		qint64 requestId,
+		int account,
+		QString eventName,
+		QJsonObject response,
+		QString error = QString()) {
+	if (!worker) return;
+	auto hook = QJsonObject{
+		{"op", "plugin_hook"},
+		{"kind", "post_request"},
+		{"event_name", std::move(eventName)},
+		{"account", account},
+	};
+	hook.insert(QStringLiteral("payload"), error.isEmpty()
+		? QJsonValue(QJsonObject{{QStringLiteral("__mtp_response__"), response}})
+		: QJsonValue(QJsonValue::Null));
+	if (!error.isEmpty()) {
+		hook.insert(QStringLiteral("error"), error);
+	}
+	const auto guard = QPointer<Worker>(worker);
+	const auto accepted = worker->request(std::move(hook), [guard, requestId,
+			response, error](
+			QJsonObject result) mutable {
+		if (!guard) return;
+		if (result.value(QStringLiteral("ok")).toBool()) {
+			const auto hookResult = result.value(QStringLiteral("result")).toObject();
+			const auto replacement = hookResult.value(QStringLiteral("response"));
+			if (replacement.isObject()) response = replacement.toObject();
+		}
+		CompleteRpcRequest(guard, requestId,
+			std::move(response), std::move(error));
+	}, 30000);
+	if (!accepted) {
+		CompleteRpcRequest(guard, requestId,
+			std::move(response), std::move(error));
+	}
+}
+
 void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 	const auto requestId = SafeJsonInteger(
 		effect.value(QStringLiteral("request_id")));
@@ -174,9 +243,54 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		effect.value(QStringLiteral("account")));
 	const auto method = effect.value(QStringLiteral("method")).toString();
 	const auto params = effect.value(QStringLiteral("params")).toObject();
-	if (!requestId || *requestId <= 0 || !accountIndex
-		|| *accountIndex < 0 || *accountIndex > INT_MAX
+	if (!requestId || *requestId <= 0) return;
+	const auto guard = QPointer<Worker>(worker);
+	if (!accountIndex || *accountIndex < 0 || *accountIndex > INT_MAX
 		|| !Core::App().domain().started()) {
+		CompleteRpcRequest(guard, *requestId, {},
+			QStringLiteral("ACCOUNT_NOT_AVAILABLE"));
+		return;
+	}
+	if (!effect.value(QStringLiteral("pre_checked")).toBool()) {
+		auto hook = QJsonObject{
+			{"op", "plugin_hook"},
+			{"kind", "pre_request"},
+			{"event_name", RequestHookName(method)},
+			{"account", int(*accountIndex)},
+			{"payload", QJsonObject{
+				{"method", method}, {"params", params}}},
+		};
+		const auto accepted = worker->request(std::move(hook), [guard, effect](QJsonObject result) {
+			if (!guard) return;
+			const auto requestId = SafeJsonInteger(
+				effect.value(QStringLiteral("request_id")));
+			if (!requestId || *requestId <= 0) return;
+			if (!result.value(QStringLiteral("ok")).toBool()) {
+				CompleteRpcRequest(guard, *requestId, {},
+					result.value(QStringLiteral("error")).toString());
+				return;
+			}
+			const auto hookResult = result.value(QStringLiteral("result")).toObject();
+			if (hookResult.value(QStringLiteral("cancelled")).toBool()) {
+				CancelRpcRequest(guard, *requestId);
+				return;
+			}
+			const auto changed = hookResult.value(QStringLiteral("request")).toObject();
+			if (changed.isEmpty()) {
+				CompleteRpcRequest(guard, *requestId, {},
+					QStringLiteral("REQUEST_INVALID"));
+				return;
+			}
+			auto next = effect;
+			next.insert(QStringLiteral("method"), changed.value(QStringLiteral("method")));
+			next.insert(QStringLiteral("params"), changed.value(QStringLiteral("params")));
+			next.insert(QStringLiteral("pre_checked"), true);
+			ApplyRpcRequestEffect(guard, next);
+		}, 30000);
+		if (!accepted) {
+			CompleteRpcRequest(guard, *requestId, {},
+				QStringLiteral("PLUGIN_WORKER_BUSY"));
+		}
 		return;
 	}
 	auto session = static_cast<Main::Session*>(nullptr);
@@ -186,21 +300,16 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 			break;
 		}
 	}
-	if (!session) return;
-	const auto guard = QPointer<Worker>(worker);
-	const auto complete = [guard, id = *requestId](
+	if (!session) {
+		CompleteRpcRequest(guard, *requestId, {},
+			QStringLiteral("ACCOUNT_NOT_AVAILABLE"));
+		return;
+	}
+	const auto complete = [guard, id = *requestId,
+			account = int(*accountIndex), hookName = RequestHookName(method)](
 			QJsonObject response, QString error = QString()) {
-		if (!guard) return;
-		auto request = QJsonObject{
-			{"op", "request_result"},
-			{"request_id", double(id)},
-		};
-		if (error.isEmpty()) {
-			request.insert(QStringLiteral("response"), std::move(response));
-		} else {
-			request.insert(QStringLiteral("error"), std::move(error));
-		}
-		guard->request(std::move(request), [](QJsonObject) {}, 30000);
+		ApplyPostRequestHook(guard, id, account, hookName,
+			std::move(response), std::move(error));
 	};
 	if (method == QStringLiteral("channels.getFullChannel")) {
 		const auto id = SafeJsonInteger(
@@ -209,13 +318,15 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 			complete({}, QStringLiteral("CHANNEL_INVALID"));
 			return;
 		}
-		const auto channel = session->data().channelLoaded(ChannelId(*id));
-		if (!channel) {
-			complete({}, QStringLiteral("CHANNEL_NOT_LOADED"));
+		bool hashValid = false;
+		const auto accessHash = params.value(
+			QStringLiteral("access_hash")).toString().toLongLong(&hashValid);
+		if (!hashValid) {
+			complete({}, QStringLiteral("CHANNEL_INVALID"));
 			return;
 		}
 		session->api().request(MTPchannels_GetFullChannel(
-			channel->inputChannel()
+			MTP_inputChannel(MTP_long(*id), MTP_long(accessHash))
 		)).done([complete](const MTPmessages_ChatFull &result) {
 			auto count = 0;
 			result.c_messages_chatFull().vfull_chat().match([&](

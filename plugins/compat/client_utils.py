@@ -137,7 +137,7 @@ def send_request(request, callback):
 		if channel is None:
 			raise ValueError("channels.getFullChannel requires channel")
 		params = {"channel_id": int(channel.channel_id),
-			"access_hash": int(channel.access_hash)}
+			"access_hash": str(int(channel.access_hash))}
 	elif request.method == "messages.getFullChat":
 		chat_id = request.chat_id
 		if isinstance(chat_id, bool) or not isinstance(chat_id, int) or chat_id <= 0:
@@ -214,6 +214,13 @@ def cancel_plugin_requests(plugin):
 		for request_id, entry in tuple(_request_callbacks.items()):
 			if entry[0] is plugin:
 				_request_callbacks.pop(request_id, None)
+
+
+def cancel_request_callback(request_id):
+	if isinstance(request_id, bool) or not isinstance(request_id, int):
+		raise TypeError("request_id must be an integer")
+	with _request_lock:
+		return _request_callbacks.pop(request_id, None) is not None
 
 
 class AccountClient:

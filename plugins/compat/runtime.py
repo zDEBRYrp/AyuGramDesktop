@@ -32,6 +32,36 @@ def _plugin_scope(plugin, account=None):
         yield
 
 
+def _hook_object(value):
+    if isinstance(value, dict):
+        fields = {}
+        for key, item in value.items():
+            if key == "access_hash" and isinstance(item, str):
+                try:
+                    item = int(item)
+                except ValueError:
+                    pass
+            fields[key] = _hook_object(item)
+        return types.SimpleNamespace(**fields)
+    if isinstance(value, list):
+        return [_hook_object(item) for item in value]
+    return value
+
+
+def _hook_json(value):
+    if isinstance(value, types.SimpleNamespace):
+        return _hook_json(vars(value))
+    if isinstance(value, dict):
+        return {
+            key: (str(item) if key == "access_hash" and isinstance(item, int)
+                and not isinstance(item, bool) else _hook_json(item))
+            for key, item in value.items()
+        }
+    if isinstance(value, (tuple, list)):
+        return [_hook_json(item) for item in value]
+    return value
+
+
 @dataclass
 class MessageParams:
     message: str
@@ -533,8 +563,8 @@ class PluginRuntime:
     def dispatch_event_hook(self, kind, event_name, account, payload, error=None):
         """Deliver a named SDK hook from a desktop event bridge.
 
-        Payloads are intentionally opaque: desktop adapters may pass JSON-safe
-        snapshots, while a future native bridge can supply richer wrappers.
+        JSON snapshots for the full-chat request bridge are exposed as
+        attribute objects to match the Python SDK's object callbacks.
         """
         callbacks = {
             "pre_request": "pre_request_hook",
@@ -563,7 +593,18 @@ class PluginRuntime:
         delivered = []
         cancelled = False
         stopped = False
-        current = payload
+        mtp_request = kind == "pre_request" and isinstance(payload, dict) \
+            and isinstance(payload.get("params"), dict)
+        mtp_response = kind == "post_request" and isinstance(payload, dict) \
+            and isinstance(payload.get("__mtp_response__"), dict)
+        if mtp_request:
+            current = _hook_object(payload["params"])
+        elif mtp_response:
+            current = _hook_object(payload["__mtp_response__"])
+        else:
+            current = payload
+        if kind == "post_request" and isinstance(error, str) and error:
+            error = types.SimpleNamespace(text=error)
         for _priority, plugin in matches:
             if stopped:
                 break
@@ -587,6 +628,10 @@ class PluginRuntime:
                     current = replacement
                 if result.strategy is HookStrategy.MODIFY_FINAL:
                     stopped = True
+        if mtp_request:
+            current = {"method": payload["method"], "params": _hook_json(current)}
+        elif mtp_response:
+            current = _hook_json(current)
         return {result_field: current, "cancelled": cancelled, "plugins": delivered}
 
     def close(self):

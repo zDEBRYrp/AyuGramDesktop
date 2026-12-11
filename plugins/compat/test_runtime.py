@@ -280,7 +280,7 @@ class Plugin(BasePlugin):
         self.assertEqual({key: value for key, value in effects[0].items()
             if key != "request_id"}, {"type": "rpc_request",
             "account": 3, "method": "channels.getFullChannel",
-            "params": {"channel_id": 77, "access_hash": 456}})
+            "params": {"channel_id": 77, "access_hash": "456"}})
         request_id = effects[0]["request_id"]
         with collect_effects() as callback_effects:
             delivered = dispatch(self.runtime, {"op": "request_result",
@@ -415,6 +415,73 @@ class Plugin(BasePlugin):
             "pre_request", "TL_messages_sendMessage", 0, {})
         self.assertEqual(result["request"], {"value": 1})
         self.assertEqual(result["plugins"], ["first"])
+
+    def test_request_hooks_receive_objects_and_modify_rpc_bridge_payloads(self):
+        path = self.plugin("rpc_event_hooks", '''
+from base_plugin import BasePlugin, HookResult, HookStrategy
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.add_hook("TL_channels_getFullChannel")
+    def pre_request_hook(self, name, account, request):
+        request.channel_id = 78
+        request.access_hash += 1
+        return HookResult(strategy=HookStrategy.MODIFY, request=request)
+    def post_request_hook(self, name, account, response, error):
+        self.set_setting("post_error", getattr(error, "text", None))
+        response.full_chat.participants_count += 1
+        return HookResult(strategy=HookStrategy.MODIFY, response=response)
+''')
+        self.runtime.load(path)
+        before = self.runtime.dispatch_event_hook("pre_request",
+            "TL_channels_getFullChannel", 3,
+            {"method": "channels.getFullChannel", "params": {
+                "channel_id": 77, "access_hash": "456"}})
+        self.assertEqual(before["request"], {"method": "channels.getFullChannel",
+            "params": {"channel_id": 78, "access_hash": "457"}})
+        after = self.runtime.dispatch_event_hook("post_request",
+            "TL_channels_getFullChannel", 3,
+            {"__mtp_response__": {"full_chat": {
+                "participants_count": 100}}}, error=None)
+        self.assertEqual(after["response"], {"full_chat": {
+            "participants_count": 101}})
+        self.assertIsNone(self.runtime._plugins["rpc_event_hooks"][0]
+            .get_setting("post_error"))
+
+    def test_pre_request_cancel_drops_pending_request_callback(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("cancel_rpc", '''
+from base_plugin import BasePlugin, HookResult, HookStrategy
+from client_utils import get_messages_controller, send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.add_on_send_message_hook()
+        self.add_hook("TL_channels_getFullChannel")
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_channels_getFullChannel()
+        request.channel = get_messages_controller().getInputChannel(77)
+        send_request(request, lambda response, error: None)
+        return HookResult(strategy=HookStrategy.CANCEL)
+    def pre_request_hook(self, name, account, request):
+        return HookResult(strategy=HookStrategy.CANCEL)
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(4, ".members", {"dialog_id": -77,
+                "chat": {"id": 77, "is_channel": True,
+                    "access_hash": "456"}})
+        request_id = effects[0]["request_id"]
+        pre = dispatch(self.runtime, {"op": "plugin_hook",
+            "kind": "pre_request", "event_name": "TL_channels_getFullChannel",
+            "account": 4, "payload": {"method": "channels.getFullChannel",
+                "params": {"channel_id": 77, "access_hash": "456"}}})
+        self.assertTrue(pre["cancelled"])
+        self.assertEqual(dispatch(self.runtime, {"op": "cancel_request",
+            "request_id": request_id}), {"cancelled": True})
+        self.assertEqual(dispatch(self.runtime, {"op": "request_result",
+            "request_id": request_id, "response": {"full_chat": {
+                "participants_count": 999}}}), {"delivered": False})
 
     def test_menu_registration_order_callbacks_and_removal(self):
         path = self.plugin("menus", '''

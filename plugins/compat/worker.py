@@ -54,6 +54,9 @@ def dispatch(runtime, request, registry=None):
         from client_utils import dispatch_request_result
         return dispatch_request_result(request["request_id"],
             request.get("response"), request.get("error"))
+    if operation == "cancel_request":
+        from client_utils import cancel_request_callback
+        return {"cancelled": cancel_request_callback(request["request_id"])}
     if operation == "menu_items":
         return runtime.menu_items(request.get("menu_type"), request.get("context", {}))
     if operation == "invoke_menu_item":

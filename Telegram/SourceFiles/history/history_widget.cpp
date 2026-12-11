@@ -6462,7 +6462,7 @@ void HistoryWidget::sendTextWithTags(
 				{"title", peer->name()},
 				{"is_channel", true},
 				{"participants_count", channel->membersCount()},
-				{"access_hash", double(channel->accessHash())},
+				{"access_hash", QString::number(channel->accessHash())},
 				{"megagroup", channel->isMegagroup()},
 				{"gigagroup", channel->isGigagroup()},
 			});
