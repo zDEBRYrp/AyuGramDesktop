@@ -4,6 +4,7 @@
 
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonValue>
+#include <QtCore/QList>
 #include <QtCore/QSet>
 #include <QtCore/QStringList>
 
@@ -28,6 +29,9 @@ public:
 	bool settings(const QString &id, Callback callback);
 	bool setSetting(const QString &id, const QString &key, QJsonValue value, Callback callback);
 	bool invokeSettingAction(const QString &id, int rowIndex, Callback callback);
+	bool invokeCustomSettingViewAction(const QString &id, int rowIndex,
+		QList<int> viewPath, const QString &action, QJsonValue value,
+		Callback callback);
 	bool sendMessage(int account, QJsonObject peerContext,
 		const QString &text, Callback callback);
 	bool prepareMediaPaths(int account, const QStringList &paths,

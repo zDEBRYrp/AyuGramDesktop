@@ -25,7 +25,7 @@ from metadata import (
 	inspect_source,
 	validate_sdk_version,
 )
-from ui.settings import EditText, Input, Text
+from ui.settings import Custom, EditText, Input, Text
 
 
 @contextmanager
@@ -741,6 +741,51 @@ class PluginRuntime:
         with _plugin_scope(plugin):
             callback(None)
         return {"invoked": True}
+
+    def invoke_custom_setting_view_action(self, plugin_id, row_index,
+            view_path, action, value=None):
+        if isinstance(row_index, bool) or not isinstance(row_index, int) or row_index < 0:
+            raise ValueError("Plugin settings row index must be a non-negative integer")
+        if not isinstance(view_path, list) or len(view_path) > 32:
+            raise ValueError("Custom setting view path must be a short list")
+        if any(isinstance(index, bool) or not isinstance(index, int) or index < 0
+                for index in view_path):
+            raise ValueError("Custom setting view path must contain non-negative integers")
+        if action not in {"click", "text", "checked"}:
+            raise ValueError(f"Unknown custom setting view action: {action}")
+        plugin = self._plugins[plugin_id][0]
+        with _plugin_scope(plugin):
+            rows = plugin.create_settings()
+        if row_index >= len(rows) or not isinstance(rows[row_index], Custom):
+            raise IndexError("Plugin settings row is not a custom row")
+        view = rows[row_index].view
+        if view is None:
+            raise ValueError("Custom setting does not contain an Android View")
+        from android_views import ViewGroup
+        for index in view_path:
+            if not isinstance(view, ViewGroup):
+                raise IndexError("Custom setting view path crosses a non-container")
+            view = view.getChildAt(index)
+            if view is None:
+                raise IndexError("Custom setting view path is out of range")
+        with _plugin_scope(plugin):
+            if action == "click":
+                invoked = bool(view.performClick())
+            elif action == "checked":
+                from android_views import CompoundButton
+                if not isinstance(view, CompoundButton) or type(value) is not bool:
+                    raise TypeError("Checked actions require a CompoundButton and boolean value")
+                view.setChecked(value)
+                if view.enabled and view.click_listener:
+                    view.click_listener(view)
+                invoked = True
+            else:
+                from android_views import EditText
+                if not isinstance(view, EditText) or not isinstance(value, str):
+                    raise TypeError("Text actions require an EditText and string value")
+                view.setText(value)
+                invoked = True
+        return {"invoked": invoked}
 
     def menu_items(self, menu_type=None, context=None):
         if context is None:

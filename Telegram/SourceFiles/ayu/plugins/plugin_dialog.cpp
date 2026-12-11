@@ -21,6 +21,7 @@
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
 #include <QtGui/QRegularExpressionValidator>
+#include <QtGui/QIntValidator>
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
@@ -36,6 +37,8 @@
 #include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QScrollArea>
 #include <QtWidgets/QVBoxLayout>
+#include <QtWidgets/QBoxLayout>
+#include <QtWidgets/QWidget>
 
 #include <memory>
 #include <functional>
@@ -571,6 +574,114 @@ private:
 			auto content = new QWidget(scroll);
 			auto layout = new QVBoxLayout(content);
 			const auto rows = response.value(QStringLiteral("result")).toArray();
+			auto invokeCustomView = [guard, id](int rowIndex,
+				QList<int> path, const QString &action, QJsonValue value = {}) {
+				if (!guard) return;
+				Instance()->invokeCustomSettingViewAction(id, rowIndex,
+					std::move(path), action, std::move(value),
+					[guard](QJsonObject result) {
+						if (guard) guard->check(result);
+					});
+			};
+			std::function<QWidget*(const QJsonObject&, QList<int>, int&, int, int)> buildCustomView;
+			buildCustomView = [content, invokeCustomView, &buildCustomView](
+					const QJsonObject &spec, QList<int> path, int &count, int depth,
+					int rowIndex) -> QWidget* {
+				if (depth > 32 || ++count > 512) return nullptr;
+				const auto type = spec.value(QStringLiteral("type")).toString();
+				auto widget = static_cast<QWidget*>(nullptr);
+				auto childLayout = static_cast<QBoxLayout*>(nullptr);
+				if (type == QStringLiteral("linear_layout")
+					|| type == QStringLiteral("frame_layout")) {
+					widget = new QWidget(content);
+					childLayout = type == QStringLiteral("linear_layout")
+						&& spec.value(QStringLiteral("orientation")).toInt() == 0
+						? static_cast<QBoxLayout*>(new QHBoxLayout(widget))
+						: static_cast<QBoxLayout*>(new QVBoxLayout(widget));
+					const auto padding = spec.value(QStringLiteral("padding")).toArray();
+					if (padding.size() == 4) {
+						childLayout->setContentsMargins(padding.at(0).toInt(),
+							padding.at(1).toInt(), padding.at(2).toInt(),
+							padding.at(3).toInt());
+					}
+					childLayout->setSpacing(0);
+					const auto children = spec.value(QStringLiteral("children")).toArray();
+					for (auto i = 0; i != children.size(); ++i) {
+						auto childPath = path;
+						childPath.push_back(i);
+						const auto child = buildCustomView(children.at(i).toObject(),
+							std::move(childPath), count, depth + 1, rowIndex);
+						if (child) childLayout->addWidget(child);
+					}
+				} else if (type == QStringLiteral("scroll_view")) {
+					auto scroll = new QScrollArea(content);
+					scroll->setWidgetResizable(true);
+					const auto children = spec.value(QStringLiteral("children")).toArray();
+					if (!children.isEmpty()) {
+						auto childPath = path;
+						childPath.push_back(0);
+						if (auto child = buildCustomView(children.at(0).toObject(),
+								std::move(childPath), count, depth + 1, rowIndex)) {
+							scroll->setWidget(child);
+						}
+					}
+					widget = scroll;
+				} else if (type == QStringLiteral("check_box")) {
+					auto checkbox = new QCheckBox(
+						spec.value(QStringLiteral("text")).toString(), content);
+					checkbox->setChecked(spec.value(QStringLiteral("checked")).toBool());
+					QObject::connect(checkbox, &QCheckBox::clicked, checkbox,
+						[path, invokeCustomView, rowIndex](bool checked) {
+							invokeCustomView(rowIndex, path,
+								QStringLiteral("checked"), checked);
+						});
+					widget = checkbox;
+				} else if (type == QStringLiteral("edit_text")) {
+					auto edit = new QLineEdit(
+						spec.value(QStringLiteral("text")).toString(), content);
+					edit->setPlaceholderText(spec.value(QStringLiteral("hint")).toString());
+					if (spec.value(QStringLiteral("input_type")).toInt() == 2) {
+						edit->setValidator(new QIntValidator(edit));
+					}
+					QObject::connect(edit, &QLineEdit::editingFinished, edit,
+						[path, invokeCustomView, rowIndex, edit] {
+							invokeCustomView(rowIndex, path,
+								QStringLiteral("text"), edit->text());
+						});
+					widget = edit;
+				} else if (type == QStringLiteral("text_view")
+					|| type == QStringLiteral("button")) {
+					const auto text = spec.value(QStringLiteral("text")).toString();
+					if (type == QStringLiteral("button")
+						|| spec.value(QStringLiteral("clickable")).toBool()) {
+						auto button = new QPushButton(text, content);
+						QObject::connect(button, &QPushButton::clicked, button,
+							[path, invokeCustomView, rowIndex] {
+								invokeCustomView(rowIndex, path, QStringLiteral("click"));
+							});
+						widget = button;
+					} else {
+						auto label = new QLabel(text, content);
+						label->setWordWrap(true);
+						widget = label;
+					}
+				} else {
+					return nullptr;
+				}
+			widget->setEnabled(spec.value(QStringLiteral("enabled")).toBool(true));
+			widget->setVisible(spec.value(QStringLiteral("visibility")).toInt() == 0);
+			const auto padding = spec.value(QStringLiteral("padding")).toArray();
+			if (padding.size() == 4) {
+				widget->setContentsMargins(padding.at(0).toInt(), padding.at(1).toInt(),
+					padding.at(2).toInt(), padding.at(3).toInt());
+			}
+			const auto layoutSpec = spec.value(QStringLiteral("layout")).toObject();
+			const auto height = layoutSpec.value(QStringLiteral("height")).toInt(-2);
+			if (height > 0) widget->setFixedHeight(height);
+			const auto width = layoutSpec.value(QStringLiteral("width")).toInt(-2);
+			if (width > 0) widget->setFixedWidth(width);
+			return widget;
+			};
 			for (auto i = 0; i != rows.size(); ++i) {
 				const auto value = rows.at(i);
 				const auto row = value.toObject();
@@ -707,6 +818,22 @@ private:
 						});
 					} else {
 						layout->addWidget(new QLabel(title + (subtext.isEmpty() ? QString() : "\n" + subtext), content));
+					}
+				} else if (type == QStringLiteral("custom")) {
+					const auto customView = row.value(QStringLiteral("view")).toObject();
+					if (!customView.isEmpty()) {
+						auto count = 0;
+						if (auto customWidget = buildCustomView(customView, {}, count, 0, int(i))) {
+							layout->addWidget(customWidget);
+						} else {
+							layout->addWidget(new QLabel(
+								QStringLiteral("Custom view содержит неподдерживаемые Android-виджеты."),
+								content));
+						}
+					} else {
+						layout->addWidget(new QLabel(
+							QStringLiteral("Этот тип Custom setting пока не поддерживается."),
+							content));
 					}
 				} else {
 					layout->addWidget(new QLabel(QStringLiteral("Неподдерживаемый тип настройки: ") + type, content));

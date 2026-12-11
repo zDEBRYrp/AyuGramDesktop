@@ -129,6 +129,24 @@ bool Manager::invokeSettingAction(const QString &id, int rowIndex, Callback call
 		}, 5000);
 }
 
+bool Manager::invokeCustomSettingViewAction(const QString &id, int rowIndex,
+		QList<int> viewPath, const QString &action, QJsonValue value,
+		Callback callback) {
+	if (rowIndex < 0 || viewPath.size() > 32) return false;
+	auto path = QJsonArray();
+	for (const auto index : viewPath) {
+		if (index < 0) return false;
+		path.push_back(index);
+	}
+	return _worker.request({{"op", "custom_setting_view_action"},
+		{"id", id}, {"row_index", rowIndex}, {"view_path", path},
+		{"action", action}, {"value", std::move(value)}},
+		[this, callback = std::move(callback)](QJsonObject response) mutable {
+			invalidateHookCache();
+			callback(std::move(response));
+		}, 5000);
+}
+
 bool Manager::sendMessage(int account, QJsonObject peerContext,
 		const QString &text, Callback callback) {
 	return _worker.request({{"op", "send_message"}, {"account", account},

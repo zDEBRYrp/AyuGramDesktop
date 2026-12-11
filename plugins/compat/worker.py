@@ -62,6 +62,10 @@ def dispatch(runtime, request, registry=None):
         return runtime.set_setting(request["id"], request["key"], request["value"])
     if operation == "invoke_setting_action":
         return runtime.invoke_setting_action(request["id"], request["row_index"])
+    if operation == "custom_setting_view_action":
+        return runtime.invoke_custom_setting_view_action(request["id"],
+            request["row_index"], request.get("view_path", []),
+            request["action"], request.get("value"))
     if operation == "alert_dialog_action":
         from ui.alert import dispatch_action
         return dispatch_action(request["dialog_id"], request["which"])
@@ -140,7 +144,8 @@ def main():
                     result = dispatch(runtime, request, registry)
                     if registry is not None and request.get("op") in {
                         "send_message", "request_result", "plugin_hook", "invoke_menu_item",
-                        "invoke_setting_action", "app_event", "open_file",
+						"invoke_setting_action", "custom_setting_view_action",
+						"app_event", "open_file",
                         "alert_dialog_action", "alert_dialog_closed",
                         "notification_event",
                         "connection_state_changed",

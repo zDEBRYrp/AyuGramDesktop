@@ -99,7 +99,19 @@ class Custom:
 def describe(row: Any) -> dict:
     if not isinstance(row, (Header, Divider, Text, Input, Switch, Selector, EditText, Custom)):
         raise TypeError(f"Unsupported plugin settings row: {type(row).__name__}")
-    result = {name: value for name, value in vars(row).items() if not callable(value)}
+    result = {name: value for name, value in vars(row).items()
+        if not callable(value) and name not in {"item", "view", "factory", "factory_args"}}
     result["type"] = row.type
     result["has_on_click"] = callable(getattr(row, "on_click", None))
+    if isinstance(row, Custom):
+        if row.view is not None:
+            serialize = getattr(row.view, "serialize", None)
+            if not callable(serialize):
+                raise TypeError("Custom setting view must be an Android View")
+            result["view"] = serialize()
+            result["custom_kind"] = "view"
+        elif row.factory is not None:
+            result["custom_kind"] = "factory"
+        elif row.item is not None:
+            result["custom_kind"] = "item"
     return result
