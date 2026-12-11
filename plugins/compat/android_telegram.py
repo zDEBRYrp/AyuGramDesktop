@@ -6,6 +6,7 @@ import os
 import inspect
 import io
 import time
+import email.utils
 import urllib.request
 import urllib.parse
 import urllib.error
@@ -2963,7 +2964,33 @@ class _DesktopHttpConnection:
 		self._output = io.BytesIO()
 
 	def setRequestProperty(self, key, value):
-		self.headers[str(key)] = str(value)
+		if self._response is not None:
+			raise RuntimeError("Cannot change request headers after connecting")
+		key, value = str(key), str(value)
+		previous = next((name for name in self.headers
+			if name.casefold() == key.casefold()), key)
+		self.headers[previous] = value
+
+	def addRequestProperty(self, key, value):
+		if self._response is not None:
+			raise RuntimeError("Cannot change request headers after connecting")
+		key, value = str(key), str(value)
+		previous = next((name for name in self.headers
+			if name.casefold() == key.casefold()), key)
+		if previous in self.headers:
+			self.headers[previous] += ", " + value
+		else:
+			self.headers[previous] = value
+
+	def getRequestProperty(self, key):
+		key = str(key).casefold()
+		return next((value for name, value in self.headers.items()
+			if name.casefold() == key), None)
+
+	def getRequestProperties(self):
+		if self._response is not None:
+			raise RuntimeError("Request headers are unavailable after connecting")
+		return {name: [value] for name, value in self.headers.items()}
 
 	def setConnectTimeout(self, timeout):
 		self.timeout = max(0, int(timeout)) / 1000
@@ -3077,6 +3104,22 @@ class _DesktopHttpConnection:
 
 	def getContentLengthLong(self):
 		return self.getContentLength()
+
+	def getHeaderFieldInt(self, name, default):
+		try:
+			return int(self.getHeaderField(name))
+		except (TypeError, ValueError):
+			return int(default)
+
+	def getHeaderFieldLong(self, name, default):
+		return self.getHeaderFieldInt(name, default)
+
+	def getHeaderFieldDate(self, name, default):
+		value = self.getHeaderField(name)
+		try:
+			return int(email.utils.parsedate_to_datetime(value).timestamp() * 1000)
+		except (TypeError, ValueError, OverflowError):
+			return int(default)
 
 	def getURL(self):
 		return _DesktopUri(self.url)

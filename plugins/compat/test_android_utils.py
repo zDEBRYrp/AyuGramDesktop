@@ -37,6 +37,8 @@ class AndroidUtilsTests(unittest.TestCase):
         response.headers = Message()
         response.headers["Content-Type"] = "application/json"
         response.headers["Content-Length"] = "8"
+        response.headers["X-Count"] = "19"
+        response.headers["Last-Modified"] = "Thu, 01 Jan 1970 00:00:00 GMT"
         seen = []
         def open_request(request, timeout=None):
             seen.append((request.get_method(), request.data, request.headers, timeout))
@@ -45,6 +47,12 @@ class AndroidUtilsTests(unittest.TestCase):
         connection.setRequestMethod("POST")
         connection.setDoOutput(True)
         connection.setRequestProperty("Content-Type", "application/json")
+        connection.setRequestProperty("Accept", "application/json")
+        connection.addRequestProperty("accept", "text/plain")
+        self.assertEqual(connection.getRequestProperty("ACCEPT"),
+            "application/json, text/plain")
+        self.assertEqual(connection.getRequestProperties()["Accept"],
+            ["application/json, text/plain"])
         connection.getOutputStream().write(b'{"ok":true}')
         with patch("android_telegram.urllib.request.urlopen", open_request):
             self.assertEqual(connection.getResponseCode(), 201)
@@ -56,6 +64,9 @@ class AndroidUtilsTests(unittest.TestCase):
             self.assertEqual(connection.getHeaderFieldKey(0), "Content-Type")
             self.assertEqual(connection.getHeaderField(0), "application/json")
             self.assertEqual(connection.getHeaderFields()["Content-Length"], ["8"])
+            self.assertEqual(connection.getHeaderFieldInt("X-Count", 0), 19)
+            self.assertEqual(connection.getHeaderFieldLong("missing", -1), -1)
+            self.assertEqual(connection.getHeaderFieldDate("Last-Modified", -1), 0)
         self.assertEqual(seen[0][0:2], ("POST", b'{"ok":true}'))
         self.assertIn(("Content-type", "application/json"), seen[0][2].items())
         connection.disconnect()
