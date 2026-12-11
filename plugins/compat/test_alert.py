@@ -137,6 +137,14 @@ class Dialog(BasePlugin):
 		plugin = self.runtime._plugins["dialog"][0]
 		self.assertIsNone(plugin.builder.get_button(-1))
 
+	def test_android_view_features_fail_with_explicit_compatibility_errors(self):
+		from ui.alert import AlertDialogBuilder
+		builder = AlertDialogBuilder(None)
+		with self.assertRaisesRegex(NotImplementedError, "Android View"):
+			builder.set_view(object())
+		with self.assertRaisesRegex(NotImplementedError, "drawable resource IDs"):
+			builder.set_items(["One"], icons=[123])
+
 
 if __name__ == "__main__":
 	unittest.main()

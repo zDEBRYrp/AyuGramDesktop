@@ -113,11 +113,49 @@ class AlertDialogBuilder:
 		self.message_text_clickable = clickable
 		return self
 
+	def set_view(self, view, height=-2):
+		raise NotImplementedError(
+			"Android View content cannot be embedded in the Desktop dialog")
+
+	def set_top_image(self, res_id, background_color):
+		raise NotImplementedError(
+			"Android drawable resources are unavailable in the Desktop dialog")
+
+	def set_top_drawable(self, drawable, background_color):
+		raise NotImplementedError(
+			"Android Drawable objects cannot be rendered in the Desktop dialog")
+
+	def set_top_animation(self, res_id, size, auto_repeat, background_color,
+			layer_colors=None):
+		raise NotImplementedError(
+			"Android animation resources are unavailable in the Desktop dialog")
+
+	def set_dim_enabled(self, enabled):
+		raise NotImplementedError(
+			"Android window dimming has no Desktop dialog equivalent")
+
+	def set_dialog_button_color_key(self, theme_key):
+		raise NotImplementedError(
+			"Android theme color keys cannot be resolved by the Desktop dialog")
+
+	def set_blurred_background(self, blur, blur_behind_if_possible=True):
+		raise NotImplementedError(
+			"Android background blur is unavailable in the Desktop dialog")
+
 	def set_items(self, items, listener=None, icons=None):
 		if not isinstance(items, (list, tuple)) or any(not isinstance(item, str) for item in items):
 			raise TypeError("items must be a list of strings")
 		if listener is not None and not callable(listener):
 			raise TypeError("items listener must be callable or None")
+		if icons is not None:
+			if not isinstance(icons, (list, tuple)) or len(icons) != len(items):
+				raise ValueError("icons must match the number of items")
+			if any(isinstance(icon, bool) or not isinstance(icon, int)
+					for icon in icons):
+				raise TypeError("icons must contain Android resource IDs")
+			if any(icons):
+				raise NotImplementedError(
+					"Android drawable resource IDs cannot be rendered on Desktop")
 		self.items = list(items)
 		self.item_listener = listener
 		return self
