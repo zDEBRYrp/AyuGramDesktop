@@ -1,7 +1,7 @@
 import unittest
 from concurrent.futures import CancelledError
 
-from client_utils import account_scope, edit_message, get_client, get_hook_account, run_on_queue, send_audio, send_document, send_message, send_photo, send_text, send_video
+from client_utils import RequestCallback, account_scope, edit_message, get_client, get_hook_account, run_on_queue, send_audio, send_document, send_message, send_photo, send_text, send_video
 from desktop_effects import collect_effects
 from text_formatting import parse_text
 
@@ -15,6 +15,26 @@ class ClientUtilsTests(unittest.TestCase):
 
         def getDialogId(self):
             return -42
+
+    def test_request_callback_is_one_shot_account_scoped_and_cancellable(self):
+        calls = []
+        callback = RequestCallback(lambda response, error: calls.append(
+            (response, error, get_hook_account())), account=7)
+        with account_scope(3):
+            callback.run("response", None)
+            callback.run("duplicate", None)
+        self.assertEqual(calls, [("response", None, 7)])
+        self.assertFalse(callback.cancel())
+        self.assertFalse(callback.cancel())
+
+    def test_request_callback_logs_plugin_exceptions_without_escaping(self):
+        from unittest.mock import patch
+        def fail(_response, _error):
+            raise RuntimeError("callback failure")
+        callback = RequestCallback(fail)
+        with patch("log_utils.get_logger") as logger:
+            callback.run(None, None)
+        logger.return_value.exception.assert_called_once()
 
     def test_edit_message_formats_text_and_uses_message_account(self):
         with collect_effects() as effects:

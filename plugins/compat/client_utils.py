@@ -128,10 +128,35 @@ def shutdown_queues():
 
 
 class RequestCallback:
-	def __init__(self, callback):
+	def __init__(self, callback, account=None):
 		if not callable(callback):
 			raise TypeError("Request callback must be callable")
 		self.callback = callback
+		self.account = account
+		self._completed = False
+		self._cancelled = False
+		self._scheduled = False
+
+	def run(self, response, error):
+		if self._cancelled or self._completed:
+			return None
+		self._completed = True
+		from log_utils import get_logger
+		try:
+			with account_scope(self.account):
+				return self.callback(response, error)
+		except Exception:
+			get_logger(__name__).exception("Error in request callback")
+
+	@property
+	def cancelled(self):
+		return self._cancelled
+
+	def cancel(self):
+		if self._cancelled or self._completed:
+			return False
+		self._cancelled = True
+		return True
 
 
 def send_request(request, callback, *, account=None):
@@ -139,9 +164,7 @@ def send_request(request, callback, *, account=None):
 	from android_telegram import TLRequest
 	if not isinstance(request, TLRequest):
 		raise TypeError("send_request expects a supported Telegram request object")
-	if isinstance(callback, RequestCallback):
-		callback = callback.callback
-	if not callable(callback):
+	if not isinstance(callback, RequestCallback) and not callable(callback):
 		raise TypeError("callback must be callable or RequestCallback")
 	if account is None:
 		account = get_hook_account()
@@ -461,10 +484,18 @@ def send_request(request, callback, *, account=None):
 			"access_hash": str(access_hash), "participant": participant_params}
 	else:
 		raise NotImplementedError(f"MTProto request {request.method!r} is not supported yet")
+	if isinstance(callback, RequestCallback):
+		if callback.account is None:
+			callback.account = account
+		if callback._scheduled and not callback._cancelled and not callback._completed:
+			raise ValueError("RequestCallback is already scheduled")
+	else:
+		callback = RequestCallback(callback, account)
 	from plugin_settings import _plugin
 	plugin = _plugin()
 	with _request_lock:
 		request_id = next(_request_ids)
+		callback._scheduled = True
 		_request_callbacks[request_id] = (plugin, callback, account,
 			get_peer_context())
 	try:
@@ -475,6 +506,7 @@ def send_request(request, callback, *, account=None):
 	except BaseException:
 		with _request_lock:
 			_request_callbacks.pop(request_id, None)
+		callback.cancel()
 		raise
 	return request_id
 
@@ -526,7 +558,7 @@ def dispatch_request_result(request_id, response=None, error=None):
 		if isinstance(response, dict) and isinstance(response.get("__tl_dump__"), str):
 			from runtime import _decode_tl_dump
 			response = _decode_tl_dump(response)
-		callback(_response_object(response) if response is not None else None,
+		callback.run(_response_object(response) if response is not None else None,
 			SimpleNamespace(text=str(error)) if error else None)
 	return {"delivered": True}
 
@@ -536,13 +568,18 @@ def cancel_plugin_requests(plugin):
 		for request_id, entry in tuple(_request_callbacks.items()):
 			if entry[0] is plugin:
 				_request_callbacks.pop(request_id, None)
+				entry[1].cancel()
 
 
 def cancel_request_callback(request_id):
 	if isinstance(request_id, bool) or not isinstance(request_id, int):
 		raise TypeError("request_id must be an integer")
 	with _request_lock:
-		return _request_callbacks.pop(request_id, None) is not None
+		entry = _request_callbacks.pop(request_id, None)
+	if entry is None:
+		return False
+	entry[1].cancel()
+	return True
 
 
 class AccountClient:
