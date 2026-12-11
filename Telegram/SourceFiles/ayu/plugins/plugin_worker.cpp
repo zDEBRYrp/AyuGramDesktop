@@ -928,6 +928,53 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();
+	} else if (method == QStringLiteral("channels.getParticipant")) {
+		const auto channelId = SafeJsonInteger(
+			params.value(QStringLiteral("channel_id")));
+		bool channelHashValid = false;
+		const auto channelHash = params.value(QStringLiteral("access_hash"))
+			.toString().toLongLong(&channelHashValid);
+		const auto participant = params.value(QStringLiteral("participant")).toObject();
+		const auto participantKind = participant.value(QStringLiteral("kind")).toString();
+		auto participantInput = MTPInputPeer();
+		if (participantKind == QStringLiteral("self")) {
+			participantInput = MTP_inputPeerSelf();
+		} else if (participantKind == QStringLiteral("user")) {
+			const auto participantId = SafeJsonInteger(
+				participant.value(QStringLiteral("id")));
+			bool participantHashValid = false;
+			const auto participantHash = participant.value(QStringLiteral("access_hash"))
+				.toString().toLongLong(&participantHashValid);
+			if (!participantId || *participantId <= 0 || !participantHashValid) {
+				complete({}, QStringLiteral("PARTICIPANT_INVALID"));
+				return;
+			}
+			participantInput = MTP_inputPeerUser(
+				MTP_long(*participantId), MTP_long(participantHash));
+		} else {
+			complete({}, QStringLiteral("PARTICIPANT_INVALID"));
+			return;
+		}
+		if (!channelId || *channelId <= 0 || !channelHashValid) {
+			complete({}, QStringLiteral("CHANNEL_INVALID"));
+			return;
+		}
+		session->api().request(MTPchannels_GetParticipant(
+			MTP_inputChannel(MTP_long(*channelId), MTP_long(channelHash)),
+			participantInput
+		)).done([complete](const MTPchannels_ChannelParticipant &result) {
+			mtpBuffer serialized;
+			result.write(serialized);
+			if (serialized.isEmpty()) {
+				complete({}, QStringLiteral("EMPTY_RESPONSE"));
+				return;
+			}
+			const auto *from = serialized.constData();
+			complete(QJsonObject{{QStringLiteral("__tl_dump__"),
+				MTP::details::DumpToText(from, from + serialized.size())}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
 	} else {
 		complete({}, QStringLiteral("REQUEST_UNSUPPORTED"));
 	}

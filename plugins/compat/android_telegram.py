@@ -62,6 +62,11 @@ class _InputPeerChannel(InputPeer):
 		self.channel_id = self.id
 
 
+class _InputPeerSelf(InputPeer):
+	def __init__(self):
+		super().__init__("self", 0)
+
+
 class MessagesController:
 	def getChat(self, chat_id):
 		chat = get_peer_context().get("chat")
@@ -247,6 +252,15 @@ class _DeleteChannelMessages(TLRequest):
 		self.id = _MutableVector()
 
 
+class _GetChannelParticipant(TLRequest):
+	method = "channels.getParticipant"
+
+	def __init__(self):
+		super().__init__()
+		self.channel = None
+		self.participant = None
+
+
 class _MutableVector(list):
 	def add(self, value):
 		self.append(value)
@@ -297,7 +311,9 @@ def install_modules():
 		TL_inputReplyToMessage=_InputReplyToMessage,
 		TL_messages_deleteMessages=_DeleteMessages,
 		TL_channels_deleteMessages=_DeleteChannelMessages,
+		TL_channels_getParticipant=_GetChannelParticipant,
 		TL_inputChannel=InputChannel,
+		TL_inputPeerSelf=_InputPeerSelf,
 		TL_messages_getMessages=_GetMessages,
 		TL_messages_readMessageContents=_ReadMessageContents,
 		TL_inputPeerUser=_InputPeerUser,

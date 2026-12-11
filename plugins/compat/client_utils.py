@@ -372,6 +372,31 @@ def send_request(request, callback):
 				raise ValueError("channels.deleteMessages requires a valid InputChannel")
 			params["channel_id"] = channel_id
 			params["access_hash"] = str(access_hash)
+	elif request.method == "channels.getParticipant":
+		channel = request.channel
+		channel_id = getattr(channel, "channel_id", None)
+		access_hash = getattr(channel, "access_hash", None)
+		if (isinstance(channel_id, bool) or not isinstance(channel_id, int)
+				or channel_id <= 0 or isinstance(access_hash, bool)
+				or not isinstance(access_hash, int)):
+			raise ValueError("channels.getParticipant requires a valid InputChannel")
+		participant = request.participant
+		kind = getattr(participant, "kind", None)
+		if kind == "self":
+			participant_params = {"kind": "self", "id": 0, "access_hash": "0"}
+		elif kind == "user":
+			user_id = getattr(participant, "user_id", getattr(participant, "id", None))
+			user_hash = getattr(participant, "access_hash", None)
+			if (isinstance(user_id, bool) or not isinstance(user_id, int)
+					or user_id <= 0 or isinstance(user_hash, bool)
+					or not isinstance(user_hash, int)):
+				raise ValueError("channels.getParticipant requires a valid user peer")
+			participant_params = {"kind": kind, "id": user_id,
+				"access_hash": str(user_hash)}
+		else:
+			raise ValueError("channels.getParticipant supports user or self peer")
+		params = {"channel_id": channel_id,
+			"access_hash": str(access_hash), "participant": participant_params}
 	else:
 		raise NotImplementedError(f"MTProto request {request.method!r} is not supported yet")
 	from plugin_settings import _plugin
