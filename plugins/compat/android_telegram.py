@@ -1052,6 +1052,15 @@ class _SearchContacts(TLRequest):
 		self.limit = 20
 
 
+class _ResolveUsername(TLRequest):
+	method = "contacts.resolveUsername"
+
+	def __init__(self):
+		super().__init__()
+		self.username = ""
+		self.referer = None
+
+
 class _ReadMessageContents(TLRequest):
 	method = "messages.readMessageContents"
 
@@ -2054,6 +2063,7 @@ def install_modules():
 		TL_users_getFullUser=_GetFullUser,
 		TL_contacts_getContacts=_GetContacts,
 		TL_contacts_search=_SearchContacts,
+		TL_contacts_resolveUsername=_ResolveUsername,
 		TL_messages_getHistory=_GetHistory,
 		TL_messages_search=_SearchMessages,
 		TL_messages_getReplies=_GetReplies,

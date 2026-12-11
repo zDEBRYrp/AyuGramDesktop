@@ -654,6 +654,37 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();
+	} else if (method == QStringLiteral("contacts.resolveUsername")) {
+		const auto usernameValue = params.value(QStringLiteral("username"));
+		auto username = usernameValue.toString().trimmed();
+		if (username.startsWith(QChar('@'))) username.remove(0, 1);
+		const auto refererValue = params.value(QStringLiteral("referer"));
+		if (!usernameValue.isString() || username.isEmpty()
+			|| (!refererValue.isUndefined() && !refererValue.isNull()
+				&& !refererValue.isString())) {
+			complete({}, QStringLiteral("USERNAME_INVALID"));
+			return;
+		}
+		using Flag = MTPcontacts_ResolveUsername::Flag;
+		const auto hasReferer = refererValue.isString();
+		const auto flags = hasReferer ? Flag::f_referer : Flag();
+		session->api().request(MTPcontacts_ResolveUsername(
+			MTP_flags(flags),
+			MTP_string(username),
+			MTP_string(refererValue.toString())
+		)).done([complete](const MTPcontacts_ResolvedPeer &result) {
+			mtpBuffer serialized;
+			result.write(serialized);
+			if (serialized.isEmpty()) {
+				complete({}, QStringLiteral("EMPTY_RESPONSE"));
+				return;
+			}
+			const auto *from = serialized.constData();
+			complete(QJsonObject{{QStringLiteral("__tl_dump__"),
+				MTP::details::DumpToText(from, from + serialized.size())}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
 	} else if (method == QStringLiteral("messages.readMessageContents")) {
 		const auto values = params.value(QStringLiteral("id")).toArray();
 		if (values.isEmpty() || values.size() > 100) {

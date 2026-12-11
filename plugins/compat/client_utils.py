@@ -242,6 +242,17 @@ def send_request(request, callback, *, account=None):
 				or not 1 <= limit <= 100):
 			raise ValueError("contacts.search limit must be between 1 and 100")
 		params = {"q": query, "limit": limit}
+	elif request.method == "contacts.resolveUsername":
+		username = getattr(request, "username", None)
+		if not isinstance(username, str) or not username.strip().lstrip("@"):
+			raise ValueError("contacts.resolveUsername username must not be empty")
+		username = username.strip().lstrip("@")
+		params = {"username": username}
+		referer = getattr(request, "referer", None)
+		if referer is not None:
+			if not isinstance(referer, str):
+				raise ValueError("contacts.resolveUsername referer must be a string or None")
+			params["referer"] = referer
 	elif request.method == "users.getFullUser":
 		user = getattr(request, "id", None)
 		kind = getattr(user, "kind", None)

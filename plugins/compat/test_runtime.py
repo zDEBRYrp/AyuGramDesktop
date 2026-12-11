@@ -809,6 +809,60 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime._plugins["contacts_search_request"][0]
             .get_setting("result"), ["contacts_found", None])
 
+    def test_contacts_resolve_username_request_round_trip(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("resolve_username_request", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_contacts_resolveUsername()
+        request.username = "@alice"
+        request.referer = "plugin"
+        send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", [getattr(response, "__tl_type__", None),
+            getattr(error, "text", None)])
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "trigger")
+        self.assertEqual({key: value for key, value in effects[0].items()
+            if key != "request_id"}, {"type": "rpc_request", "account": 5,
+            "method": "contacts.resolveUsername", "params": {
+                "username": "alice", "referer": "plugin"}})
+        dispatch(self.runtime, {"op": "request_result",
+            "request_id": effects[0]["request_id"],
+            "response": {"__tl_dump__": "{ contacts_resolvedPeer }"}})
+        self.assertEqual(self.runtime._plugins["resolve_username_request"][0]
+            .get_setting("result"), ["contacts_resolvedPeer", None])
+
+    def test_contacts_resolve_username_rejects_bad_arguments(self):
+        path = self.plugin("resolve_username_invalid", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_contacts_resolveUsername()
+        request.username = "  @  "
+        try:
+            send_request(request, lambda response, error: None)
+        except ValueError as error:
+            self.set_setting("error", str(error))
+        return HookResult()
+''')
+        self.runtime.load(path)
+        self.runtime.send_message(5, "trigger")
+        self.assertEqual(self.runtime._plugins["resolve_username_invalid"][0]
+            .get_setting("error"),
+            "contacts.resolveUsername username must not be empty")
+
     def test_android_ui_thread_callback_runs_through_worker_dispatch(self):
         from desktop_effects import collect_effects
         from worker import dispatch
