@@ -43,6 +43,7 @@ public:
 	bool setSelectedAccount(int account, Callback callback);
 	bool notificationEvent(const QString &name, int account,
 		QJsonArray args, bool global, Callback callback);
+	bool connectionStateChanged(int account, int state, Callback callback);
 	void stop();
 
 private:

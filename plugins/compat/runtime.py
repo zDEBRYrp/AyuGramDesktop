@@ -369,6 +369,12 @@ class PluginRuntime:
         from android_telegram import NotificationCenter
         return NotificationCenter.dispatch(name, account, args, global_center)
 
+    def dispatch_connection_state(self, account, state):
+        from android_telegram import ConnectionsManager
+        ConnectionsManager.updateConnectionState(account, state)
+        return self.dispatch_notification(
+            "didUpdateConnectionState", account, ())
+
     def ensure_dependencies(self, requirements):
         requirements = requirements or []
         if not requirements:

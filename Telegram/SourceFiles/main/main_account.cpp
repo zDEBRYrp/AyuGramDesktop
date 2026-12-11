@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_updates.h"
 #include "base/platform/base_platform_info.h"
 #include "core/application.h"
+#include "ayu/plugins/plugin_service.h"
 #include "data/data_changes.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
@@ -473,6 +474,19 @@ void Account::startMtp(std::unique_ptr<MTP::Config> config) {
 	});
 	_mtp->setStateChangedHandler([=](MTP::ShiftedDcId dc, int32 state) {
 		if (dc == _mtp->mainDcId()) {
+			auto accountIndex = -1;
+			for (const auto &entry : domain().accounts()) {
+				if (entry.account.get() == this) {
+					accountIndex = entry.index;
+					break;
+				}
+			}
+			if (accountIndex >= 0) {
+				const auto sdkState = (state == MTP::ConnectedState)
+					? 3
+					: (state == MTP::ConnectingState || state < 0) ? 1 : 2;
+				Ayu::Plugins::DispatchConnectionState(accountIndex, sdkState);
+			}
 			Core::App().settings().proxy().connectionTypeChangesNotify();
 			Core::App().checkProxyRotation(this, state);
 		}

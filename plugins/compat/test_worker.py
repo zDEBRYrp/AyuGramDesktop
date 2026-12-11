@@ -45,6 +45,44 @@ class AccountEvent(BasePlugin):
                 "type": "bulletin", "text": "-1:3",
                 "kind": "info", "duration": 2500}])
 
+    def test_connection_state_event_updates_sdk_shim_before_notification(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "connection_state.plugin"
+            path.write_text('''
+from base_plugin import BasePlugin
+from org.telegram.messenger import NotificationCenter, NotificationCenterDelegate
+from org.telegram.tgnet import ConnectionsManager
+from ui.bulletin import BulletinHelper
+__id__ = "connection_state"
+__name__ = "Connection state"
+class Delegate(NotificationCenterDelegate):
+    def didReceivedNotification(self, notification_id, account, *args):
+        state = ConnectionsManager.getInstance(account).getConnectionState()
+        BulletinHelper.show_info(f"{notification_id}:{account}:{args}:{state}")
+class ConnectionState(BasePlugin):
+    def on_plugin_load(self):
+        self.delegate = Delegate()
+        NotificationCenter.getInstance(4).addObserver(
+            self.delegate, NotificationCenter.didUpdateConnectionState)
+''', encoding="utf-8")
+            requests = [
+                {"request_id": 1, "op": "set_selected_account", "account": 4},
+                {"request_id": 2, "op": "load", "path": str(path)},
+                {"request_id": 3, "op": "connection_state_changed",
+                    "account": 4, "state": 3},
+                {"request_id": 4, "op": "shutdown"},
+            ]
+            worker = Path(__file__).with_name("worker.py")
+            result = subprocess.run([sys.executable, str(worker)],
+                input="".join(json.dumps(item) + "\n" for item in requests),
+                text=True, capture_output=True, timeout=10, check=True)
+            responses = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertTrue(all(response["ok"] for response in responses), responses)
+            self.assertEqual(responses[2]["result"], 1)
+            self.assertEqual(responses[2]["effects"], [{
+                "type": "bulletin", "text": "137:4:():3",
+                "kind": "info", "duration": 2500}])
+
     def test_file_controller_open_event_round_trips_through_worker(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "handler.plugin"

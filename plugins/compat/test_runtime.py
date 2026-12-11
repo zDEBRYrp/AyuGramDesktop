@@ -226,6 +226,29 @@ class Plugin(BasePlugin):
         self.assertEqual(plugin.get_setting("event"), [
             253, -1, [], 2])
 
+    def test_connection_state_notification_uses_sdk_query_and_empty_args(self):
+        path = self.plugin("connection_state_notification", '''
+from base_plugin import BasePlugin
+from org.telegram.messenger import NotificationCenter, NotificationCenterDelegate
+from org.telegram.tgnet import ConnectionsManager
+class Delegate(NotificationCenterDelegate):
+    def __init__(self, plugin): self.plugin = plugin
+    def didReceivedNotification(self, notification_id, account, *args):
+        state = ConnectionsManager.getInstance(account).getConnectionState()
+        self.plugin.set_setting("event", [notification_id, account, list(args), state])
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.delegate = Delegate(self)
+        NotificationCenter.getInstance(4).addObserver(
+            self.delegate, NotificationCenter.didUpdateConnectionState)
+''')
+        self.runtime.set_selected_account(4)
+        self.runtime.load(path)
+        delivered = self.runtime.dispatch_connection_state(4, 3)
+        self.assertEqual(delivered, 1)
+        plugin = self.runtime._plugins["connection_state_notification"][0]
+        self.assertEqual(plugin.get_setting("event"), [137, 4, [], 3])
+
     def test_upstream_sdk_import_surface_and_account_queue(self):
         path = self.plugin("portable_sdk", '''
 from base_plugin import (BasePlugin, HookResult, HookStrategy, MenuItemData,

@@ -17,6 +17,8 @@ bool EnsureStarted(const QString &workingDirectory, bool *started = nullptr);
 void SetSelectedAccount(int account);
 // Broadcast the Telegram global active-account notification after a real switch.
 void NotifySelectedAccountChanged(int account);
+// Update the worker's account-bound connection state and notify observers.
+void DispatchConnectionState(int account, int state);
 // Restores existing enabled plugins at app startup without creating a registry.
 void RestoreAtStartup(const QString &workingDirectory);
 // Notify the worker that AyuGram has finished restoring plugins at startup.

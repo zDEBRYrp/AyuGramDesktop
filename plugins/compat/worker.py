@@ -19,6 +19,9 @@ def dispatch(runtime, request, registry=None):
         return runtime.dispatch_notification(request["name"],
             request.get("account"), request.get("args", []),
             request.get("global", False))
+    if operation == "connection_state_changed":
+        return runtime.dispatch_connection_state(
+            request["account"], request["state"])
     if operation in {"register", "enable", "disable", "list", "restore", "save_setting"}:
         if registry is None:
             raise RuntimeError("Plugin registry was not configured")
@@ -125,6 +128,7 @@ def main():
                         "invoke_setting_action", "app_event", "open_file",
                         "alert_dialog_action", "alert_dialog_closed",
                         "notification_event",
+                        "connection_state_changed",
                     }:
                         registry.sync_runtime_settings(runtime)
                 response = {"request_id": request_id, "ok": True, "result": result}

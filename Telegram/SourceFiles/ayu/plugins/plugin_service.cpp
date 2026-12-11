@@ -10,6 +10,7 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QPointer>
+#include <QtCore/QMap>
 #include <QtCore/QSettings>
 #include <QtCore/QStandardPaths>
 #include <QtGui/QGuiApplication>
@@ -44,6 +45,11 @@ int &SelectedAccount() {
 int &LastNotifiedAccount() {
 	static auto account = -1;
 	return account;
+}
+
+QMap<int, int> &ConnectionStates() {
+	static auto states = QMap<int, int>();
+	return states;
 }
 
 void LogAppEventResult(const QString &event, const QJsonObject &response) {
@@ -141,6 +147,16 @@ bool EnsureStarted(const QString &workingDirectory, bool *started) {
 		})) {
 		qWarning() << "Could not queue selected plugin account";
 	}
+	for (auto i = ConnectionStates().cbegin(); i != ConnectionStates().cend(); ++i) {
+		if (!manager->connectionStateChanged(i.key(), i.value(), [](QJsonObject response) {
+			if (!response.value(QStringLiteral("ok")).toBool()) {
+				qWarning() << "Could not restore plugin connection state:"
+					<< response.value(QStringLiteral("error")).toString();
+			}
+		})) {
+			qWarning() << "Could not queue plugin connection state" << i.key();
+		}
+	}
 	return true;
 }
 
@@ -174,6 +190,23 @@ void NotifySelectedAccountChanged(int account) {
 			}
 		})) {
 		qWarning() << "Could not queue active-account notification";
+	}
+}
+
+void DispatchConnectionState(int account, int state) {
+	if (account < 0 || state < 1 || state > 5) return;
+	const auto i = ConnectionStates().constFind(account);
+	if (i != ConnectionStates().cend() && i.value() == state) return;
+	ConnectionStates().insert(account, state);
+	const auto manager = Instance();
+	if (!manager->active()) return;
+	if (!manager->connectionStateChanged(account, state, [](QJsonObject response) {
+		if (!response.value(QStringLiteral("ok")).toBool()) {
+			qWarning() << "Could not dispatch connection-state notification:"
+				<< response.value(QStringLiteral("error")).toString();
+		}
+	})) {
+		qWarning() << "Could not queue connection-state notification" << account;
 	}
 }
 

@@ -216,6 +216,12 @@ bool Manager::notificationEvent(const QString &name, int account,
 		std::move(callback), 5000);
 }
 
+bool Manager::connectionStateChanged(int account, int state, Callback callback) {
+	return _worker.request({{"op", "connection_state_changed"},
+		{"account", account}, {"state", state}},
+		std::move(callback), 5000);
+}
+
 void Manager::stop() {
 	invalidateHookCache();
 	_hasIntentHandlers = false;

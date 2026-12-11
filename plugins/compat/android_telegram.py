@@ -473,6 +473,39 @@ class NotificationCenter:
 						center.removeObserver(observer, notification_id)
 
 
+class ConnectionsManager:
+	"""Narrow account-bound connection-state adapter for plugin callbacks."""
+
+	ConnectionStateConnecting = 1
+	ConnectionStateWaitingForNetwork = 2
+	ConnectionStateConnected = 3
+	ConnectionStateConnectingToProxy = 4
+	ConnectionStateUpdating = 5
+	_instances = {}
+	_states = {}
+
+	def __init__(self, account):
+		self.account = account
+
+	@classmethod
+	def getInstance(cls, account=None):
+		if account is None:
+			account = get_selected_account()
+		if isinstance(account, bool) or not isinstance(account, int) or account < 0:
+			raise ValueError("ConnectionsManager account must be non-negative")
+		return cls._instances.setdefault(account, cls(account))
+
+	@classmethod
+	def updateConnectionState(cls, account, state):
+		if (isinstance(account, bool) or not isinstance(account, int) or account < 0
+				or isinstance(state, bool) or state not in {1, 2, 3, 4, 5}):
+			raise ValueError("Invalid ConnectionsManager account or connection state")
+		cls._states[account] = state
+
+	def getConnectionState(self):
+		return self._states.get(self.account, self.ConnectionStateWaitingForNetwork)
+
+
 for _notification_name, _notification_id in NotificationCenter._notification_ids.items():
 	setattr(NotificationCenter, _notification_name, _notification_id)
 
@@ -1410,8 +1443,10 @@ def install_modules():
 	messenger.DialogObject = DialogObject
 	messenger.UserConfig = UserConfig
 	messenger.AccountInstance = AccountInstance
+	messenger.NotificationCenterDelegate = NotificationCenterDelegate
 	messenger.NotificationCenter = NotificationCenter
 	messenger.MessagesController = MessagesController
+	tgnet.ConnectionsManager = ConnectionsManager
 	tgnet.TLRPC = SimpleNamespace(
 		TL_channels_getFullChannel=_GetFullChannel,
 		TL_messages_getFullChat=_GetFullChat,
