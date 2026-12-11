@@ -153,6 +153,20 @@ void ApplyEffects(Worker *worker, const QJsonObject &response) {
 			if (const auto clipboard = QGuiApplication::clipboard()) {
 				clipboard->setText(effect.value(QStringLiteral("text")).toString());
 			}
+		} else if (type == QStringLiteral("schedule_ui_callback")) {
+			const auto callbackId = effect.value(QStringLiteral("callback_id"));
+			const auto delay = SafeJsonInteger(effect.value(QStringLiteral("delay_ms")));
+			if (callbackId.isString() && !callbackId.toString().isEmpty()
+				&& callbackId.toString().size() <= 64 && delay && *delay >= 0
+				&& *delay <= INT_MAX
+				&& !worker->scheduleUiCallback(callbackId.toString(), int(*delay))) {
+				qWarning() << "Could not schedule plugin UI callback" << callbackId;
+			}
+		} else if (type == QStringLiteral("cancel_ui_callback")) {
+			const auto callbackId = effect.value(QStringLiteral("callback_id"));
+			if (callbackId.isString()) {
+				worker->cancelUiCallback(callbackId.toString());
+			}
 		} else if (type == QStringLiteral("bulletin")) {
 			ApplyBulletinEffect(effect);
 		} else if (type == QStringLiteral("alert_dialog")) {
@@ -1872,6 +1886,42 @@ bool Worker::request(QJsonObject message, Callback callback, int timeoutMs) {
 	return true;
 }
 
+bool Worker::scheduleUiCallback(const QString &callbackId, int delayMs) {
+	if (callbackId.isEmpty() || delayMs < 0 || _uiCallbacks.contains(callbackId)) {
+		return false;
+	}
+	const auto timer = new QTimer(this);
+	timer->setSingleShot(true);
+	_uiCallbacks.insert(callbackId, timer);
+	QObject::connect(timer, &QTimer::timeout, this, [this, callbackId, timer] {
+		if (_uiCallbacks.value(callbackId) != timer) {
+			return;
+		}
+		_uiCallbacks.remove(callbackId);
+		timer->deleteLater();
+		if (!request({
+			{QStringLiteral("op"), QStringLiteral("ui_callback")},
+			{QStringLiteral("callback_id"), callbackId},
+		}, [](QJsonObject response) {
+			if (!response.value(QStringLiteral("ok")).toBool()) {
+				qWarning() << "Plugin UI callback failed:"
+					<< response.value(QStringLiteral("error")).toString();
+			}
+		})) {
+			qWarning() << "Could not dispatch plugin UI callback" << callbackId;
+		}
+	});
+	timer->start(delayMs);
+	return true;
+}
+
+void Worker::cancelUiCallback(const QString &callbackId) {
+	const auto timer = _uiCallbacks.take(callbackId);
+	if (!timer) return;
+	timer->stop();
+	timer->deleteLater();
+}
+
 void Worker::readOutput() {
 	_buffer += _process.readAllStandardOutput();
 	while (true) {
@@ -1913,6 +1963,10 @@ void Worker::readOutput() {
 }
 
 void Worker::failAll(const QString &error) {
+	const auto callbackIds = _uiCallbacks.keys();
+	for (const auto &callbackId : callbackIds) {
+		cancelUiCallback(callbackId);
+	}
 	auto pending = std::move(_pending);
 	_pending.clear();
 	for (auto &[id, callback] : pending) {
@@ -1929,6 +1983,10 @@ void Worker::abort(const QString &error) {
 }
 
 void Worker::stop() {
+	const auto callbackIds = _uiCallbacks.keys();
+	for (const auto &callbackId : callbackIds) {
+		cancelUiCallback(callbackId);
+	}
 	if (_process.state() == QProcess::NotRunning) {
 		failAll(QStringLiteral("Plugin worker stopped"));
 		return;

@@ -809,6 +809,47 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime._plugins["contacts_search_request"][0]
             .get_setting("result"), ["contacts_found", None])
 
+    def test_android_ui_thread_callback_runs_through_worker_dispatch(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("ui_thread_callback", '''
+from android_utils import run_on_ui_thread
+from base_plugin import BasePlugin, HookResult
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        run_on_ui_thread(lambda: self.set_setting("callback_ran", True))
+        return HookResult()
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "trigger")
+        self.assertEqual(effects[0]["type"], "schedule_ui_callback")
+        plugin = self.runtime._plugins["ui_thread_callback"][0]
+        self.assertIsNone(plugin.get_setting("callback_ran"))
+        dispatch(self.runtime, {"op": "ui_callback",
+            "callback_id": effects[0]["callback_id"]})
+        self.assertTrue(plugin.get_setting("callback_ran"))
+
+    def test_android_ui_thread_callback_is_inert_after_plugin_unload(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("ui_thread_callback_unload", '''
+from android_utils import run_on_ui_thread
+from base_plugin import BasePlugin, HookResult
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        run_on_ui_thread(lambda: self.set_setting("callback_ran", True))
+        return HookResult()
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "trigger")
+        self.runtime.unload("ui_thread_callback_unload")
+        self.assertIsNone(dispatch(self.runtime, {"op": "ui_callback",
+            "callback_id": effects[0]["callback_id"]}))
+
     def test_users_get_full_user_self_request_round_trip(self):
         from desktop_effects import collect_effects
         from worker import dispatch

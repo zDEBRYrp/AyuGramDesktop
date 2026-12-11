@@ -1,27 +1,42 @@
-import threading
 import unittest
 
 from android_utils import (
-    OnClickListener, OnLongClickListener, R, copy_to_clipboard, run_on_ui_thread,
+    OnClickListener, OnLongClickListener, R, copy_to_clipboard,
+    dispatch_ui_callback, run_on_ui_thread, run_on_ui_thread_async,
 )
 from desktop_effects import collect_effects
 from extera_utils import lifecycle
 
 
 class AndroidUtilsTests(unittest.TestCase):
-    def test_ui_thread_zero_delay_preserves_synchronous_result(self):
-        self.assertEqual(run_on_ui_thread(lambda: "done"), "done")
+    def test_ui_thread_zero_delay_runs_asynchronously_on_host_dispatch(self):
+        seen = []
+        with collect_effects() as effects:
+            handle = run_on_ui_thread(lambda: seen.append("done"))
+        self.assertEqual(seen, [])
+        self.assertEqual(effects[0]["type"], "schedule_ui_callback")
+        self.assertEqual(effects[0]["delay_ms"], 0)
+        self.assertIsNone(dispatch_ui_callback(effects[0]["callback_id"]))
+        self.assertEqual(seen, ["done"])
+        self.assertFalse(handle.cancelled)
 
     def test_ui_thread_delay_uses_milliseconds_and_is_cancellable(self):
-        called = threading.Event()
-        timer = run_on_ui_thread(called.set, delay=20)
-        self.assertIsInstance(timer, threading.Timer)
-        self.assertTrue(called.wait(1))
+        called = []
+        with collect_effects() as effects:
+            handle = run_on_ui_thread(lambda: called.append(True), delay=20)
+            self.assertTrue(handle.cancel())
+        self.assertEqual(effects[0]["delay_ms"], 20)
+        self.assertEqual(effects[1], {"type": "cancel_ui_callback",
+            "callback_id": effects[0]["callback_id"]})
+        self.assertIsNone(dispatch_ui_callback(effects[0]["callback_id"]))
+        self.assertEqual(called, [])
 
-        never_called = threading.Event()
-        cancelled = run_on_ui_thread(never_called.set, delay=10_000)
-        cancelled.cancel()
-        self.assertFalse(never_called.wait(0.05))
+    def test_ui_thread_async_future_completes_after_host_dispatch(self):
+        with collect_effects() as effects:
+            future = run_on_ui_thread_async(lambda left, right: left + right, 2, 3)
+        self.assertFalse(future.done())
+        dispatch_ui_callback(effects[0]["callback_id"])
+        self.assertEqual(future.result(), 5)
 
     def test_ui_thread_rejects_bad_callback_and_delay(self):
         with self.assertRaises(TypeError):
@@ -39,12 +54,14 @@ class AndroidUtilsTests(unittest.TestCase):
 
         self.assertTrue(OnLongClickListener(lambda _view: True).onLongClick("view"))
         self.assertFalse(OnLongClickListener(lambda _view: False).onLongClick("view"))
-        with self.assertRaises(TypeError):
-            OnLongClickListener(lambda _view: None).onLongClick("view")
+        self.assertTrue(OnLongClickListener(lambda _view: None).onLongClick("view"))
+        self.assertTrue(OnLongClickListener(lambda _view: 1).onLongClick("view"))
         with self.assertRaises(TypeError):
             OnClickListener(None)
-        with self.assertRaises(TypeError):
-            OnLongClickListener(lambda _view: 1).onLongClick("view")
+        with self.assertLogs("ayugram.plugin", level="INFO"):
+            self.assertFalse(OnLongClickListener(
+                lambda _view: (_ for _ in ()).throw(ValueError("bad")))
+                .onLongClick("view"))
 
     def test_runnable_and_listeners_stop_with_plugin_scope(self):
         plugin_id = "listener_lifecycle_test"

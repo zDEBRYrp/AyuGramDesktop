@@ -2,10 +2,13 @@
 
 import logging
 import math
+import uuid
 from concurrent.futures import Future
-from threading import Timer
+from threading import RLock
 
 _logger = logging.getLogger("ayugram.plugin")
+_ui_callbacks = {}
+_ui_callbacks_lock = RLock()
 
 
 def log(*values):
@@ -22,35 +25,68 @@ def copy_to_clipboard(text):
 
 
 def run_on_ui_thread(callback, delay=0):
-	"""Run now or schedule after an SDK-compatible delay in milliseconds.
-
-	A desktop plugin worker has no Android UI thread, so zero-delay callbacks
-	run synchronously. Positive delays use a cancellable daemon timer.
-	"""
+	"""Queue a callback on AyuGram's Qt UI thread after a millisecond delay."""
 	if not callable(callback):
 		raise TypeError("UI callback must be callable")
 	if isinstance(delay, bool) or not isinstance(delay, (int, float)):
 		raise TypeError("UI callback delay must be a number of milliseconds")
-	if not math.isfinite(delay):
+	if isinstance(delay, int):
+		if delay > 2147483647:
+			raise ValueError("UI callback delay must not exceed 2147483647 ms")
+		delay = max(0, delay)
+	elif not math.isfinite(delay):
 		raise ValueError("UI callback delay must be finite")
+	elif delay > 2147483647:
+		raise ValueError("UI callback delay must not exceed 2147483647 ms")
+	from desktop_effects import emit_effect
 	from extera_utils.lifecycle import bind_task
-	callback = bind_task(callback)
-	if delay <= 0:
-		return callback()
-	timer = Timer(delay / 1000, callback)
-	timer.daemon = True
-	timer.start()
-	callback.set_cancel(timer.cancel)
-	return timer
+	callback_id = uuid.uuid4().hex
+	managed = bind_task(callback, once=True)
+	with _ui_callbacks_lock:
+		_ui_callbacks[callback_id] = managed
+	def cancel():
+		with _ui_callbacks_lock:
+			_ui_callbacks.pop(callback_id, None)
+		try:
+			emit_effect({"type": "cancel_ui_callback", "callback_id": callback_id})
+		except RuntimeError:
+			# Plugin teardown can cancel after the host callback has returned.
+			pass
+	managed.set_cancel(cancel)
+	try:
+		emit_effect({"type": "schedule_ui_callback", "callback_id": callback_id,
+			"delay_ms": max(0, math.ceil(delay))})
+	except BaseException:
+		managed.cancel()
+		raise
+	return managed
 
 
 def run_on_ui_thread_async(callback, *args, **kwargs):
+	if not callable(callback):
+		raise TypeError("UI callback must be callable")
 	future = Future()
+	handle = run_on_ui_thread(lambda: _complete_future(
+		future, callback, args, kwargs))
+	future.add_done_callback(lambda completed: handle.cancel()
+		if completed.cancelled() else None)
+	return future
+
+
+def _complete_future(future, callback, args, kwargs):
+	if not future.set_running_or_notify_cancel():
+		return None
 	try:
 		future.set_result(callback(*args, **kwargs))
 	except BaseException as error:
 		future.set_exception(error)
-	return future
+	return None
+
+
+def dispatch_ui_callback(callback_id):
+	with _ui_callbacks_lock:
+		callback = _ui_callbacks.pop(callback_id, None)
+	return callback() if callback is not None else None
 
 
 class _Listener:
@@ -78,7 +114,10 @@ class R(_Listener):
 class OnClickListener(_Listener):
 	"""Python-backed desktop counterpart of View.OnClickListener."""
 	def onClick(self, view):
-		return self.callback(view)
+		try:
+			return self.callback(view)
+		except Exception as error:
+			log(f"Error in onClick listener: {error}")
 
 	__call__ = onClick
 
@@ -88,10 +127,12 @@ class OnLongClickListener(_Listener):
 	def onLongClick(self, view):
 		if self.callback.cancelled:
 			return False
-		result = self.callback(view)
-		if not isinstance(result, bool):
-			raise TypeError("OnLongClickListener callback must return bool")
-		return result
+		try:
+			result = self.callback(view)
+			return True if result is None else bool(result)
+		except Exception as error:
+			log(f"Error in onLongClick listener: {error}")
+			return False
 
 	__call__ = onLongClick
 
