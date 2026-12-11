@@ -6,8 +6,8 @@ They retain the SDK's peer/decorator API but do not manufacture JVM classes.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from functools import wraps
+from dataclasses import dataclass, replace
+import inspect
 from threading import RLock
 from weakref import WeakValueDictionary
 
@@ -45,11 +45,42 @@ def _decorator(kind, *signature, arg_types=None, return_type=None,
 	spec = _MethodSpec(kind, name, return_type, tuple(arg_types), modifiers,
 		tuple(throws), code, tuple(arguments))
 	def decorate(fn):
+		selected_spec = spec
+		try:
+			parameters = tuple(inspect.signature(fn).parameters.values())[1:]
+			inferred_args = tuple(_java_type(item.annotation) for item in parameters)
+			if not selected_spec.arg_types and inferred_args and all(inferred_args):
+				selected_spec = replace(selected_spec, arg_types=inferred_args)
+			if selected_spec.return_type is None and kind in {"method", "override"}:
+				inferred_return = _java_type(inspect.signature(fn).return_annotation,
+					return_type=True)
+				if inferred_return:
+					selected_spec = replace(selected_spec, return_type=inferred_return)
+		except (TypeError, ValueError):
+			pass
 		current = list(getattr(fn, "__extera_class_methods__", ()))
-		current.append(spec)
+		current.append(selected_spec)
 		fn.__extera_class_methods__ = tuple(current)
 		return fn
 	return decorate
+
+
+def _java_type(annotation, *, return_type=False):
+	if annotation is inspect.Signature.empty:
+		return None
+	if annotation is None and return_type:
+		return "void"
+	if annotation in (bool, "bool"):
+		return "boolean"
+	if annotation in (int, "int"):
+		return "int"
+	if annotation in (float, "float"):
+		return "double"
+	if annotation in (str, "str", "string"):
+		return "java.lang.String"
+	if annotation is object:
+		return "java.lang.Object"
+	return annotation if isinstance(annotation, str) else None
 
 
 def joverride(*signature, arg_types=None, modifiers="public", throws=None, name=None):
@@ -225,6 +256,10 @@ class _PeerRegistry:
 		with self._lock:
 			return self._peers.get(id(java_object))
 
+	def detach(self, java_object):
+		with self._lock:
+			return self._peers.pop(id(java_object), None) is not None
+
 
 _peers = _PeerRegistry()
 
@@ -240,13 +275,33 @@ class Base:
 		java_class = type(self).__dict__.get("__extera_java_class__")
 		if java_class is None:
 			self.__dict__["_extera_java_instance"] = self
-			return self
+			return tuple(args)
 		if not isinstance(java_class, type):
 			raise TypeError("Desktop class proxies require a Python-backed base class")
-		instance = java_class(*args, **(kwargs or {}))
+		constructor_args = tuple(args)
+		for name, spec in _matching_constructor(type(self), "preconstructor", constructor_args):
+			method = inspect_static(type(self), name)
+			replacement = method.__get__(type(self), type(self))(*constructor_args)
+			if replacement is not None:
+				if isinstance(replacement, (list, tuple)):
+					constructor_args = tuple(replacement)
+				elif len(constructor_args) == 1:
+					constructor_args = (replacement,)
+				else:
+					raise TypeError("A preconstructor must return a sequence for multiple arguments")
+				break
+		proxy_class = type(self).__dict__.get("__extera_proxy_class__", java_class)
+		instance = proxy_class.__new__(proxy_class)
 		self.__dict__["_extera_java_instance"] = instance
 		_peers.attach(instance, self)
-		return instance
+		try:
+			java_class.__init__(instance, *constructor_args, **(kwargs or {}))
+		except BaseException:
+			_peers.detach(instance)
+			self.__dict__.pop("_extera_java_instance", None)
+			raise
+		self.__dict__["_extera_constructor_args"] = constructor_args
+		return constructor_args
 
 	@property
 	def java(self):
@@ -266,6 +321,8 @@ class Base:
 		cls.__extera_methods__ = methods
 		cls.__extera_constructors__ = constructors
 		cls.__extera_custom_name__ = custom_name
+		cls.__extera_proxy_class__ = _build_desktop_proxy_class(cls, java_class,
+			custom_name)
 		for value in tuple(vars(cls).values()):
 			if isinstance(value, _Field):
 				value.install_accessors(cls)
@@ -283,13 +340,18 @@ class Base:
 	@classmethod
 	def new_instance(cls, *args, init_args=None):
 		peer = cls.__new__(cls)
-		peer._initialize_java_instance(args)
+		constructor_args = peer._initialize_java_instance(args)
 		initializer = cls.__init__
 		peer_args = args if init_args is None else tuple(init_args)
 		if initializer is not Base.__init__:
 			initializer(peer, *peer_args)
 		else:
 			Base.__init__(peer, *peer_args)
+		for name, _spec in _matching_constructor(cls, "constructor", constructor_args):
+			getattr(peer, name)(*constructor_args)
+		post_init = getattr(peer, "on_post_init", None)
+		if callable(post_init):
+			post_init(*constructor_args)
 		return peer
 
 	@classmethod
@@ -312,6 +374,8 @@ class Base:
 
 	def jrelease(self):
 		instance = self.__dict__.pop("_extera_java_instance", None)
+		if instance is not None and instance is not self:
+			_peers.detach(instance)
 		self.on_release()
 		return instance is not None
 
@@ -336,7 +400,143 @@ class Base:
 				return object.__getattribute__(self, python_name)
 			if name == python_name:
 				return getattr(instance, java_name)
+		for python_name, spec in _collect_specs(type(self), {"method"}):
+			if name == (spec.java_name or python_name):
+				return object.__getattribute__(self, python_name)
 		return getattr(instance, name)
+
+
+def _method_arity(python_method, spec):
+	if spec.arg_types:
+		return len(spec.arg_types)
+	try:
+		parameters = tuple(inspect.signature(python_method).parameters.values())
+	except (TypeError, ValueError):
+		return None
+	return max(0, len(parameters) - 1)
+
+
+def _matches_type(value, java_type):
+	return _type_match_score(value, java_type) is not None
+
+
+def _type_match_score(value, java_type):
+	if java_type in ("java.lang.Object", "Object", "object"):
+		return 100
+	if java_type in ("boolean", "java.lang.Boolean", "Boolean"):
+		return 0 if isinstance(value, bool) else None
+	if java_type in ("int", "byte", "short", "long", "java.lang.Integer", "java.lang.Long"):
+		return 0 if isinstance(value, int) and not isinstance(value, bool) else None
+	if java_type in ("float", "double", "java.lang.Float", "java.lang.Double"):
+		return 0 if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+	if java_type in ("java.lang.String", "String", "str"):
+		return 0 if isinstance(value, str) else None
+	try:
+		from hook_utils import find_class
+		candidate = find_class(java_type)
+		target = getattr(candidate, "_target", candidate)
+		if not isinstance(target, type) or not isinstance(value, target):
+			return None
+		return type(value).__mro__.index(target) if target in type(value).__mro__ else 10
+	except (ImportError, TypeError):
+		return None
+
+
+def _matching_constructor(cls, kind, args):
+	result = []
+	for name, spec in _collect_specs(cls, {kind}):
+		function = vars(cls).get(name)
+		arity = _method_arity(function, spec) if function is not None else None
+		if arity is not None and arity != len(args):
+			continue
+		score = 0
+		if spec.arg_types:
+			type_scores = [_type_match_score(value, java_type)
+				for value, java_type in zip(args, spec.arg_types)]
+			if any(item is None for item in type_scores):
+				continue
+			score = sum(type_scores)
+		result.append((score, name, spec))
+	if not result:
+		return []
+	result.sort(key=lambda item: item[0])
+	return [(result[0][1], result[0][2])]
+
+
+def _build_desktop_proxy_class(peer_class, java_class, custom_name):
+	methods = _collect_specs(peer_class, {"override", "method"})
+	groups = {}
+	for python_name, spec in methods:
+		groups.setdefault(spec.java_name or python_name, []).append((python_name, spec))
+	namespace = {"__module__": java_class.__module__}
+	proxy_ref = {}
+	for name, value in vars(peer_class).items():
+		if not isinstance(value, _Field):
+			continue
+		def getter(instance, __name=name):
+			peer = _peers.find(instance)
+			if peer is None:
+				return None
+			return getattr(peer, __name)
+		def setter(instance, value, __name=name):
+			peer = _peers.find(instance)
+			if peer is None:
+				raise RuntimeError("The desktop proxy has no attached Python peer")
+			setattr(peer, __name, value)
+		namespace[name] = property(getter, setter)
+		for kind, method_name, _modifiers in value.methods:
+			selected = method_name or (("get" if kind == "get" else "set")
+				+ name[:1].upper() + name[1:])
+			if kind == "get":
+				def accessor_get(instance, __name=name):
+					peer = _peers.find(instance)
+					if peer is None:
+						raise RuntimeError("The desktop proxy has no attached Python peer")
+					return getattr(peer, __name)
+				namespace[selected] = accessor_get
+			elif kind == "set":
+				def accessor_set(instance, field_value, __name=name):
+					peer = _peers.find(instance)
+					if peer is None:
+						raise RuntimeError("The desktop proxy has no attached Python peer")
+					setattr(peer, __name, field_value)
+					return None
+				namespace[selected] = accessor_set
+	for java_name, candidates in groups.items():
+		def dispatch(instance, *args, __java_name=java_name,
+				__candidates=tuple(candidates), **kwargs):
+			peer = _peers.find(instance)
+			if peer is None:
+				return getattr(super(proxy_ref["class"], instance), __java_name)(*args, **kwargs)
+			matches = []
+			for python_name, spec in __candidates:
+				function = inspect_static(peer_class, python_name)
+				arity = _method_arity(function, spec)
+				if arity is not None and arity != len(args):
+					continue
+				score = 0
+				if spec.arg_types:
+					type_scores = [_type_match_score(value, java_type)
+						for value, java_type in zip(args, spec.arg_types)]
+					if any(item is None for item in type_scores):
+						continue
+					score = sum(type_scores)
+				matches.append((score, python_name))
+			if not matches:
+				raise TypeError(f"No desktop proxy overload for {__java_name} with {len(args)} arguments")
+			matches.sort(key=lambda item: item[0])
+			return getattr(peer, matches[0][1])(*args, **kwargs)
+		dispatch.__name__ = java_name
+		namespace[java_name] = dispatch
+	proxy_name = custom_name or f"{java_class.__name__}_{peer_class.__name__}_DesktopProxy"
+	proxy = type(proxy_name, (java_class,), namespace)
+	proxy_ref["class"] = proxy
+	return proxy
+
+
+def inspect_static(cls, name):
+	value = inspect.getattr_static(cls, name)
+	return value.__func__ if isinstance(value, (staticmethod, classmethod)) else value
 
 
 def _collect_specs(cls, kinds):
@@ -360,7 +560,12 @@ def _install_parent_bridges(cls):
 				_collect_specs(type(self), {"override"}) if name == __python_name), None)
 			if method_spec is None:
 				raise AttributeError(__python_name)
-			return getattr(self.java, method_spec.java_name or __python_name)(*args, **kwargs)
+			java_instance = self.java
+			proxy_class = type(self).__dict__.get("__extera_proxy_class__")
+			if proxy_class is not None and isinstance(java_instance, proxy_class):
+				parent = super(proxy_class, java_instance)
+				return getattr(parent, method_spec.java_name or __python_name)(*args, **kwargs)
+			return getattr(java_instance, method_spec.java_name or __python_name)(*args, **kwargs)
 		bridge.__name__ = python_name
 		bridge.__extera_parent_bridge__ = True
 		setattr(Base, python_name, bridge)
