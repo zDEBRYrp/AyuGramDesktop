@@ -8565,12 +8565,31 @@ bool HistoryWidget::confirmSendingFiles(not_null<const QMimeData*> data) {
 bool HistoryWidget::confirmSendingFiles(
 		const QStringList &files,
 		const QString &insertTextOnCancel) {
-	if (Ayu::Plugins::HasEnabledPlugins(cWorkingDir())) {
+	const auto premium = controller()->session().user()->isPremium();
+	return confirmSendingFiles(
+		Storage::PrepareMediaList(files, st::sendMediaPreviewSize, premium),
+		insertTextOnCancel);
+}
+
+bool HistoryWidget::confirmSendingFiles(
+		Ui::PreparedList &&list,
+		const QString &insertTextOnCancel) {
+	if (!list.pluginMediaHooksApplied
+		&& !_editMsgId
+		&& Ayu::Plugins::HasEnabledPlugins(cWorkingDir())
+		&& list.error == Ui::PreparedList::Error::None
+		&& (!list.files.empty() || !list.filesToProcess.empty())
+		&& ranges::all_of(list.files, [](const Ui::PreparedFile &file) {
+			return !file.path.isEmpty();
+		})
+		&& ranges::all_of(list.filesToProcess, [](const Ui::PreparedFile &file) {
+			return !file.path.isEmpty();
+		})) {
 		const auto manager = Ayu::Plugins::Instance();
 		auto accountIndex = -1;
-		for (const auto &entry : session().account().domain().accounts()) {
-			if (entry.account.get() == &session().account()) {
-				accountIndex = entry.index;
+		for (const auto &[index, account] : session().account().domain().accounts()) {
+			if (account.get() == &session().account()) {
+				accountIndex = index;
 				break;
 			}
 		}
@@ -8580,8 +8599,14 @@ bool HistoryWidget::confirmSendingFiles(
 		}
 		const auto history = _history;
 		const auto peer = _peer;
-		const auto accepted = manager->prepareMediaPaths(accountIndex, files,
-			u"prepareSendingMedia"_q, crl::guard(this, [=](QJsonObject response) {
+		auto paths = QStringList();
+		paths.reserve(int(list.files.size() + list.filesToProcess.size()));
+		for (const auto &file : list.files) paths.push_back(file.path);
+		for (const auto &file : list.filesToProcess) paths.push_back(file.path);
+		const auto overrideWay = list.overrideSendImagesAsPhotos;
+		const auto accepted = manager->prepareMediaPaths(accountIndex, paths,
+			u"prepareSendingMedia"_q, crl::guard(this,
+			[=](QJsonObject response) {
 			if (_history != history || _peer != peer) {
 				controller()->showToast(u"Чат изменился. Файлы не отправлены."_q);
 				return;
@@ -8605,24 +8630,17 @@ bool HistoryWidget::confirmSendingFiles(
 				preparedPaths.push_back(path.toString());
 			}
 			const auto premium = controller()->session().user()->isPremium();
-			auto list = Storage::PrepareMediaList(
+			auto prepared = Storage::PrepareMediaList(
 				preparedPaths, st::sendMediaPreviewSize, premium);
-			confirmSendingFiles(std::move(list), insertTextOnCancel);
+			prepared.overrideSendImagesAsPhotos = overrideWay;
+			prepared.pluginMediaHooksApplied = true;
+			confirmSendingFiles(std::move(prepared), insertTextOnCancel);
 		}));
 		if (!accepted) {
 			controller()->showToast(u"Не удалось запустить обработку файлов плагинами."_q);
 		}
 		return accepted;
 	}
-	const auto premium = controller()->session().user()->isPremium();
-	return confirmSendingFiles(
-		Storage::PrepareMediaList(files, st::sendMediaPreviewSize, premium),
-		insertTextOnCancel);
-}
-
-bool HistoryWidget::confirmSendingFiles(
-		Ui::PreparedList &&list,
-		const QString &insertTextOnCancel) {
 	if (_editMsgId) {
 		if (_canReplaceMedia || _canAddMedia) {
 			EditCaptionBox::StartMediaReplace(

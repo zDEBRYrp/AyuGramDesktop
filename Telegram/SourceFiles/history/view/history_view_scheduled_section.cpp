@@ -17,6 +17,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/send_files_box.h"
 #include "chat_helpers/tabbed_selector.h"
 #include "core/application.h"
+#include "ayu/plugins/plugin_manager.h"
+#include "ayu/plugins/plugin_service.h"
+#include <QtCore/QJsonArray>
 #include "core/mime_type.h"
 #include "data/components/recent_inline_bots.h"
 #include "data/components/scheduled_messages.h"
@@ -648,6 +651,73 @@ bool ScheduledWidget::confirmSendingFiles(
 bool ScheduledWidget::confirmSendingFiles(
 	Ui::PreparedList &&list,
 	const QString &insertTextOnCancel) {
+	if (!list.pluginMediaHooksApplied
+		&& !_composeControls->isEditingMessage()
+		&& Ayu::Plugins::HasEnabledPlugins(cWorkingDir())
+		&& list.error == Ui::PreparedList::Error::None
+		&& (!list.files.empty() || !list.filesToProcess.empty())
+		&& ranges::all_of(list.files, [](const Ui::PreparedFile &file) {
+			return !file.path.isEmpty();
+		})
+		&& ranges::all_of(list.filesToProcess, [](const Ui::PreparedFile &file) {
+			return !file.path.isEmpty();
+		})) {
+		const auto manager = Ayu::Plugins::Instance();
+		auto accountIndex = -1;
+		for (const auto &[index, account] : session().account().domain().accounts()) {
+			if (account.get() == &session().account()) {
+				accountIndex = index;
+				break;
+			}
+		}
+		if (!manager->active() || accountIndex < 0) {
+			controller()->showToast(u"Плагины недоступны. Файлы не отправлены."_q);
+			return false;
+		}
+		const auto history = _history;
+		const auto peer = _history->peer;
+		auto paths = QStringList();
+		paths.reserve(int(list.files.size() + list.filesToProcess.size()));
+		for (const auto &file : list.files) paths.push_back(file.path);
+		for (const auto &file : list.filesToProcess) paths.push_back(file.path);
+		const auto overrideWay = list.overrideSendImagesAsPhotos;
+		const auto accepted = manager->prepareMediaPaths(accountIndex, paths,
+			u"prepareSendingMedia"_q, crl::guard(this,
+			[=](QJsonObject response) {
+			if (_history != history || _history->peer != peer) {
+				controller()->showToast(u"Чат изменился. Файлы не отправлены."_q);
+				return;
+			}
+			if (!response.value(QStringLiteral("ok")).toBool()) {
+				controller()->showToast(u"Ошибка плагина. Файлы не отправлены."_q);
+				return;
+			}
+			const auto paths = response.value(QStringLiteral("result")).toObject()
+				.value(QStringLiteral("paths")).toArray();
+			if (paths.isEmpty()) {
+				controller()->showToast(u"Плагин вернул пустой список файлов."_q);
+				return;
+			}
+			auto preparedPaths = QStringList();
+			for (const auto &path : paths) {
+				if (!path.isString()) {
+					controller()->showToast(u"Плагин вернул некорректный путь."_q);
+					return;
+				}
+				preparedPaths.push_back(path.toString());
+			}
+			const auto premium = controller()->session().user()->isPremium();
+			auto prepared = Storage::PrepareMediaList(
+				preparedPaths, st::sendMediaPreviewSize, premium);
+			prepared.overrideSendImagesAsPhotos = overrideWay;
+			prepared.pluginMediaHooksApplied = true;
+			confirmSendingFiles(std::move(prepared), insertTextOnCancel);
+		}));
+		if (!accepted) {
+			controller()->showToast(u"Не удалось запустить обработку файлов плагинами."_q);
+		}
+		return accepted;
+	}
 	if (_composeControls->confirmMediaEdit(list)) {
 		return true;
 	} else if (showSendingFilesError(list)) {

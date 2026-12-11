@@ -173,6 +173,7 @@ struct PreparedList {
 	std::vector<PreparedFile> files;
 	std::deque<PreparedFile> filesToProcess;
 	std::optional<bool> overrideSendImagesAsPhotos;
+	bool pluginMediaHooksApplied = false;
 };
 
 struct PreparedGroup {
