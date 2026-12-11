@@ -405,6 +405,35 @@ class Plugin(BasePlugin):
                 "connection_account": 4, "user_id": 501,
             })
 
+    def test_open_by_username_emits_native_navigation_effect(self):
+        from desktop_effects import collect_effects
+        path = self.plugin("open_username", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import get_last_fragment, get_messages_controller
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        controller = get_messages_controller()
+        fragment = get_last_fragment()
+        self.set_setting("opened", [
+            controller.openByUserName("@ayugram", fragment, type=1),
+            controller.openByUserName("support", fragment, type=0),
+        ])
+        return HookResult()
+''')
+        self.runtime.set_selected_account(5)
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "trigger")
+        self.assertEqual(self.runtime._plugins["open_username"][0]
+            .get_setting("opened"), [True, True])
+        self.assertEqual(effects, [
+            {"type": "open_username", "account": 5,
+                "username": "ayugram", "open_type": 1},
+            {"type": "open_username", "account": 5,
+                "username": "support", "open_type": 0},
+        ])
+
     def test_chat_member_count_plugin_request_callback_round_trip(self):
         from desktop_effects import collect_effects
         from worker import dispatch

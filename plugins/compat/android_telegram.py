@@ -681,6 +681,22 @@ class MessagesController:
 			return None
 		return InputChannel(channel_id, getattr(chat, "access_hash", 0))
 
+	def openByUserName(self, username, fragment=None, type=1, progress=None):
+		if fragment is None:
+			return False
+		if not isinstance(username, str) or not username.strip():
+			raise ValueError("openByUserName requires a non-empty username")
+		if (isinstance(type, bool) or not isinstance(type, int)
+				or type not in {0, 1, 2, 3}):
+			raise ValueError("openByUserName type must be between 0 and 3")
+		username = username.strip().lstrip("@")
+		if not username:
+			raise ValueError("openByUserName requires a non-empty username")
+		from desktop_effects import emit_effect
+		emit_effect({"type": "open_username", "account": self.account,
+			"username": username, "open_type": type})
+		return True
+
 
 class DesktopFragment:
 	"""Read-only fragment context for the open desktop peer."""

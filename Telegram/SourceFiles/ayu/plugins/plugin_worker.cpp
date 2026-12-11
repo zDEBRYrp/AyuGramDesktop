@@ -24,6 +24,8 @@
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/widgets/fields/input_field.h"
 #include "window/window_controller.h"
+#include "window/window_session_controller.h"
+#include "window/window_session_controller_link_info.h"
 #include "styles/style_boxes.h"
 
 #include <QtCore/QJsonDocument>
@@ -136,6 +138,7 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect);
 void ApplySendMessageEffect(const QJsonObject &effect);
 void ApplySendMediaEffect(const QJsonObject &effect);
 void ApplyEditMessageEffect(const QJsonObject &effect);
+void ApplyOpenUsernameEffect(const QJsonObject &effect);
 
 void ApplyEffects(Worker *worker, const QJsonObject &response) {
 	for (const auto &effectValue : response.value(
@@ -165,6 +168,8 @@ void ApplyEffects(Worker *worker, const QJsonObject &response) {
 			ApplySendMediaEffect(effect);
 		} else if (type == QStringLiteral("edit_message")) {
 			ApplyEditMessageEffect(effect);
+		} else if (type == QStringLiteral("open_username")) {
+			ApplyOpenUsernameEffect(effect);
 		}
 	}
 }
@@ -1370,6 +1375,31 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 	} else {
 		complete({}, QStringLiteral("REQUEST_UNSUPPORTED"));
 	}
+}
+
+void ApplyOpenUsernameEffect(const QJsonObject &effect) {
+	const auto usernameValue = effect.value(QStringLiteral("username"));
+	const auto openType = SafeJsonInteger(
+		effect.value(QStringLiteral("open_type")));
+	if (!usernameValue.isString() || usernameValue.toString().trimmed().isEmpty()
+		|| !openType || *openType < 0 || *openType > 3) {
+		return;
+	}
+	const auto window = Core::App().activeWindow();
+	const auto navigation = window ? window->sessionController() : nullptr;
+	if (!navigation) {
+		return;
+	}
+	const auto username = usernameValue.toString().trimmed();
+	const auto resolveType = (*openType == 0)
+		? Window::ResolveType::Profile
+		: Window::ResolveType::Default;
+	navigation->showPeerByLink(Window::PeerByLinkInfo{
+		.usernameOrId = username.startsWith(QChar('@'))
+			? username.mid(1)
+			: username,
+		.resolveType = resolveType,
+	});
 }
 
 void ApplySendMessageEffect(const QJsonObject &effect) {
