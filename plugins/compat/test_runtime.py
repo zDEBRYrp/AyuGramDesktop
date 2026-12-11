@@ -460,6 +460,51 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime._plugins["delete_messages"][0]
             .get_setting("result"), (50, 1, None))
 
+    def test_message_search_request_and_callback(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("search_messages", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_messages_search()
+        request.peer = TLRPC.TL_inputPeerChat(88)
+        request.q = "needle"
+        request.limit = 20
+        send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", (response.__tl_type__,
+            response.messages[0].id, response.messages[0].message,
+            getattr(error, "text", None)))
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "check", {})
+        self.assertEqual(effects[0]["method"], "messages.search")
+        self.assertEqual(effects[0]["params"], {
+            "peer": {"kind": "chat", "id": 88, "access_hash": "0"},
+            "q": "needle", "min_date": 0, "max_date": 0,
+            "offset_id": 0, "add_offset": 0, "limit": 20,
+            "max_id": 0, "min_id": 0, "hash": 0})
+        dump = '''{ messages
+  messages: [ vector<0x00000000> (1)
+    { message
+      id: 21 [INT],
+      message: "needle found" [STRING]
+    },
+  ]
+}'''
+        with collect_effects():
+            dispatch(self.runtime, {"op": "request_result",
+                "request_id": effects[0]["request_id"],
+                "response": {"__tl_dump__": dump}})
+        self.assertEqual(self.runtime._plugins["search_messages"][0]
+            .get_setting("result"), ("messages", 21, "needle found", None))
+
     def test_text_setting_click_callback_runs_in_plugin_scope(self):
         path = self.plugin("text_action", '''
 from base_plugin import BasePlugin

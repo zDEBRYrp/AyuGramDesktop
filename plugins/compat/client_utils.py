@@ -178,6 +178,32 @@ def send_request(request, callback):
 			params[field] = value
 		if not 1 <= params["limit"] <= 100:
 			raise ValueError("messages.getHistory limit must be between 1 and 100")
+	elif request.method == "messages.search":
+		peer = request.peer
+		peer_kind = getattr(peer, "kind", None)
+		peer_id = getattr(peer, "id", None)
+		if peer_kind == "user":
+			peer_id = getattr(peer, "user_id", peer_id)
+		elif peer_kind == "chat":
+			peer_id = getattr(peer, "chat_id", peer_id)
+		elif peer_kind == "channel":
+			peer_id = getattr(peer, "channel_id", peer_id)
+		if peer is None or peer_kind not in {"user", "chat", "channel"}:
+			raise ValueError("messages.search requires an InputPeer user, chat, or channel")
+		if isinstance(peer_id, bool) or not isinstance(peer_id, int) or peer_id <= 0:
+			raise ValueError("messages.search requires a positive peer id")
+		query = request.q
+		if not isinstance(query, str):
+			raise ValueError("messages.search q must be a string")
+		params = {"peer": {"kind": peer_kind, "id": peer_id,
+			"access_hash": str(getattr(peer, "access_hash", 0))}, "q": query}
+		for field in ("min_date", "max_date", "offset_id", "add_offset", "limit", "max_id", "min_id", "hash"):
+			value = getattr(request, field, 0)
+			if isinstance(value, bool) or not isinstance(value, int):
+				raise ValueError(f"messages.search {field} must be an integer")
+			params[field] = value
+		if not 1 <= params["limit"] <= 100:
+			raise ValueError("messages.search limit must be between 1 and 100")
 	elif request.method in {"messages.deleteMessages", "channels.deleteMessages"}:
 		ids = list(request.id)
 		if not ids or len(ids) > 100 or any(isinstance(item, bool)
