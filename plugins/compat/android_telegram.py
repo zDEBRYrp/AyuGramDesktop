@@ -104,11 +104,48 @@ class DialogObject:
 
 
 class UserConfig:
+	_instances = {}
+
 	@staticmethod
 	def getInstance(account):
 		if account != get_selected_account():
 			raise ValueError("UserConfig account does not match the current plugin callback")
-		return SimpleNamespace(getClientUserId=lambda: get_peer_context().get("self_user_id", 0))
+		return UserConfig._instances.setdefault(account, UserConfig(account))
+
+	def __init__(self, account):
+		self.account = account
+
+	def getClientUserId(self):
+		return get_peer_context().get("self_user_id", 0)
+
+	def getCurrentUser(self):
+		user = get_peer_context().get("self_user") or get_peer_context().get("user")
+		return SimpleNamespace(**user) if isinstance(user, dict) else None
+
+
+class AccountInstance:
+	_instances = {}
+
+	def __init__(self, account):
+		self.account = account
+
+	@classmethod
+	def getInstance(cls, account=None):
+		selected = get_selected_account()
+		if account is None:
+			account = selected
+		if isinstance(account, bool) or not isinstance(account, int) or account != selected:
+			raise ValueError("AccountInstance account does not match the current plugin callback")
+		return cls._instances.setdefault(account, cls(account))
+
+	def getMessagesController(self):
+		return MessagesController.getInstance(self.account)
+
+	def getUserConfig(self):
+		return UserConfig.getInstance(self.account)
+
+	def getNotificationCenter(self):
+		return NotificationCenter.getInstance(self.account)
 
 
 class InputChannel:
@@ -592,6 +629,7 @@ def install_modules():
 	messenger.ChatObject = ChatObject
 	messenger.DialogObject = DialogObject
 	messenger.UserConfig = UserConfig
+	messenger.AccountInstance = AccountInstance
 	messenger.NotificationCenter = NotificationCenter
 	messenger.MessagesController = MessagesController
 	tgnet.TLRPC = SimpleNamespace(

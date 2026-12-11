@@ -595,6 +595,28 @@ def get_messages_controller(account=None):
 	return MessagesController.getInstance(account)
 
 
+def get_account_instance(account=None):
+	if account is None:
+		account = get_hook_account()
+	if account is None:
+		account = get_selected_account()
+	if account != get_selected_account():
+		raise ValueError("AccountInstance account does not match the current plugin callback")
+	from android_telegram import AccountInstance
+	return AccountInstance.getInstance(account)
+
+
+def get_user_config(account=None):
+	if account is None:
+		account = get_hook_account()
+	if account is None:
+		account = get_selected_account()
+	if account != get_selected_account():
+		raise ValueError("UserConfig account does not match the current plugin callback")
+	from android_telegram import UserConfig
+	return UserConfig.getInstance(account)
+
+
 def get_notification_center(account=None):
 	if account is None:
 		account = get_hook_account()
@@ -872,11 +894,10 @@ def _unsupported(name):
 def __getattr__(name):
 	if name.startswith("__"):
 		raise AttributeError(name)
-	if name in {"send_request", "get_last_fragment", "get_account_instance",
+	if name in {"send_request", "get_last_fragment",
 		"get_messages_controller", "get_contacts_controller", "get_media_data_controller",
 		"get_connections_manager", "get_location_controller", "get_notifications_controller",
 		"get_messages_storage", "get_send_messages_helper", "get_file_loader", "get_secret_chat_helper",
-		"get_download_controller", "get_notifications_settings", "get_media_controller",
-		"get_user_config"}:
+		"get_download_controller", "get_notifications_settings", "get_media_controller"}:
 		return _unsupported(name)
 	raise AttributeError(f"module 'client_utils' has no attribute {name!r}")

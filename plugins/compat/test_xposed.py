@@ -216,8 +216,9 @@ class Plugin(BasePlugin):
             NotificationCenter.didUpdateConnectionState, 4, ["connected"]])
 
     def test_android_messages_controller_and_client_helper_share_account_instance(self):
-        from client_utils import get_messages_controller, peer_scope
-        from org.telegram.messenger import MessagesController, UserConfig
+        from client_utils import (get_account_instance, get_messages_controller,
+            get_user_config, peer_scope)
+        from org.telegram.messenger import AccountInstance, MessagesController, UserConfig
         plugin = self._plugin('''
 from base_plugin import BasePlugin
 class Plugin(BasePlugin):
@@ -237,9 +238,18 @@ class Plugin(BasePlugin):
             self.assertEqual(controller.getChat(12).access_hash, 42)
             self.assertEqual(controller.getUser(13).username, "sample_user")
             self.assertEqual(controller.getDialog(12).title, "sample dialog")
-            self.assertEqual(UserConfig.getInstance(4).getClientUserId(), 13)
+            config = UserConfig.getInstance(4)
+            self.assertEqual(config.getClientUserId(), 13)
+            self.assertEqual(config.getCurrentUser().username, "sample_user")
+            self.assertIs(get_user_config(4), config)
+            account_instance = AccountInstance.getInstance(4)
+            self.assertIs(get_account_instance(4), account_instance)
+            self.assertIs(account_instance.getMessagesController(), controller)
+            self.assertIs(account_instance.getUserConfig(), config)
             with self.assertRaises(ValueError):
                 MessagesController.getInstance(5)
+            with self.assertRaises(ValueError):
+                get_account_instance(5)
 
     def test_java_boolean_and_arraylist_adapters(self):
         plugin = self._plugin('''
