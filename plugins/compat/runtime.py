@@ -410,8 +410,10 @@ class PluginRuntime:
             args = list(args)
             messages = args[1]
             if isinstance(messages, (tuple, list)):
-                args[1] = [DesktopMessage(item) if isinstance(item, dict)
-                    else item for item in messages]
+                from android_telegram import _MutableVector
+                args[1] = _MutableVector(
+                    DesktopMessage(item) if isinstance(item, dict) else item
+                    for item in messages)
         return NotificationCenter.dispatch(name, account, args, global_center)
 
     def dispatch_connection_state(self, account, state):

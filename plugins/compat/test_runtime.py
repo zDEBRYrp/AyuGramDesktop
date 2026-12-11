@@ -2436,9 +2436,10 @@ class Plugin(BasePlugin):
         self.center = NotificationCenter.getInstance(3)
         self.observer = self.center.createObserversGroup(self)
         self.observer.add(NotificationCenter._id("didReceiveNewMessages"))
-    def didReceivedNotification(self, notification_id, account, *args):
-        message = args[1][0]
-        self.received.append((args[0], message.getId(), message.getDate(),
+    def didReceivedNotification(self, notification_id, account, args):
+        messages = args[1]
+        message = messages.get(0)
+        self.received.append((args[0], messages.size(), message.getId(), message.getDate(),
             message.getDialogId(), message.getFromId(), message.isOut(),
             message.messageOwner.grouped_id, message.getReplyToMsgId()))
 ''')
@@ -2452,7 +2453,7 @@ class Plugin(BasePlugin):
         ])
         plugin = self.runtime._plugins["new_message_notification"][0]
         self.assertEqual(plugin.received, [
-            (-123, 88, 1800000000, -123, 9, False, 77, 12)])
+            (-123, 1, 88, 1800000000, -123, 9, False, 77, 12)])
 
     def test_menu_condition_filters_callbacks_safely(self):
         path = self.plugin("conditional_menu", '''

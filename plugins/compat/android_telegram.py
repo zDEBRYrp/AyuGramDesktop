@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import inspect
 import time
 import weakref
 from types import SimpleNamespace
@@ -11,6 +12,23 @@ from client_utils import (get_account_context, get_hook_account,
 	get_peer_context, get_selected_account)
 
 _java_class_names = {}
+
+
+def _call_notification_observer(observer, notification_id, account, args):
+	"""Call Chaquopy's Object... callback shape while retaining Python varargs."""
+	callback = observer.didReceivedNotification
+	try:
+		parameters = inspect.signature(callback).parameters.values()
+		positional = [parameter for parameter in parameters
+			if parameter.kind in (parameter.POSITIONAL_ONLY,
+				parameter.POSITIONAL_OR_KEYWORD)]
+		variadic = any(parameter.kind is parameter.VAR_POSITIONAL
+			for parameter in parameters)
+	except (TypeError, ValueError):
+		positional, variadic = [], True
+	if not variadic and len(positional) == 3:
+		return callback(notification_id, account, list(args))
+	return callback(notification_id, account, *args)
 
 
 def _validate_account(account, adapter):
@@ -461,7 +479,7 @@ class _NotificationObserversGroup:
 		if observer is None:
 			self.removeAllObservers()
 			return
-		observer.didReceivedNotification(notification_id, account, *args)
+		_call_notification_observer(observer, notification_id, account, args)
 
 	def removeAllObservers(self):
 		observer = self if self._weak else self._get_observer()
@@ -567,11 +585,13 @@ class NotificationCenter:
 				continue
 			owner = self._observer_owner(observer)
 			if owner is None:
-				observer.didReceivedNotification(notification_id, self.account, *args)
+				_call_notification_observer(
+					observer, notification_id, self.account, args)
 				continue
 			from runtime import _plugin_scope
 			with _plugin_scope(owner, self.account if self.account >= 0 else None):
-				observer.didReceivedNotification(notification_id, self.account, *args)
+				_call_notification_observer(
+					observer, notification_id, self.account, args)
 
 	@classmethod
 	def dispatch(cls, name, account=None, args=(), global_center=False):
