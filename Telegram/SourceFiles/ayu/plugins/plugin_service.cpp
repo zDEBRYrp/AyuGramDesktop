@@ -182,6 +182,9 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 				{"can_add_admins", chat->canAddAdmins()},
 				{"can_block_users", chat->canBanMembers()},
 				{"can_delete_messages", chat->canDeleteMessages()},
+				{"can_pin_messages", chat->canPinMessages()},
+				{"can_create_topics", chat->canCreateTopics()},
+				{"can_manage_topics", chat->canManageTopics()},
 			};
 			result.insert(QStringLiteral("chat"), chatContext);
 		} else if (const auto channel = peer->asChannel()) {
@@ -207,6 +210,9 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 				{"can_block_users", channel->canBanMembers()},
 				{"can_delete_messages", channel->canDeleteMessages()},
 				{"can_post_messages", channel->canPostMessages()},
+				{"can_pin_messages", channel->canPinMessages()},
+				{"can_create_topics", channel->canCreateTopics()},
+				{"can_manage_topics", channel->canManageTopics()},
 			});
 		}
 		if (result.contains(QStringLiteral("chat"))) {

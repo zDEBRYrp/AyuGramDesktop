@@ -869,6 +869,18 @@ class ChatObject:
 	def canPost(cls, chat):
 		return cls._can_send(chat, "can_post_messages")
 
+	@classmethod
+	def canPinMessages(cls, chat):
+		return cls._can_send(chat, "can_pin_messages")
+
+	@classmethod
+	def canCreateTopic(cls, chat):
+		return cls._can_send(chat, "can_create_topics")
+
+	@classmethod
+	def canManageTopics(cls, chat):
+		return cls._can_send(chat, "can_manage_topics")
+
 
 class UserObject:
 	REPLY_BOT = 1271266957
