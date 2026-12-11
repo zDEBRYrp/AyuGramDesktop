@@ -5,9 +5,20 @@
 
 #include <QtCore/QJsonObject>
 #include <QtCore/QJsonArray>
+#include <QtCore/QCryptographicHash>
+#include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QSaveFile>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QPointer>
+#include <QtCore/QSet>
 #include <QtCore/QSignalBlocker>
+#include <QtCore/QUrl>
+#include <QtCore/QUuid>
+#include <QtNetwork/QNetworkAccessManager>
+#include <QtNetwork/QNetworkReply>
+#include <QtNetwork/QNetworkRequest>
 #include <QtGui/QRegularExpressionValidator>
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QCheckBox>
@@ -19,19 +30,400 @@
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QListWidget>
 #include <QtWidgets/QMessageBox>
+#include <QtWidgets/QInputDialog>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QScrollArea>
 #include <QtWidgets/QVBoxLayout>
 
 #include <memory>
+#include <functional>
+#include <utility>
+#include <cmath>
 
 namespace Ayu::Plugins {
 namespace {
 
+QString NormalizeRepositoryUrl(const QString &input, QUrl *indexUrl) {
+	auto url = QUrl(input.trimmed());
+	if (!url.isValid() || url.scheme() != QStringLiteral("https")
+		|| url.host().isEmpty() || !url.userInfo().isEmpty()) return {};
+	if (url.host().compare(QStringLiteral("github.com"), Qt::CaseInsensitive) == 0) {
+		const auto parts = url.path().split('/', Qt::SkipEmptyParts);
+		if (parts.size() < 2) return {};
+		const auto owner = parts.at(0);
+		const auto repo = parts.at(1).endsWith(QStringLiteral(".git"))
+			? parts.at(1).left(parts.at(1).size() - 4) : parts.at(1);
+		if (!QRegularExpression(QStringLiteral("^[A-Za-z0-9_.-]+$")).match(owner).hasMatch()
+			|| !QRegularExpression(QStringLiteral("^[A-Za-z0-9_.-]+$")).match(repo).hasMatch()) return {};
+		QString ref = QStringLiteral("HEAD");
+		QStringList directory;
+		if (parts.size() > 2) {
+			if (parts.at(2) != QStringLiteral("tree") || parts.size() < 4) return {};
+			ref = parts.at(3);
+			if (ref.contains('/')) return {};
+			directory = parts.mid(4);
+		}
+		for (const auto &part : directory) {
+			if (part == QStringLiteral(".") || part == QStringLiteral("..") || part.contains('%')) return {};
+		}
+		const auto path = QStringLiteral("/%1/%2/%3/").arg(owner, repo, ref)
+			+ (directory.isEmpty() ? QString() : directory.join('/') + QLatin1Char('/'))
+			+ QStringLiteral("extera-plugins.json");
+		*indexUrl = QUrl(QStringLiteral("https://raw.githubusercontent.com") + path);
+		return QStringLiteral("https://github.com/%1/%2").arg(owner, repo)
+			+ (ref == QStringLiteral("HEAD") && directory.isEmpty()
+				? QString() : QStringLiteral("/tree/%1%2").arg(ref,
+					directory.isEmpty() ? QString() : QStringLiteral("/") + directory.join('/')));
+	}
+	if (!url.path().endsWith(QStringLiteral("/extera-plugins.json"), Qt::CaseInsensitive)) return {};
+	url.setFragment(QString());
+	*indexUrl = url;
+	return url.toString(QUrl::FullyEncoded);
+}
+
+class CatalogDialog final : public QDialog {
+public:
+	CatalogDialog(Manager *manager, QString workingDirectory, std::function<void()> installed)
+	: _manager(manager)
+	, _workingDirectory(std::move(workingDirectory))
+	, _installed(std::move(installed)) {
+		setAttribute(Qt::WA_DeleteOnClose);
+		setWindowTitle(QStringLiteral("Каталог плагинов exteraGram"));
+		resize(680, 480);
+		auto layout = new QVBoxLayout(this);
+		layout->addWidget(new QLabel(QStringLiteral("Добавляйте Git-репозитории с extera-plugins.json и устанавливайте плагины из каталога."), this));
+		auto repositoryRow = new QHBoxLayout();
+		_repositories = new QComboBox(this);
+		auto add = new QPushButton(QStringLiteral("Добавить репозиторий"), this);
+		auto remove = new QPushButton(QStringLiteral("Удалить"), this);
+		auto refresh = new QPushButton(QStringLiteral("Обновить"), this);
+		repositoryRow->addWidget(_repositories, 1);
+		repositoryRow->addWidget(add);
+		repositoryRow->addWidget(remove);
+		repositoryRow->addWidget(refresh);
+		layout->addLayout(repositoryRow);
+		_status = new QLabel(QStringLiteral("Добавьте репозиторий, чтобы загрузить каталог."), this);
+		layout->addWidget(_status);
+		_plugins = new QListWidget(this);
+		layout->addWidget(_plugins, 1);
+		auto install = new QPushButton(QStringLiteral("Установить выбранный плагин"), this);
+		layout->addWidget(install);
+		connect(add, &QPushButton::clicked, this, [this] { addRepository(); });
+		connect(remove, &QPushButton::clicked, this, [this] { removeRepository(); });
+		connect(refresh, &QPushButton::clicked, this, [this] { loadRepository(); });
+		connect(_repositories, qOverload<int>(&QComboBox::currentIndexChanged), this,
+			[this](int) { loadRepository(); });
+		connect(install, &QPushButton::clicked, this, [this] { installSelected(); });
+		loadRepositories();
+	}
+
+private:
+	QString repositoriesPath() const {
+		return QDir(_workingDirectory).filePath(QStringLiteral("tdata/ayu/plugins/repositories.json"));
+	}
+
+	void loadRepositories() {
+		_repositories->clear();
+		QFile file(repositoriesPath());
+		if (file.open(QIODevice::ReadOnly)) {
+			QJsonParseError error;
+			const auto document = QJsonDocument::fromJson(file.readAll(), &error);
+			if (error.error == QJsonParseError::NoError && document.isObject()) {
+				for (const auto &value : document.object().value(QStringLiteral("repositories")).toArray()) {
+					const auto url = value.toString();
+					QUrl index;
+					const auto normalized = NormalizeRepositoryUrl(url, &index);
+					if (!normalized.isEmpty()) {
+						_repositories->addItem(normalized, url);
+						_repositoryUrls.push_back(url);
+					}
+				}
+			}
+		}
+		if (_repositories->count()) loadRepository();
+	}
+
+	void saveRepositories() {
+		QJsonArray urls;
+		for (const auto &url : _repositoryUrls) urls.push_back(url);
+		const auto path = repositoriesPath();
+		QDir().mkpath(QFileInfo(path).absolutePath());
+		QSaveFile file(path);
+		if (!file.open(QIODevice::WriteOnly)) {
+			showError(QStringLiteral("Не удалось сохранить список репозиториев: ") + file.errorString());
+			return;
+		}
+		file.write(QJsonDocument(QJsonObject{{QStringLiteral("schema"), 1},
+			{QStringLiteral("repositories"), urls}}).toJson(QJsonDocument::Indented));
+		if (!file.commit()) showError(QStringLiteral("Не удалось сохранить список репозиториев: ") + file.errorString());
+	}
+
+	void addRepository() {
+		bool accepted = false;
+		const auto text = QInputDialog::getText(this, QStringLiteral("Добавить репозиторий"),
+			QStringLiteral("GitHub URL или HTTPS URL файла extera-plugins.json:"),
+			QLineEdit::Normal, {}, &accepted).trimmed();
+		if (!accepted || text.isEmpty()) return;
+		QUrl index;
+		const auto normalized = NormalizeRepositoryUrl(text, &index);
+		if (normalized.isEmpty()) {
+			showError(QStringLiteral("Нужен HTTPS URL GitHub-репозитория либо прямой HTTPS URL extera-plugins.json."));
+			return;
+		}
+		for (const auto &existing : _repositoryUrls) {
+			QUrl existingIndex;
+			if (NormalizeRepositoryUrl(existing, &existingIndex) == normalized) {
+				_repositories->setCurrentIndex(_repositoryUrls.indexOf(existing));
+				return;
+			}
+		}
+		_repositoryUrls.push_back(text);
+		_repositories->addItem(normalized, text);
+		_repositories->setCurrentIndex(_repositories->count() - 1);
+		saveRepositories();
+	}
+
+	void removeRepository() {
+		++_requestGeneration;
+		const auto index = _repositories->currentIndex();
+		if (index < 0) return;
+		_repositoryUrls.removeAt(index);
+		_repositories->removeItem(index);
+		saveRepositories();
+		_plugins->clear();
+		if (_repositories->count()) loadRepository();
+	}
+
+	void loadRepository() {
+		const auto generation = ++_requestGeneration;
+		_plugins->clear();
+		const auto value = _repositories->currentData().toString();
+		QUrl indexUrl;
+		if (value.isEmpty() || NormalizeRepositoryUrl(value, &indexUrl).isEmpty()) return;
+		_status->setText(QStringLiteral("Загружаю индекс…"));
+		QNetworkRequest request(indexUrl);
+		request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+		auto reply = _network.get(request);
+		reply->setReadBufferSize(64 * 1024);
+		auto bytes = std::make_shared<QByteArray>();
+		connect(reply, &QNetworkReply::readyRead, this, [reply, bytes] {
+			bytes->append(reply->readAll());
+			if (bytes->size() > 1024 * 1024) reply->abort();
+		});
+		connect(reply, &QNetworkReply::finished, this, [this, reply, indexUrl, generation, bytes] {
+			bytes->append(reply->readAll());
+			const auto networkError = reply->error();
+			const auto errorText = reply->errorString();
+			reply->deleteLater();
+			if (generation != _requestGeneration) return;
+			if (bytes->size() > 1024 * 1024) {
+				_status->setText(QStringLiteral("Индекс больше 1 МиБ."));
+				return;
+			}
+			if (networkError != QNetworkReply::NoError) {
+				_status->setText(QStringLiteral("Ошибка загрузки: ") + errorText);
+				return;
+			}
+			QJsonParseError error;
+			const auto document = QJsonDocument::fromJson(*bytes, &error);
+			if (error.error != QJsonParseError::NoError || !document.isObject()) {
+				_status->setText(QStringLiteral("Некорректный JSON индекса: ") + error.errorString());
+				return;
+			}
+			const auto root = document.object();
+			if (root.value(QStringLiteral("schema")).toInt(-1) != 1
+				|| root.value(QStringLiteral("name")).toString().isEmpty()
+				|| !root.value(QStringLiteral("plugins")).isArray()) {
+				_status->setText(QStringLiteral("Неподдерживаемая версия схемы индекса."));
+				return;
+			}
+			const auto entries = root.value(QStringLiteral("plugins")).toArray();
+			if (entries.size() > 2000) {
+				_status->setText(QStringLiteral("В индексе слишком много плагинов."));
+				return;
+			}
+			_status->setText(root.value(QStringLiteral("name")).toString(QStringLiteral("Репозиторий"))
+				+ (root.value(QStringLiteral("description")).toString().isEmpty() ? QString()
+					: QStringLiteral(" — ") + root.value(QStringLiteral("description")).toString()));
+			QSet<QString> ids;
+			for (const auto &entryValue : entries) {
+				const auto entry = entryValue.toObject();
+				const auto id = entry.value(QStringLiteral("id")).toString();
+				const auto name = entry.value(QStringLiteral("name")).toString();
+				const auto file = entry.value(QStringLiteral("file")).toString();
+				const auto hash = entry.value(QStringLiteral("sha256")).toString();
+				const auto sizeValue = entry.value(QStringLiteral("size"));
+				if (!sizeValue.isDouble()) continue;
+				const auto rawSize = sizeValue.toDouble();
+			if (rawSize < 1 || rawSize > 10 * 1024 * 1024
+				|| rawSize != std::floor(rawSize)) continue;
+				const auto size = qint64(rawSize);
+				if (!QRegularExpression(QStringLiteral("^[A-Za-z0-9_.-]{1,128}$")).match(id).hasMatch()
+					|| ids.contains(id)
+					|| name.isEmpty() || entry.value(QStringLiteral("version")).toString().isEmpty()
+					|| file.isEmpty() || !QRegularExpression(QStringLiteral("^[0-9a-f]{64}$")).match(hash).hasMatch()
+					|| size <= 0 || size > 10 * 1024 * 1024) continue;
+				QUrl fileUrl;
+				if (QUrl(file).isRelative()) {
+					fileUrl = indexUrl.resolved(QUrl(file));
+				} else {
+					fileUrl = QUrl(file);
+				}
+				if (!fileUrl.isValid() || fileUrl.scheme() != QStringLiteral("https")
+					|| fileUrl.host().isEmpty() || !fileUrl.userInfo().isEmpty()) continue;
+				const auto suffix = QFileInfo(fileUrl.path()).suffix().toLower();
+				if (suffix != QStringLiteral("plugin") && suffix != QStringLiteral("py")
+					&& suffix != QStringLiteral("elyx") && suffix != QStringLiteral("eaf")) continue;
+				if ((suffix == QStringLiteral("plugin") || suffix == QStringLiteral("py"))
+					&& size > 2 * 1024 * 1024) continue;
+				ids.insert(id);
+				auto item = new QListWidgetItem(QStringLiteral("%1  ·  %2  ·  %3")
+					.arg(name, entry.value(QStringLiteral("version")).toString(),
+						entry.value(QStringLiteral("author")).toString(QStringLiteral("автор не указан"))), _plugins);
+				item->setToolTip(entry.value(QStringLiteral("description")).toString());
+				item->setData(Qt::UserRole, entry);
+				item->setData(Qt::UserRole + 1, fileUrl.toString(QUrl::FullyEncoded));
+			}
+		});
+	}
+
+	void installSelected() {
+		const auto item = _plugins->currentItem();
+		if (!item) return;
+		const auto entry = item->data(Qt::UserRole).toJsonObject();
+		const auto name = entry.value(QStringLiteral("name")).toString();
+		const auto prompt = QStringLiteral("Установить «%1» от %2?\n\nПлагин — исполняемый код. Устанавливайте только плагины, которым доверяете.\nSHA-256: %3")
+			.arg(name, entry.value(QStringLiteral("author")).toString(QStringLiteral("неизвестный автор")),
+				entry.value(QStringLiteral("sha256")).toString());
+		const auto url = QUrl(item->data(Qt::UserRole + 1).toString());
+		const auto expectedSize = entry.value(QStringLiteral("size")).toVariant().toLongLong();
+		const auto suffix = QFileInfo(url.path()).suffix().toLower();
+		const auto maxSize = (suffix == QStringLiteral("plugin") || suffix == QStringLiteral("py"))
+			? 2 * 1024 * 1024 : 10 * 1024 * 1024;
+		if (expectedSize <= 0 || expectedSize > maxSize) { showError(QStringLiteral("Размер превышает лимит формата плагина.")); return; }
+		QNetworkRequest request(url);
+		request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+		auto reply = _network.get(request);
+		reply->setReadBufferSize(64 * 1024);
+		auto bytes = std::make_shared<QByteArray>();
+		connect(reply, &QNetworkReply::readyRead, this, [reply, bytes, expectedSize] {
+			bytes->append(reply->readAll());
+			if (bytes->size() > expectedSize) reply->abort();
+		});
+		connect(reply, &QNetworkReply::finished, this, [this, reply, entry, suffix, expectedSize, prompt, bytes] {
+			bytes->append(reply->readAll());
+			const auto networkError = reply->error();
+			const auto errorText = reply->errorString();
+			reply->deleteLater();
+			if (networkError != QNetworkReply::NoError) { showError(QStringLiteral("Ошибка загрузки: ") + errorText); return; }
+			if (bytes->size() != expectedSize) { showError(QStringLiteral("Размер файла не совпадает с индексом.")); return; }
+			const auto actualHash = QCryptographicHash::hash(*bytes, QCryptographicHash::Sha256).toHex();
+			if (QString::fromLatin1(actualHash) != entry.value(QStringLiteral("sha256")).toString()) {
+				showError(QStringLiteral("SHA-256 файла не совпадает с индексом.")); return;
+			}
+			const auto id = entry.value(QStringLiteral("id")).toString();
+			const auto directory = QDir(_workingDirectory).filePath(
+				QStringLiteral("tdata/ayu/plugins/.review"));
+			QDir().mkpath(directory);
+			const auto reviewPath = QDir(directory).filePath(QStringLiteral("%1-%2.%3")
+				.arg(id, QUuid::createUuid().toString(QUuid::WithoutBraces), suffix));
+			QSaveFile file(reviewPath);
+			if (!file.open(QIODevice::WriteOnly) || file.write(*bytes) != bytes->size() || !file.commit()) {
+				showError(QStringLiteral("Не удалось сохранить плагин: ") + file.errorString()); return;
+			}
+			const auto guard = QPointer<CatalogDialog>(this);
+			if (!_manager->inspect(reviewPath, [guard, entry, suffix, reviewPath, prompt](QJsonObject response) {
+				if (!guard) { QFile::remove(reviewPath); return; }
+				if (!response.value(QStringLiteral("ok")).toBool()) {
+					QFile::remove(reviewPath);
+					guard->showError(response.value(QStringLiteral("error")).toString(QStringLiteral("Не удалось проверить плагин.")));
+					return;
+				}
+				const auto inspection = response.value(QStringLiteral("result")).toObject();
+				const auto metadata = inspection
+					.value(QStringLiteral("metadata")).toObject();
+				if (metadata.value(QStringLiteral("id")).toString() != entry.value(QStringLiteral("id")).toString()
+					|| metadata.value(QStringLiteral("version")).toString() != entry.value(QStringLiteral("version")).toString()) {
+					QFile::remove(reviewPath);
+					guard->showError(QStringLiteral("ID или версия в файле не совпадает с индексом.")); return;
+				}
+				QString review = prompt + QStringLiteral("\n\nИмпорты: ");
+				QStringList imports;
+				for (const auto &module : inspection.value(QStringLiteral("imports")).toArray()) {
+					imports.push_back(module.toString());
+				}
+				review += imports.isEmpty() ? QStringLiteral("нет") : imports.join(QStringLiteral(", "));
+				QStringList warnings;
+				for (const auto &warning : inspection.value(QStringLiteral("warnings")).toArray()) {
+					warnings.push_back(warning.toString());
+				}
+				if (warnings.isEmpty()) {
+					review += QStringLiteral("\n\nПроверка метаданных не нашла предупреждений. Это не является аудитом безопасности кода.");
+				} else {
+					review += QStringLiteral("\n\nЗамечания анализа:\n• ")
+						+ warnings.join(QStringLiteral("\n• "));
+				}
+				if (QMessageBox::warning(guard, QStringLiteral("Проверка плагина"), review,
+					QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) {
+					QFile::remove(reviewPath);
+					return;
+				}
+				const auto path = QDir(guard->_workingDirectory).filePath(
+					QStringLiteral("tdata/ayu/plugins/downloaded/%1.%2").arg(
+						entry.value(QStringLiteral("id")).toString(), suffix));
+				QDir().mkpath(QFileInfo(path).absolutePath());
+				QFile reviewed(reviewPath);
+				if (!reviewed.open(QIODevice::ReadOnly)) {
+					QFile::remove(reviewPath);
+					guard->showError(QStringLiteral("Не удалось открыть проверенный файл.")); return;
+				}
+				const auto reviewedBytes = reviewed.readAll();
+				reviewed.close();
+				QFile::remove(reviewPath);
+				QSaveFile installed(path);
+				if (!installed.open(QIODevice::WriteOnly) || installed.write(reviewedBytes) != reviewedBytes.size()
+					|| !installed.commit()) {
+					guard->showError(QStringLiteral("Не удалось сохранить плагин: ") + installed.errorString()); return;
+				}
+				if (!guard->_manager->registerPlugin(path, [guard](QJsonObject registered) {
+					if (!guard || !guard->check(registered)) return;
+					QMessageBox::information(guard, QStringLiteral("Плагины"),
+						QStringLiteral("Плагин установлен. Включите его в списке плагинов."));
+					if (guard->_installed) guard->_installed();
+				})) guard->showError(QStringLiteral("Процесс плагинов не запущен."));
+			})) {
+				QFile::remove(reviewPath);
+				showError(QStringLiteral("Процесс плагинов не запущен."));
+			}
+		});
+	}
+
+	bool check(const QJsonObject &response) {
+		if (response.value(QStringLiteral("ok")).toBool()) return true;
+		showError(response.value(QStringLiteral("error")).toString(QStringLiteral("Неизвестная ошибка")));
+		return false;
+	}
+
+	void showError(const QString &error) {
+		QMessageBox::warning(this, QStringLiteral("Каталог плагинов"), error);
+	}
+
+	Manager *_manager = nullptr;
+	QString _workingDirectory;
+	std::function<void()> _installed;
+	QNetworkAccessManager _network;
+	QComboBox *_repositories = nullptr;
+	QListWidget *_plugins = nullptr;
+	QLabel *_status = nullptr;
+	QStringList _repositoryUrls;
+	int _requestGeneration = 0;
+};
+
 class Dialog final : public QDialog {
 public:
-	explicit Dialog(Manager *manager) : _manager(manager) {
+	explicit Dialog(Manager *manager, QString workingDirectory)
+	: _manager(manager), _workingDirectory(std::move(workingDirectory)) {
 		setAttribute(Qt::WA_DeleteOnClose);
 		setWindowTitle(QStringLiteral("Плагины"));
 		resize(560, 420);
@@ -45,17 +437,25 @@ public:
 		auto disable = new QPushButton(QStringLiteral("Выключить"), this);
 		auto settings = new QPushButton(QStringLiteral("Настройки"), this);
 		auto actions = new QPushButton(QStringLiteral("Действия"), this);
+		auto catalog = new QPushButton(QStringLiteral("Каталог"), this);
 		buttons->addWidget(add);
 		buttons->addWidget(enable);
 		buttons->addWidget(disable);
 		buttons->addWidget(settings);
 		buttons->addWidget(actions);
+		buttons->addWidget(catalog);
 		layout->addLayout(buttons);
 		connect(add, &QPushButton::clicked, this, [this] { addPlugin(); });
 		connect(enable, &QPushButton::clicked, this, [this] { setEnabled(true); });
 		connect(disable, &QPushButton::clicked, this, [this] { setEnabled(false); });
 		connect(settings, &QPushButton::clicked, this, [this] { showSettings(); });
 		connect(actions, &QPushButton::clicked, this, [this] { showActions(); });
+		connect(catalog, &QPushButton::clicked, this, [this] {
+			auto window = new CatalogDialog(_manager, _workingDirectory, [guard = QPointer<Dialog>(this)] {
+				if (guard) guard->refresh();
+			});
+			window->show();
+		});
 	}
 
 	void refresh() {
@@ -338,6 +738,7 @@ private:
 	}
 
 	Manager *_manager = nullptr;
+	QString _workingDirectory;
 	QListWidget *_list = nullptr;
 };
 
@@ -351,7 +752,7 @@ void ShowManager(const QString &workingDirectory) {
 		return;
 	}
 	const auto manager = Instance();
-	auto dialog = new Dialog(manager);
+	auto dialog = new Dialog(manager, workingDirectory);
 	dialog->show();
 	if (!started) {
 		dialog->refresh();
