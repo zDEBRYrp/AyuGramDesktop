@@ -1550,8 +1550,9 @@ class DesktopFragment:
 		return UserConfig.getInstance(self.account)
 
 	def getParentActivity(self):
-		# Android Activity methods and objects cannot be represented by Qt widgets.
-		return None
+		# Portable dialog helpers need a non-null context; Android widgets still
+		# fail explicitly and let plugins use their Qt-backed fallback.
+		return _DesktopActivityContext.instance()
 
 
 class LaunchActivity:
@@ -1559,6 +1560,17 @@ class LaunchActivity:
 	def getSafeLastFragment():
 		from client_utils import get_last_fragment
 		return get_last_fragment()
+
+
+class _DesktopTheme:
+	@staticmethod
+	def getColor(_key):
+		raise NotImplementedError("Android theme colors are unavailable on Desktop")
+
+	def __getattr__(self, name):
+		if name.startswith("key_"):
+			return name
+		raise AttributeError(name)
 
 
 from tl_shims import RequestDelegate, TLObject
@@ -2295,6 +2307,22 @@ class ApplicationLoader:
 	applicationContext = _DesktopApplicationContext()
 
 
+class _DesktopActivityContext:
+	_instance = None
+
+	@classmethod
+	def instance(cls):
+		if cls._instance is None:
+			cls._instance = cls()
+		return cls._instance
+
+	def getApplicationContext(self):
+		return ApplicationLoader.applicationContext
+
+	def getCacheDir(self):
+		return ApplicationLoader.applicationContext.getCacheDir()
+
+
 class AndroidUtilities:
 	_callbacks = {}
 
@@ -2676,12 +2704,15 @@ def install_modules():
 	browser = package("org.telegram.messenger.browser")
 	tgnet = package("org.telegram.tgnet")
 	ui = package("org.telegram.ui")
+	actionbar = package("org.telegram.ui.ActionBar")
 	org.telegram = telegram
 	telegram.messenger = messenger
 	messenger.browser = browser
 	browser.Browser = _Browser
 	telegram.tgnet = tgnet
 	telegram.ui = ui
+	ui.ActionBar = actionbar
+	actionbar.Theme = _DesktopTheme()
 	messenger.ChatObject = ChatObject
 	messenger.UserObject = UserObject
 	messenger.DialogObject = DialogObject
@@ -2804,5 +2835,6 @@ def install_modules():
 	android_graphics.Matrix = _DesktopMatrix
 	android_media.ExifInterface = _DesktopExifInterface
 	return ("org", "org.telegram", "org.telegram.messenger", "org.telegram.tgnet",
-		"org.telegram.ui", "java", "java.lang", "java.util", "java.io",
+		"org.telegram.ui", "org.telegram.ui.ActionBar", "java", "java.lang",
+		"java.util", "java.io",
 		"android", "android.graphics", "android.media")

@@ -723,6 +723,7 @@ private:
 
 	void showActions() {
 		auto guard = QPointer<Dialog>(this);
+		const auto menuContext = BuildActivePeerContext();
 		if (!_manager->menuItems({}, [guard](QJsonObject response) {
 			if (!guard || !guard->check(response)) return;
 			auto window = new QDialog(guard);
@@ -730,7 +731,7 @@ private:
 			window->setWindowTitle(QStringLiteral("Действия плагинов"));
 			window->resize(480, 360);
 			auto layout = new QVBoxLayout(window);
-			layout->addWidget(new QLabel(QStringLiteral("Действия главного меню и панели плагинов"), window));
+			layout->addWidget(new QLabel(QStringLiteral("Действия плагинов для приложения и активного чата"), window));
 			auto list = new QListWidget(window);
 			layout->addWidget(list);
 			auto run = new QPushButton(QStringLiteral("Выполнить"), window);
@@ -739,26 +740,32 @@ private:
 				const auto itemData = value.toObject();
 				const auto type = itemData.value(QStringLiteral("menu_type")).toString();
 				if (type != QStringLiteral("main_menu")
-					&& type != QStringLiteral("drawer_menu")) continue;
+					&& type != QStringLiteral("drawer_menu")
+					&& type != QStringLiteral("chat_action_menu")
+					&& type != QStringLiteral("profile_action_menu")) continue;
 				auto item = new QListWidgetItem(
 					itemData.value(QStringLiteral("text")).toString()
-						+ QStringLiteral(" — ")
+						+ QStringLiteral(" [") + type + QStringLiteral("] — ")
 						+ itemData.value(QStringLiteral("plugin_id")).toString(), list);
 				item->setData(Qt::UserRole, itemData.value(QStringLiteral("plugin_id")).toString());
 				item->setData(Qt::UserRole + 1, itemData.value(QStringLiteral("item_id")).toString());
+				item->setData(Qt::UserRole + 2, type);
 			}
 			if (!list->count()) {
-				list->addItem(QStringLiteral("Нет действий главного меню или панели плагинов"));
+				list->addItem(QStringLiteral("Нет доступных действий плагинов"));
 				run->setEnabled(false);
 			}
 			connect(run, &QPushButton::clicked, window, [guard, window, list] {
 				const auto item = list->currentItem();
 				if (!guard || !item || !item->data(Qt::UserRole).isValid()) return;
 				auto actionGuard = QPointer<QDialog>(window);
+				auto context = BuildActivePeerContext();
+				context.insert(QStringLiteral("menu_type"),
+					item->data(Qt::UserRole + 2).toString());
 				if (!guard->_manager->invokeMenuItem(
 					item->data(Qt::UserRole).toString(),
 					item->data(Qt::UserRole + 1).toString(),
-					QJsonObject(), false, [actionGuard](QJsonObject result) {
+					std::move(context), false, [actionGuard](QJsonObject result) {
 						if (!actionGuard) return;
 						if (!result.value(QStringLiteral("ok")).toBool()) {
 							QMessageBox::warning(actionGuard, QStringLiteral("Действие плагина"),
@@ -772,7 +779,7 @@ private:
 					QMessageBox::warning(window, QStringLiteral("Действие плагина"),
 						QStringLiteral("Процесс плагинов не запущен."));
 				}
-			});
+			}, menuContext)) {
 			window->show();
 		})) {
 			showError(QStringLiteral("Процесс плагинов не запущен."));

@@ -33,6 +33,8 @@ Manager *Instance();
 QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer);
 // Build and publish cached account data for controllers outside chat hooks.
 QJsonObject BuildAccountContext(Main::Session &session);
+// Build context for plugin actions invoked from the active desktop window.
+QJsonObject BuildActivePeerContext();
 void UpdateAccountContext(Main::Session &session);
 void ClearAccountContext(int account);
 // Starts the process if needed. `started` tells the caller to request restore.

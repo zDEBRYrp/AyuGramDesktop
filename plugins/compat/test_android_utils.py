@@ -48,7 +48,12 @@ class AndroidUtilsTests(unittest.TestCase):
         from android_telegram import install_modules
         install_modules()
         from org.telegram.messenger import AndroidUtilities
+        from org.telegram.ui.ActionBar import Theme
         from android_utils import R
+        self.assertEqual(AndroidUtilities.dp(12), 12)
+        self.assertIsInstance(Theme.key_dialogBackground, str)
+        with self.assertRaises(NotImplementedError):
+            Theme.getColor(Theme.key_dialogBackground)
         seen = []
         runnable = R(lambda: seen.append("ran"))
         with collect_effects() as effects:

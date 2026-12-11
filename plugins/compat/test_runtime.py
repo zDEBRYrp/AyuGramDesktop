@@ -601,7 +601,7 @@ class Plugin(BasePlugin):
             "dialog_id": fragment.getDialogId(),
             "topic_id": fragment.getTopicId(),
             "chat_title": getattr(chat, "title", None),
-            "parent_activity": fragment.getParentActivity(),
+            "parent_activity": bool(fragment.getParentActivity()),
             "controller_account": fragment.getMessagesController().account,
             "connection_account": fragment.getConnectionsManager().account,
             "user_id": fragment.getUserConfig().getClientUserId(),
@@ -620,7 +620,7 @@ class Plugin(BasePlugin):
             .get_setting("observed"), {
                 "same_fragment": True, "account": 4, "dialog_id": -77,
                 "topic_id": 9, "chat_title": "Example",
-                "parent_activity": None, "controller_account": 4,
+                "parent_activity": True, "controller_account": 4,
                 "connection_account": 4, "user_id": 501,
             })
 
@@ -2200,6 +2200,60 @@ class Plugin(BasePlugin):
         self.assertTrue(plugin.remove_menu_item("export"))
         self.assertFalse(plugin.remove_menu_item("export"))
         self.assertEqual(self.runtime.menu_items(), [])
+
+    def test_menu_callback_scopes_account_and_active_peer_for_android_helpers(self):
+        path = self.plugin("menu_peer_scope", '''
+from base_plugin import BasePlugin, MenuItemData, MenuItemType
+from client_utils import get_last_fragment, get_messages_controller
+from org.telegram.ui.ActionBar import Theme
+from ui.alert import AlertDialogBuilder
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.add_menu_item(MenuItemData(
+            MenuItemType.CHAT_ACTION_MENU, "Inspect", self.on_click,
+            item_id="inspect"))
+    def on_click(self, context):
+        fragment = get_last_fragment()
+        chat = get_messages_controller().getChat(77)
+        dialog = AlertDialogBuilder(fragment.getParentActivity())
+        dialog.set_title("LinkKit")
+        dialog.set_items(["Copy link"], lambda *_: None)
+        dialog.show()
+        try:
+            Theme.getColor(Theme.key_dialogBackground)
+        except NotImplementedError:
+            pass
+        return {
+            "account": fragment.account,
+            "dialog_id": fragment.getDialogId(),
+            "topic_id": fragment.getTopicId(),
+            "chat_title": getattr(chat, "title", None),
+            "parent_context": bool(fragment.getParentActivity()),
+        }
+''')
+        self.runtime.set_selected_account(1)
+        self.runtime.load(path)
+        context = {
+            "account": 4,
+            "dialog_id": -77,
+            "topic_id": 9,
+            "self_user_id": 501,
+            "chat": {"id": 77, "title": "Active chat", "is_channel": True,
+                "access_hash": 456, "megagroup": True},
+        }
+        from desktop_effects import collect_effects
+        with collect_effects() as effects:
+            result = self.runtime.invoke_menu_item("menu_peer_scope", "inspect",
+                context)
+        self.assertEqual(result["result"], {
+            "account": 4,
+            "dialog_id": -77,
+            "topic_id": 9,
+            "chat_title": "Active chat",
+            "parent_context": True,
+        })
+        self.assertEqual(effects[0]["type"], "alert_dialog")
+        self.assertEqual(effects[0]["title"], "LinkKit")
 
     def test_plugin_can_track_menu_item_ids_in_its_own_list(self):
         path = self.plugin("menu_id_list", '''

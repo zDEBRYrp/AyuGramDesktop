@@ -846,6 +846,8 @@ def get_client(account=None):
 
 def get_messages_controller(account=None):
 	if account is None:
+		account = get_hook_account()
+	if account is None:
 		account = get_selected_account()
 	_validate_account(account)
 	from android_telegram import MessagesController
@@ -875,7 +877,10 @@ def get_connections_manager(account=None):
 
 def get_last_fragment():
 	from android_telegram import DesktopFragment
-	return DesktopFragment.getInstance(get_selected_account())
+	account = get_hook_account()
+	if account is None:
+		account = get_selected_account()
+	return DesktopFragment.getInstance(account)
 
 
 def get_account_instance(account=None):

@@ -756,7 +756,9 @@ class PluginRuntime:
         context = dict(context)
         if "message" in context and isinstance(context["message"], dict):
             context["message"] = DesktopMessage(context["message"])
-        with _plugin_scope(plugin, context.get("account")):
+        from client_utils import peer_scope
+        with _plugin_scope(plugin, context.get("account")), peer_scope(
+                context, context.get("account")):
             result = callback(context)
         return {"invoked": True, "result": result}
 

@@ -8,6 +8,7 @@
 #include "data/data_chat.h"
 #include "data/data_chat_participant_status.h"
 #include "data/data_emoji_statuses.h"
+#include "data/data_forum_topic.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
 #include "dialogs/dialogs_row.h"
@@ -18,6 +19,8 @@
 #include "main/main_domain.h"
 #include "storage/storage_media_prepare.h"
 #include "ui/chat/attach/attach_prepare.h"
+#include "window/window_controller.h"
+#include "window/window_session_controller.h"
 
 #include <QtCore/QBuffer>
 #include <QtCore/QCoreApplication>
@@ -349,6 +352,27 @@ QJsonObject BuildAccountContext(Main::Session &session) {
 		session.data().contactsLoaded().current());
 	result.insert(QStringLiteral("contacts_loading"),
 		session.api().contactsLoading());
+	return result;
+}
+
+QJsonObject BuildActivePeerContext() {
+	const auto window = Core::App().activeWindow();
+	const auto controller = window ? window->sessionController() : nullptr;
+	if (!controller) return {};
+	const auto active = controller->activeChatCurrent();
+	const auto peer = active.peer();
+	if (!peer) return {};
+	auto result = BuildPeerContext(controller->session(), peer);
+	for (const auto &entry : controller->session().account().domain().accounts()) {
+		if (entry.account.get() == &controller->session().account()) {
+			result.insert(QStringLiteral("account"), entry.index);
+			break;
+		}
+	}
+	if (const auto topic = active.topic()) {
+		result.insert(QStringLiteral("topic_id"), topic->rootId());
+		result.insert(QStringLiteral("thread_id"), topic->rootId());
+	}
 	return result;
 }
 
