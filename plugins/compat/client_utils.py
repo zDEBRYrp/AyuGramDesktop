@@ -217,6 +217,90 @@ class RequestCallback(RequestDelegate):
 		return True
 
 
+def _rpc_input_peer(peer, field):
+	kind = getattr(peer, "kind", None)
+	peer_id = getattr(peer, "id", None)
+	if kind == "user":
+		peer_id = getattr(peer, "user_id", peer_id)
+	elif kind == "chat":
+		peer_id = getattr(peer, "chat_id", peer_id)
+	elif kind == "channel":
+		peer_id = getattr(peer, "channel_id", peer_id)
+	if kind not in {"user", "chat", "channel"} or isinstance(peer_id, bool) \
+			or not isinstance(peer_id, int) or peer_id <= 0:
+		raise ValueError(f"{field} requires an InputPeer user, chat, or channel")
+	access_hash = getattr(peer, "access_hash", 0)
+	if isinstance(access_hash, bool) or not isinstance(access_hash, int) \
+			or not -9223372036854775808 <= access_hash <= 9223372036854775807:
+		raise ValueError(f"{field} access_hash must be a signed 64-bit integer")
+	return {"kind": kind, "id": peer_id, "access_hash": str(access_hash)}
+
+
+def _rpc_media(media):
+	from android_telegram import _InputMediaDocument, _InputMediaPhoto
+	from base64 import b64encode
+	if not isinstance(media, (_InputMediaPhoto, _InputMediaDocument)):
+		raise ValueError("sendMedia supports InputMediaPhoto and InputMediaDocument")
+	item = getattr(media, "id", None)
+	item_id = getattr(item, "id", None)
+	access_hash = getattr(item, "access_hash", None)
+	file_reference = getattr(item, "file_reference", b"")
+	if (isinstance(item_id, bool) or not isinstance(item_id, int) or item_id <= 0
+			or isinstance(access_hash, bool) or not isinstance(access_hash, int)
+			or not -9223372036854775808 <= access_hash <= 9223372036854775807):
+		raise ValueError("InputMedia requires a valid positive media id and access_hash")
+	if isinstance(file_reference, (bytes, bytearray, memoryview)):
+		file_reference = bytes(file_reference)
+	elif isinstance(file_reference, (list, tuple)) and all(
+			isinstance(value, int) and not isinstance(value, bool)
+			and 0 <= value <= 255 for value in file_reference):
+		file_reference = bytes(file_reference)
+	else:
+		raise ValueError("InputMedia file_reference must be bytes")
+	kind = "document" if isinstance(media, _InputMediaDocument) else "photo"
+	spoiler = getattr(media, "spoiler", False)
+	if type(spoiler) is not bool:
+		raise ValueError("InputMedia spoiler must be a boolean")
+	return {"kind": kind, "id": item_id, "access_hash": str(access_hash),
+		"file_reference": b64encode(file_reference).decode("ascii"),
+		"spoiler": spoiler}
+
+
+def _rpc_entities(values):
+	entities = []
+	for entity in values:
+		kind = getattr(entity, "kind", None)
+		if kind not in {"bold", "italic", "underline", "strike", "code", "pre",
+				"spoiler", "blockquote", "text_link", "custom_emoji"}:
+			raise ValueError("sendMedia contains an unsupported message entity")
+		part = {"type": kind, "offset": getattr(entity, "offset", None),
+			"length": getattr(entity, "length", None)}
+		if kind == "pre":
+			part["language"] = getattr(entity, "language", "")
+		elif kind == "blockquote":
+			part["collapsed"] = bool(getattr(entity, "collapsed", False))
+		elif kind == "text_link":
+			part["url"] = getattr(entity, "url", "")
+		elif kind == "custom_emoji":
+			part["document_id"] = getattr(entity, "document_id", 0)
+		entities.append(part)
+	return entities
+
+
+def _rpc_reply_to(request):
+	reply = getattr(request, "reply_to", None)
+	if reply is None:
+		return None
+	message_id = getattr(reply, "reply_to_msg_id", 0)
+	top_id = getattr(reply, "top_msg_id", 0)
+	if (isinstance(message_id, bool) or not isinstance(message_id, int)
+			or message_id <= 0 or isinstance(top_id, bool)
+			or not isinstance(top_id, int) or top_id < 0
+			or top_id > 2147483647):
+		raise ValueError("sendMedia reply_to is invalid")
+	return {"message_id": message_id, "top_id": top_id}
+
+
 def send_request(request, callback, *, account=None):
 	"""Send supported MTProto requests through the selected desktop account."""
 	from android_telegram import TLRequest
@@ -227,7 +311,52 @@ def send_request(request, callback, *, account=None):
 	account = _resolve_account(account)
 	if isinstance(account, bool) or not isinstance(account, int) or account < 0:
 		raise ValueError("send_request requires a non-negative Telegram account index")
-	if request.method == "channels.getFullChannel":
+	if request.method == "messages.sendMedia":
+		message = getattr(request, "message", "")
+		if not isinstance(message, str):
+			raise ValueError("messages.sendMedia message must be a string")
+		random_id = getattr(request, "random_id", 0)
+		if isinstance(random_id, bool) or not isinstance(random_id, int):
+			raise ValueError("messages.sendMedia random_id must be an integer")
+		if not random_id:
+			import secrets
+			random_id = secrets.randbits(63) or 1
+		params = {"peer": _rpc_input_peer(request.peer, "messages.sendMedia"),
+			"media": _rpc_media(request.media), "message": message,
+			"random_id": str(random_id)}
+		entities = _rpc_entities(getattr(request, "entities", ()))
+		if entities:
+			params["entities"] = entities
+		reply_to = _rpc_reply_to(request)
+		if reply_to:
+			params["reply_to"] = reply_to
+	elif request.method == "messages.sendMultiMedia":
+		items = list(getattr(request, "multi_media", ()))
+		if not 1 <= len(items) <= 10:
+			raise ValueError("messages.sendMultiMedia requires 1 to 10 media items")
+		serialized = []
+		for item in items:
+			message = getattr(item, "message", "")
+			if not isinstance(message, str):
+				raise ValueError("InputSingleMedia message must be a string")
+			random_id = getattr(item, "random_id", 0)
+			if isinstance(random_id, bool) or not isinstance(random_id, int):
+				raise ValueError("InputSingleMedia random_id must be an integer")
+			if not random_id:
+				import secrets
+				random_id = secrets.randbits(63) or 1
+			entry = {"media": _rpc_media(getattr(item, "media", None)),
+				"message": message, "random_id": str(random_id)}
+			entities = _rpc_entities(getattr(item, "entities", ()))
+			if entities:
+				entry["entities"] = entities
+			serialized.append(entry)
+		params = {"peer": _rpc_input_peer(request.peer, "messages.sendMultiMedia"),
+			"multi_media": serialized}
+		reply_to = _rpc_reply_to(request)
+		if reply_to:
+			params["reply_to"] = reply_to
+	elif request.method == "channels.getFullChannel":
 		channel = getattr(request, "channel", None)
 		if channel is None:
 			raise ValueError("channels.getFullChannel requires channel")

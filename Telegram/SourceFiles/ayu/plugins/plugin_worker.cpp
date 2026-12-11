@@ -1392,6 +1392,178 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();
+	} else if (method == QStringLiteral("messages.sendMedia")
+		|| method == QStringLiteral("messages.sendMultiMedia")) {
+		const auto parsePeer = [](const QJsonObject &peer)
+			-> std::optional<MTPInputPeer> {
+			const auto id = SafeJsonInteger(peer.value(QStringLiteral("id")));
+			const auto kind = peer.value(QStringLiteral("kind")).toString();
+			bool hashValid = false;
+			const auto hash = peer.value(QStringLiteral("access_hash"))
+				.toString().toLongLong(&hashValid);
+			if (!id || *id <= 0) return std::nullopt;
+			if (kind == QStringLiteral("user") && hashValid) {
+				return MTP_inputPeerUser(MTP_long(*id), MTP_long(hash));
+			} else if (kind == QStringLiteral("chat")) {
+				return MTP_inputPeerChat(MTP_long(*id));
+			} else if (kind == QStringLiteral("channel") && hashValid) {
+				return MTP_inputPeerChannel(MTP_long(*id), MTP_long(hash));
+			}
+			return std::nullopt;
+		};
+		const auto parseMedia = [](const QJsonObject &media)
+			-> std::optional<MTPInputMedia> {
+			const auto kind = media.value(QStringLiteral("kind")).toString();
+			const auto id = SafeJsonInteger(media.value(QStringLiteral("id")));
+			bool hashValid = false;
+			const auto hash = media.value(QStringLiteral("access_hash"))
+				.toString().toLongLong(&hashValid);
+			const auto reference = media.value(QStringLiteral("file_reference"));
+			const auto spoiler = media.value(QStringLiteral("spoiler"));
+			if (!id || *id <= 0 || !hashValid || !reference.isString()
+				|| !spoiler.isBool()) {
+				return std::nullopt;
+			}
+			const auto encoded = reference.toString().toLatin1();
+			const auto decoded = QByteArray::fromBase64(encoded);
+			if (decoded.toBase64() != encoded) return std::nullopt;
+			if (kind == QStringLiteral("photo")) {
+				auto flags = MTPDinputMediaPhoto::Flags();
+				if (spoiler.toBool()) {
+					flags |= MTPDinputMediaPhoto::Flag::f_spoiler;
+				}
+				return MTP_inputMediaPhoto(
+					MTP_flags(flags),
+					MTP_inputPhoto(MTP_long(*id), MTP_long(hash),
+						MTP_bytes(decoded)),
+					MTPint(),
+					MTPInputDocument());
+			} else if (kind == QStringLiteral("document")) {
+				auto flags = MTPDinputMediaDocument::Flags();
+				if (spoiler.toBool()) {
+					flags |= MTPDinputMediaDocument::Flag::f_spoiler;
+				}
+				return MTP_inputMediaDocument(
+					MTP_flags(flags),
+					MTP_inputDocument(MTP_long(*id), MTP_long(hash),
+						MTP_bytes(decoded)),
+					MTPInputPhoto(), MTPint(), MTPint(), MTPstring());
+			}
+			return std::nullopt;
+		};
+		const auto peer = parsePeer(params.value(QStringLiteral("peer")).toObject());
+		const auto replyValue = params.value(QStringLiteral("reply_to"));
+		const auto reply = replyValue.toObject();
+		const auto replyId = SafeJsonInteger(reply.value(QStringLiteral("message_id")));
+		const auto topId = SafeJsonInteger(reply.value(QStringLiteral("top_id")));
+		if (!peer || (!replyValue.isUndefined()
+				&& (!replyValue.isObject() || !replyId || *replyId <= 0
+					|| !topId || *topId < 0 || *topId > INT_MAX))) {
+			complete({}, QStringLiteral("MEDIA_REQUEST_PARAMS_INVALID"));
+			return;
+		}
+		auto replyTo = MTPInputReplyTo();
+		auto sendFlags = MTPmessages_sendMedia::Flags();
+		if (!replyValue.isUndefined()) {
+			auto replyFlags = MTPDinputReplyToMessage::Flags();
+			if (*topId) replyFlags |= MTPDinputReplyToMessage::Flag::f_top_msg_id;
+			replyTo = MTP_inputReplyToMessage(
+				MTP_flags(replyFlags), MTP_int(int(*replyId)), MTP_int(int(*topId)),
+				MTPInputPeer(), MTPstring(), MTPVector<MTPMessageEntity>(),
+				MTPint(), MTPInputPeer(), MTPint(), MTP_bytes(QByteArray()),
+				MTPVector<MTPRichText>());
+			sendFlags |= MTPmessages_sendMedia::Flag::f_reply_to;
+		}
+		const auto makeEntities = [session](
+				const QJsonValue &value,
+				const QString &message)
+			-> std::optional<MTPVector<MTPMessageEntity>> {
+			if (!value.isUndefined() && !value.isArray()) return std::nullopt;
+			auto text = TextWithTags();
+			text.text = message;
+			if (!AppendTextEntities(text, value.toArray())) return std::nullopt;
+			return Api::EntitiesToMTP(session,
+				TextUtilities::ConvertTextTagsToEntities(text.tags),
+				Api::ConvertOption::SkipLocal);
+		};
+		const auto encodeResult = [complete, session](const MTPUpdates &result) {
+			session->api().applyUpdates(result);
+			mtpBuffer serialized;
+			result.write(serialized);
+			if (serialized.isEmpty()) {
+				complete({}, QStringLiteral("EMPTY_RESPONSE"));
+				return;
+			}
+			const auto *from = serialized.constData();
+			complete(QJsonObject{{QStringLiteral("__tl_dump__"),
+				MTP::details::DumpToText(from, from + serialized.size())}});
+		};
+		if (method == QStringLiteral("messages.sendMedia")) {
+			const auto media = parseMedia(
+				params.value(QStringLiteral("media")).toObject());
+			const auto message = params.value(QStringLiteral("message"));
+			bool randomValid = false;
+			const auto randomId = params.value(QStringLiteral("random_id"))
+				.toString().toLongLong(&randomValid);
+			const auto entities = makeEntities(
+				params.value(QStringLiteral("entities")), message.toString());
+			if (!media || !message.isString() || !randomValid || !randomId
+				|| !entities) {
+				complete({}, QStringLiteral("SEND_MEDIA_PARAMS_INVALID"));
+				return;
+			}
+			if (!entities->v.isEmpty()) {
+				sendFlags |= MTPmessages_sendMedia::Flag::f_entities;
+			}
+			session->api().request(MTPmessages_SendMedia(
+				MTP_flags(sendFlags), *peer, replyTo, *media,
+				MTP_string(message.toString()), MTP_long(randomId), MTPReplyMarkup(),
+				*entities, MTPint(), MTPint(), MTP_inputPeerEmpty(),
+				MTPInputQuickReplyShortcut(), MTPlong(), MTPlong(), MTPSuggestedPost()
+			)).done(encodeResult).fail([complete](const MTP::Error &error) {
+				complete({}, error.type());
+			}).send();
+		} else {
+			const auto values = params.value(QStringLiteral("multi_media")).toArray();
+			if (values.isEmpty() || values.size() > 10) {
+				complete({}, QStringLiteral("MULTI_MEDIA_PARAMS_INVALID"));
+				return;
+			}
+			auto items = QVector<MTPInputSingleMedia>();
+			for (const auto &value : values) {
+				const auto item = value.toObject();
+				const auto media = parseMedia(
+					item.value(QStringLiteral("media")).toObject());
+				const auto message = item.value(QStringLiteral("message"));
+				bool randomValid = false;
+				const auto randomId = item.value(QStringLiteral("random_id"))
+					.toString().toLongLong(&randomValid);
+				const auto entities = makeEntities(
+					item.value(QStringLiteral("entities")), message.toString());
+				if (!media || !message.isString() || !randomValid || !randomId
+					|| !entities) {
+					complete({}, QStringLiteral("MULTI_MEDIA_ITEM_INVALID"));
+					return;
+				}
+				auto flags = MTPDinputSingleMedia::Flags();
+				if (!entities->v.isEmpty()) {
+					flags |= MTPDinputSingleMedia::Flag::f_entities;
+				}
+				items.push_back(MTP_inputSingleMedia(MTP_flags(flags), *media,
+					MTP_long(randomId), MTP_string(message.toString()), *entities));
+			}
+			auto flags = MTPmessages_sendMultiMedia::Flags();
+			if (!replyValue.isUndefined()) {
+				flags |= MTPmessages_sendMultiMedia::Flag::f_reply_to;
+			}
+			session->api().request(MTPmessages_SendMultiMedia(
+				MTP_flags(flags), *peer, replyTo,
+				MTP_vector(std::move(items)), MTPint(), MTP_inputPeerEmpty(),
+				MTPInputQuickReplyShortcut(), MTPlong(), MTPlong()
+			)).done(encodeResult).fail([complete](const MTP::Error &error) {
+				complete({}, error.type());
+			}).send();
+		}
 	} else if (method == QStringLiteral("messages.forwardMessages")) {
 		const auto parsePeer = [](const QJsonObject &peer)
 			-> std::optional<MTPInputPeer> {

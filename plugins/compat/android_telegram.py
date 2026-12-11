@@ -1904,6 +1904,67 @@ class _SendMessage(TLRequest):
 		self.flags = 0
 
 
+class _InputPhoto:
+	def __init__(self):
+		self.id = 0
+		self.access_hash = 0
+		self.file_reference = b""
+
+
+class _InputDocument(_InputPhoto):
+	pass
+
+
+class _InputMediaPhoto:
+	def __init__(self):
+		self.id = None
+		self.spoiler = False
+		self.ttl_seconds = 0
+
+
+class _InputMediaDocument:
+	def __init__(self):
+		self.id = None
+		self.spoiler = False
+		self.ttl_seconds = 0
+		self.video_timestamp = 0
+		self.query = ""
+
+
+class _InputSingleMedia:
+	def __init__(self):
+		self.media = None
+		self.random_id = 0
+		self.message = ""
+		self.entities = _MutableVector()
+		self.flags = 0
+
+
+class _SendMedia(TLRequest):
+	method = "messages.sendMedia"
+
+	def __init__(self):
+		super().__init__()
+		self.peer = None
+		self.media = None
+		self.message = ""
+		self.random_id = 0
+		self.reply_to = None
+		self.entities = _MutableVector()
+		self.flags = 0
+
+
+class _SendMultiMedia(TLRequest):
+	method = "messages.sendMultiMedia"
+
+	def __init__(self):
+		super().__init__()
+		self.peer = None
+		self.multi_media = _MutableVector()
+		self.reply_to = None
+		self.flags = 0
+
+
 class _MessageEntity:
 	def __init__(self, kind, offset=0, length=0, **values):
 		self.kind = kind
@@ -2870,6 +2931,13 @@ def install_modules():
 		TL_messages_getDialogs=_GetDialogs,
 		TL_messages_getPeerDialogs=_GetPeerDialogs,
 		TL_messages_sendMessage=_SendMessage,
+		TL_messages_sendMedia=_SendMedia,
+		TL_messages_sendMultiMedia=_SendMultiMedia,
+		TL_inputPhoto=_InputPhoto,
+		TL_inputDocument=_InputDocument,
+		TL_inputMediaPhoto=_InputMediaPhoto,
+		TL_inputMediaDocument=_InputMediaDocument,
+		TL_inputSingleMedia=_InputSingleMedia,
 		TL_messageEntityBold=_entity_constructor("bold"),
 		TL_messageEntityItalic=_entity_constructor("italic"),
 		TL_messageEntityUnderline=_entity_constructor("underline"),

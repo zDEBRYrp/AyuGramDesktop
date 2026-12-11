@@ -71,6 +71,54 @@ class RuntimeTests(unittest.TestCase):
             "enabled": True,
         })
 
+    def test_raw_send_media_and_album_requests_are_serialized_for_desktop(self):
+        from desktop_effects import collect_effects
+
+        path = self.plugin("raw_media_send", '''
+from base_plugin import BasePlugin
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        media = TLRPC.TL_inputMediaPhoto()
+        media.id = TLRPC.TL_inputPhoto()
+        media.id.id, media.id.access_hash = 123, 456
+        media.id.file_reference = b"ref"
+        request = TLRPC.TL_messages_sendMedia()
+        request.peer = TLRPC.TL_inputPeerChannel(77, 88)
+        request.media, request.message, request.random_id = media, "caption", 9
+        request.reply_to = TLRPC.TL_inputReplyToMessage()
+        request.reply_to.reply_to_msg_id = 5
+        request.reply_to.top_msg_id = 4
+        send_request(request, lambda response, error: None, account=3)
+
+        document = TLRPC.TL_inputMediaDocument()
+        document.id = TLRPC.TL_inputDocument()
+        document.id.id, document.id.access_hash = 321, 654
+        document.id.file_reference = b"doc"
+        single = TLRPC.TL_inputSingleMedia()
+        single.media, single.message, single.random_id = document, "album caption", 10
+        album = TLRPC.TL_messages_sendMultiMedia()
+        album.peer = TLRPC.TL_inputPeerChannel(77, 88)
+        album.multi_media.add(single)
+        send_request(album, lambda response, error: None, account=3)
+''')
+        self.runtime.set_selected_account(3)
+        with collect_effects() as effects:
+            self.runtime.load(path)
+        self.assertEqual([effect["method"] for effect in effects], [
+            "messages.sendMedia", "messages.sendMultiMedia"])
+        self.assertEqual(effects[0]["params"]["peer"], {
+            "kind": "channel", "id": 77, "access_hash": "88"})
+        self.assertEqual(effects[0]["params"]["media"], {
+            "kind": "photo", "id": 123, "access_hash": "456",
+            "file_reference": "cmVm", "spoiler": False})
+        self.assertEqual(effects[0]["params"]["reply_to"], {
+            "message_id": 5, "top_id": 4})
+        self.assertEqual(effects[1]["params"]["multi_media"][0]["media"], {
+            "kind": "document", "id": 321, "access_hash": "654",
+            "file_reference": "ZG9j", "spoiler": False})
+
     def plugin(self, name, body):
         path = self.root / (name + ".plugin")
         path.write_text(
