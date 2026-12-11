@@ -80,12 +80,15 @@ class Dialog(BasePlugin):
         self.link = TextView(activity)
         self.link.setText("Set by replying")
         self.link.setTextColor(Theme.getColor(Theme.key_dialogTextLink))
+        self.link.setGravity(17)
         class Click(dynamic_proxy(View.OnClickListener)):
             def onClick(inner, clicked): self.set_setting("link_clicked", True)
         self.link.setOnClickListener(Click())
         self.form_layout.addView(self.link)
         self.input = EditText(activity)
         self.input.setHint("Destination")
+        self.input.setHintTextColor(Theme.getColor(Theme.key_dialogTextGray3))
+        self.input.setPadding(4, 2, 4, 2)
         params = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         params.setMargins(margin, 2, margin, 4)
@@ -204,7 +207,10 @@ class Dialog(BasePlugin):
 		link, edit, checkbox, topic = layout["children"]
 		self.assertEqual((link["type"], link["text"]),
 			("text_view", "Set by replying"))
+		self.assertEqual(link["gravity"], 17)
 		self.assertEqual(edit["hint"], "Destination")
+		self.assertIsInstance(edit["hint_color"], int)
+		self.assertEqual(edit["padding"], [4, 2, 4, 2])
 		self.assertEqual(topic["visibility"], 8)
 		plugin = self.runtime._plugins["dialog"][0]
 		with collect_effects() as effects:

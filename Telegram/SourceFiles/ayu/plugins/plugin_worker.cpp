@@ -381,6 +381,12 @@ QWidget *BuildAlertView(
 	}
 	widget->setProperty("ayugramViewType", type);
 	views.insert(*id, widget);
+	const auto padding = spec.value(QStringLiteral("padding")).toArray();
+	if (padding.size() == 4) {
+		widget->setContentsMargins(padding.at(0).toInt(),
+			padding.at(1).toInt(), padding.at(2).toInt(),
+			padding.at(3).toInt());
+	}
 	const auto enabled = spec.value(QStringLiteral("enabled"));
 	if (enabled.isBool()) widget->setEnabled(enabled.toBool());
 	const auto visibility = spec.value(QStringLiteral("visibility")).toInt(0);
@@ -400,6 +406,32 @@ QWidget *BuildAlertView(
 		auto font = widget->font();
 		font.setPointSizeF(size.toDouble());
 		widget->setFont(font);
+	}
+	const auto gravity = spec.value(QStringLiteral("gravity"));
+	if (gravity.isDouble()) {
+		const auto value = gravity.toInt();
+		auto alignment = Qt::Alignment();
+		if ((value & 0x7) == 1) alignment |= Qt::AlignHCenter;
+		else if ((value & 0x7) == 3) alignment |= Qt::AlignLeft;
+		else if ((value & 0x7) == 5) alignment |= Qt::AlignRight;
+		if ((value & 0x70) == 0x10) alignment |= Qt::AlignVCenter;
+		else if ((value & 0x70) == 0x50) alignment |= Qt::AlignBottom;
+		else if ((value & 0x70) == 0x30) alignment |= Qt::AlignTop;
+		if (auto label = qobject_cast<QLabel*>(widget)) {
+			label->setAlignment(alignment);
+		} else if (auto button = qobject_cast<QPushButton*>(widget)) {
+			button->setAlignment(alignment);
+		} else if (auto edit = qobject_cast<QLineEdit*>(widget)) {
+			edit->setAlignment(alignment);
+		}
+	}
+	const auto hintColor = SafeJsonInteger(
+		spec.value(QStringLiteral("hint_color")));
+	if (hintColor && *hintColor >= 0 && *hintColor <= 0xFFFFFFFFLL) {
+		auto palette = widget->palette();
+		palette.setColor(QPalette::PlaceholderText,
+			QColor::fromRgba(static_cast<QRgb>(*hintColor)));
+		widget->setPalette(palette);
 	}
 	return widget;
 }
@@ -675,6 +707,36 @@ void UpdateAlertViewEffect(const QJsonObject &effect) {
 				edit->setValidator(nullptr);
 			}
 		}
+	}
+	const auto padding = effect.value(QStringLiteral("padding")).toArray();
+	if (padding.size() == 4) {
+		view->setContentsMargins(padding.at(0).toInt(), padding.at(1).toInt(),
+			padding.at(2).toInt(), padding.at(3).toInt());
+	}
+	const auto gravity = effect.value(QStringLiteral("gravity"));
+	if (gravity.isDouble()) {
+		const auto value = gravity.toInt();
+		auto alignment = Qt::Alignment();
+		if ((value & 0x7) == 1) alignment |= Qt::AlignHCenter;
+		else if ((value & 0x7) == 3) alignment |= Qt::AlignLeft;
+		else if ((value & 0x7) == 5) alignment |= Qt::AlignRight;
+		if ((value & 0x70) == 0x10) alignment |= Qt::AlignVCenter;
+		else if ((value & 0x70) == 0x50) alignment |= Qt::AlignBottom;
+		else if ((value & 0x70) == 0x30) alignment |= Qt::AlignTop;
+		if (auto label = qobject_cast<QLabel*>(view.data())) {
+			label->setAlignment(alignment);
+		} else if (auto button = qobject_cast<QPushButton*>(view.data())) {
+			button->setAlignment(alignment);
+		} else if (auto edit = qobject_cast<QLineEdit*>(view.data())) {
+			edit->setAlignment(alignment);
+		}
+	}
+	const auto hintColor = SafeJsonInteger(effect.value(QStringLiteral("hint_color")));
+	if (hintColor && *hintColor >= 0 && *hintColor <= 0xFFFFFFFFLL) {
+		auto palette = view->palette();
+		palette.setColor(QPalette::PlaceholderText,
+			QColor::fromRgba(static_cast<QRgb>(*hintColor)));
+		view->setPalette(palette);
 	}
 	const auto color = SafeJsonInteger(effect.value(QStringLiteral("text_color")));
 	if (color && *color >= 0 && *color <= 0xFFFFFFFFLL) {
