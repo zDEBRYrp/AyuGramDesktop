@@ -3242,6 +3242,138 @@ class _JavaExecutors:
 		return _JavaExecutorService(min(32, (os.cpu_count() or 1) + 4))
 
 
+class _JavaAtomicBoolean:
+	def __init__(self, value=False):
+		if type(value) is not bool:
+			raise TypeError("AtomicBoolean value must be boolean")
+		self._value = value
+		self._lock = threading.RLock()
+
+	def get(self):
+		with self._lock: return self._value
+
+	def set(self, value):
+		if type(value) is not bool: raise TypeError("value must be boolean")
+		with self._lock: self._value = value
+
+	lazySet = set
+
+	def getAndSet(self, value):
+		if type(value) is not bool: raise TypeError("value must be boolean")
+		with self._lock:
+			previous, self._value = self._value, value
+			return previous
+
+	def compareAndSet(self, expected, update):
+		if type(expected) is not bool or type(update) is not bool:
+			raise TypeError("expected and update must be boolean")
+		with self._lock:
+			if self._value is not expected: return False
+			self._value = update
+			return True
+
+	weakCompareAndSet = compareAndSet
+
+	def __bool__(self):
+		return self.get()
+
+
+class _JavaAtomicNumber:
+	_BITS = 32
+
+	def __init__(self, value=0):
+		self._lock = threading.RLock()
+		self._value = self._normalize(value)
+
+	def _normalize(self, value):
+		if isinstance(value, bool) or not isinstance(value, int):
+			raise TypeError("atomic numeric value must be an integer")
+		mask = (1 << self._BITS) - 1
+		value &= mask
+		return value - (1 << self._BITS) if value >= (1 << (self._BITS - 1)) else value
+
+	def get(self):
+		with self._lock: return self._value
+
+	def set(self, value):
+		value = self._normalize(value)
+		with self._lock: self._value = value
+
+	lazySet = set
+
+	def getAndSet(self, value):
+		value = self._normalize(value)
+		with self._lock:
+			previous, self._value = self._value, value
+			return previous
+
+	def compareAndSet(self, expected, update):
+		expected, update = self._normalize(expected), self._normalize(update)
+		with self._lock:
+			if self._value != expected: return False
+			self._value = update
+			return True
+
+	weakCompareAndSet = compareAndSet
+
+	def getAndAdd(self, delta):
+		delta = self._normalize(delta)
+		with self._lock:
+			previous = self._value
+			self._value = self._normalize(previous + delta)
+			return previous
+
+	def addAndGet(self, delta):
+		delta = self._normalize(delta)
+		with self._lock:
+			self._value = self._normalize(self._value + delta)
+			return self._value
+
+	def getAndIncrement(self): return self.getAndAdd(1)
+	def incrementAndGet(self): return self.addAndGet(1)
+	def getAndDecrement(self): return self.getAndAdd(-1)
+	def decrementAndGet(self): return self.addAndGet(-1)
+
+	def __int__(self): return self.get()
+	def __index__(self): return self.get()
+	def __repr__(self): return f"{type(self).__name__}({self.get()})"
+
+
+class _JavaAtomicInteger(_JavaAtomicNumber):
+	_BITS = 32
+
+
+class _JavaAtomicLong(_JavaAtomicNumber):
+	_BITS = 64
+
+
+class _JavaAtomicReference:
+	def __init__(self, value=None):
+		self._value = value
+		self._lock = threading.RLock()
+
+	def get(self):
+		with self._lock: return self._value
+
+	def set(self, value):
+		with self._lock: self._value = value
+
+	lazySet = set
+
+	def getAndSet(self, value):
+		with self._lock:
+			previous, self._value = self._value, value
+			return previous
+
+	def compareAndSet(self, expected, update):
+		with self._lock:
+			if self._value is not expected: return False
+			self._value = update
+			return True
+
+	weakCompareAndSet = compareAndSet
+
+
 class _UtilitiesCallback:
 	def run(self, value):
 		raise NotImplementedError
@@ -4206,6 +4338,12 @@ def install_modules():
 	java_util_concurrent.Future = _JavaFuture
 	java_util_concurrent.ExecutorService = _JavaExecutorService
 	java_util_concurrent.Executors = _JavaExecutors
+	java_util_concurrent_atomic = package("java.util.concurrent.atomic")
+	java_util_concurrent.atomic = java_util_concurrent_atomic
+	java_util_concurrent_atomic.AtomicBoolean = _JavaAtomicBoolean
+	java_util_concurrent_atomic.AtomicInteger = _JavaAtomicInteger
+	java_util_concurrent_atomic.AtomicLong = _JavaAtomicLong
+	java_util_concurrent_atomic.AtomicReference = _JavaAtomicReference
 	java_util.ArrayList = _MutableVector
 	java_util.List = _MutableVector
 	java_util.Collection = _MutableVector

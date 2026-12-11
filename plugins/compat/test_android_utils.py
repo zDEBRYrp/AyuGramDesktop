@@ -355,6 +355,36 @@ class AndroidUtilsTests(unittest.TestCase):
         self.assertTrue(executor.isShutdown())
         self.assertTrue(executor.isTerminated())
 
+    def test_java_atomic_values_are_thread_safe_and_compare_by_identity(self):
+        from android_telegram import install_modules
+        install_modules()
+        from java.util.concurrent import Executors, TimeUnit
+        from java.util.concurrent.atomic import AtomicBoolean, AtomicInteger, AtomicLong, AtomicReference
+
+        counter = AtomicInteger()
+        executor = Executors.newFixedThreadPool(8)
+        try:
+            futures = [executor.submit(lambda: [counter.incrementAndGet()
+                for _ in range(500)]) for _ in range(8)]
+            for future in futures:
+                future.get(2, TimeUnit.SECONDS)
+        finally:
+            executor.shutdown()
+        self.assertTrue(executor.awaitTermination(2, TimeUnit.SECONDS))
+        self.assertEqual(counter.get(), 4000)
+        self.assertTrue(counter.compareAndSet(4000, 4001))
+        self.assertFalse(counter.compareAndSet(4000, 0))
+        self.assertEqual(AtomicInteger((1 << 31) - 1).incrementAndGet(), -(1 << 31))
+        self.assertEqual(AtomicLong((1 << 63) - 1).incrementAndGet(), -(1 << 63))
+
+        flag = AtomicBoolean()
+        self.assertTrue(flag.compareAndSet(False, True))
+        self.assertTrue(flag.getAndSet(False))
+        first, equal_but_distinct = [], []
+        reference = AtomicReference(first)
+        self.assertFalse(reference.compareAndSet(equal_but_distinct, None))
+        self.assertTrue(reference.compareAndSet(first, equal_but_distinct))
+
     def test_java_http_stream_read_fills_mutable_buffer(self):
         from android_telegram import _DesktopHttpInputStream
         from io import BytesIO

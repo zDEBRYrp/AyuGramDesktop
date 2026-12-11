@@ -2184,19 +2184,24 @@ class Plugin(BasePlugin):
         path = self.plugin("android_api", '''
 from base_plugin import BasePlugin
 from java.util.concurrent import Executors, TimeUnit
+from java.util.concurrent.atomic import AtomicInteger
 class Plugin(BasePlugin):
     def on_plugin_load(self):
+        counter = AtomicInteger()
         executor = Executors.newSingleThreadExecutor()
         try:
             self.interval_ms = executor.submit(
-                lambda: TimeUnit.SECONDS.toMillis(2)).get(1, TimeUnit.SECONDS)
+                lambda: (counter.incrementAndGet(),
+                    TimeUnit.SECONDS.toMillis(2))[1]).get(1, TimeUnit.SECONDS)
         finally:
             executor.shutdown()
             executor.awaitTermination(1, TimeUnit.SECONDS)
+        self.atomic_value = counter.get()
 ''')
         self.runtime.load(path)
         plugin = self.runtime._plugins["android_api"][0]
         self.assertEqual(plugin.interval_ms, 2000)
+        self.assertEqual(plugin.atomic_value, 1)
 
     def test_registered_update_and_request_hooks_are_dispatched_in_priority_order(self):
         path = self.plugin("event_hooks", '''
