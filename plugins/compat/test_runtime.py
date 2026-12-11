@@ -344,6 +344,36 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime._plugins["channel_participant"][0]
             .get_setting("result"), ["channelParticipant", "channelParticipantAdmin", None])
 
+    def test_contacts_get_contacts_request_round_trip(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("contacts_request", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_contacts_getContacts()
+        request.hash = 123456789
+        send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", [getattr(response, "__tl_type__", None),
+            getattr(error, "text", None)])
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "trigger")
+        self.assertEqual({key: value for key, value in effects[0].items()
+            if key != "request_id"}, {"type": "rpc_request", "account": 5,
+            "method": "contacts.getContacts", "params": {"hash": "123456789"}})
+        dispatch(self.runtime, {"op": "request_result",
+            "request_id": effects[0]["request_id"],
+            "response": {"__tl_dump__": "{ contacts.contactsNotModified }"}})
+        self.assertEqual(self.runtime._plugins["contacts_request"][0]
+            .get_setting("result"), ["contacts.contactsNotModified", None])
+
     def test_read_message_contents_request_and_response_round_trip(self):
         from desktop_effects import collect_effects
         from worker import dispatch

@@ -123,6 +123,14 @@ class _GetFullChat(TLRequest):
 	method = "messages.getFullChat"
 
 
+class _GetContacts(TLRequest):
+	method = "contacts.getContacts"
+
+	def __init__(self):
+		super().__init__()
+		self.hash = 0
+
+
 class _ReadMessageContents(TLRequest):
 	method = "messages.readMessageContents"
 
@@ -322,6 +330,7 @@ def install_modules():
 	tgnet.TLRPC = SimpleNamespace(
 		TL_channels_getFullChannel=_GetFullChannel,
 		TL_messages_getFullChat=_GetFullChat,
+		TL_contacts_getContacts=_GetContacts,
 		TL_messages_getHistory=_GetHistory,
 		TL_messages_search=_SearchMessages,
 		TL_messages_getReplies=_GetReplies,

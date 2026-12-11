@@ -143,6 +143,12 @@ def send_request(request, callback):
 		if isinstance(chat_id, bool) or not isinstance(chat_id, int) or chat_id <= 0:
 			raise ValueError("messages.getFullChat requires a positive chat_id")
 		params = {"chat_id": chat_id}
+	elif request.method == "contacts.getContacts":
+		hash_value = getattr(request, "hash", 0)
+		if (isinstance(hash_value, bool) or not isinstance(hash_value, int)
+				or not -9223372036854775808 <= hash_value <= 9223372036854775807):
+			raise ValueError("contacts.getContacts hash must be a signed 64-bit integer")
+		params = {"hash": str(hash_value)}
 	elif request.method == "messages.readMessageContents":
 		ids = list(request.id)
 		if not ids or any(isinstance(item, bool) or not isinstance(item, int)
