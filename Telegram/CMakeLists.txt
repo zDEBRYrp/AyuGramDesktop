@@ -114,6 +114,7 @@ add_custom_command(TARGET Telegram POST_BUILD
         "${ayu_plugin_worker_dir}/registry.py"
         "${ayu_plugin_worker_dir}/runtime.py"
         "${ayu_plugin_worker_dir}/worker.py"
+        "${ayu_plugin_worker_dir}/intents.py"
         "$<TARGET_FILE_DIR:Telegram>/modules/plugins/compat"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${ayu_plugin_worker_dir}/ui/__init__.py"

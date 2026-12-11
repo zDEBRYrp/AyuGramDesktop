@@ -34,6 +34,8 @@ public:
 		QJsonObject context, bool longPress, Callback callback);
 	bool openFile(const QString &path, const QString &place,
 		QJsonObject context, Callback callback);
+	[[nodiscard]] bool hasIntentHandlers() const;
+	bool dispatchIntent(const QString &url, Callback callback);
 	bool pluginHook(const QString &kind, const QString &eventName, int account,
 		QJsonValue payload, QJsonValue error, Callback callback);
 	bool appEvent(const QString &event, Callback callback);
@@ -41,9 +43,11 @@ public:
 
 private:
 	void invalidateHookCache();
+	void refreshIntentHandlerState();
 
 	Worker _worker;
 	QSet<QString> _knownUnobservedEvents;
+	bool _hasIntentHandlers = false;
 };
 
 } // namespace Ayu::Plugins

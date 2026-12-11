@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "core/application.h"
 
+#include "ayu/plugins/plugin_service.h"
+
 #include "data/data_abstract_structure.h"
 #include "data/data_channel.h"
 #include "data/data_forum.h"
@@ -1381,10 +1383,37 @@ void Application::registerWindowActivation(not_null<QWidget*> window) {
 }
 
 bool Application::openLocalUrl(const QString &url, QVariant context) {
+	return openLocalUrlInternal(url, std::move(context), false);
+}
+
+bool Application::openLocalUrlDirect(const QString &url, QVariant context) {
+	return openLocalUrlInternal(url, std::move(context), true);
+}
+
+bool Application::openLocalUrlInternal(
+		const QString &url,
+		QVariant context,
+		bool skipPluginIntents) {
 	const auto urlTrimmed = url.trimmed();
 	const auto protocol = u"tg://"_q;
 	if (urlTrimmed.startsWith(protocol, Qt::CaseInsensitive)
 		&& !passcodeLocked()) {
+		if (!skipPluginIntents && Ayu::Plugins::HasIntentHandlers()) {
+			const auto guard = QPointer<Application>(this);
+			if (Ayu::Plugins::DispatchIntent(urlTrimmed,
+					[guard, urlTrimmed, context](QJsonObject response) mutable {
+						if (!guard) return;
+						const auto result = response.value(
+							QStringLiteral("result")).toObject();
+						if (!response.value(QStringLiteral("ok")).toBool()
+							|| !result.value(QStringLiteral("handled")).toBool()) {
+							guard->openLocalUrlInternal(urlTrimmed,
+								std::move(context), true);
+						}
+			})) {
+				return true;
+			}
+		}
 		const auto command = urlTrimmed.mid(protocol.size());
 		const auto my = context.value<ClickHandlerContext>();
 		const auto controller = my.sessionWindow.get()

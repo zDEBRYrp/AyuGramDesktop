@@ -303,6 +303,7 @@ public:
 	[[nodiscard]] QPointer<QWidget> checkStartUrlsActivating();
 	void registerWindowActivation(not_null<QWidget*> window);
 	bool openLocalUrl(const QString &url, QVariant context);
+	bool openLocalUrlDirect(const QString &url, QVariant context);
 	bool openInternalUrl(const QString &url, QVariant context);
 	[[nodiscard]] QString changelogLink() const;
 
@@ -389,6 +390,8 @@ private:
 	friend Application &App();
 
 	void autoRegisterUrlScheme();
+	bool openLocalUrlInternal(const QString &url, QVariant context,
+		bool skipPluginIntents);
 	void clearEmojiSourceImages();
 	[[nodiscard]] auto prepareEmojiSourceImages()
 		-> std::shared_ptr<Ui::Emoji::UniversalImages>;

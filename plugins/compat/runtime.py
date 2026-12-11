@@ -735,6 +735,14 @@ class PluginRuntime:
         return dispatch_file_open(path, place, context,
             (plugin for plugin, _module in self._plugins.values()))
 
+    def has_intent_handlers(self):
+        from intents import IntentsManager
+        return IntentsManager.has_handlers()
+
+    def dispatch_intent(self, url):
+        from intents import IntentsManager
+        return IntentsManager.dispatch(url)
+
     def send_message(self, account: int, text: str, peer_context=None):
         if not isinstance(text, str):
             raise TypeError("Outgoing message must be text")

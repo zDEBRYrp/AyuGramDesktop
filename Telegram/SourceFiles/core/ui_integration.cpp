@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "core/ui_integration.h"
 
+#include "ayu/plugins/plugin_service.h"
+
 #include "api/api_feed_events.h"
 #include "api/api_text_entities.h"
 #include "core/local_url_handlers.h"
@@ -41,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtCore/QDateTime>
 #include <QtCore/QLocale>
+#include <QtCore/QUrl>
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
@@ -467,6 +470,13 @@ std::shared_ptr<ClickHandler> UiIntegration::createLinkHandler(
 bool UiIntegration::handleUrlClick(
 		const QString &original,
 		const QVariant &context) {
+	return handleUrlClickInternal(original, context, false);
+}
+
+bool UiIntegration::handleUrlClickInternal(
+		const QString &original,
+		const QVariant &context,
+		bool skipPluginIntents) {
 	// Only our own token may be added below, never one that came with it,
 	// unless the url itself was given to us by the server for this login.
 	const auto url = context.value<ClickHandlerContext>().keepWebAuthTokens
@@ -476,7 +486,24 @@ bool UiIntegration::handleUrlClick(
 	if (Core::InternalPassportOrOAuthLink(local)) {
 		return true;
 	}
-
+	const auto scheme = QUrl(url).scheme();
+	if (!skipPluginIntents
+		&& !Core::App().passcodeLocked()
+		&& (scheme.compare(u"http"_q, Qt::CaseInsensitive) == 0
+			|| scheme.compare(u"https"_q, Qt::CaseInsensitive) == 0)
+		&& Ayu::Plugins::HasIntentHandlers()) {
+		if (Ayu::Plugins::DispatchIntent(url,
+				[this, original, context](QJsonObject response) {
+			const auto result = response.value(
+				QStringLiteral("result")).toObject();
+			if (!response.value(QStringLiteral("ok")).toBool()
+				|| !result.value(QStringLiteral("handled")).toBool()) {
+				handleUrlClickInternal(original, context, true);
+			}
+		})) {
+			return true;
+		}
+	}
 	using Kind = Api::FeedEventKind;
 	if (UrlClickHandler::IsEmail(url)) {
 		if (const auto opened = HistoryView::VisitLinkOpenedCallback(
@@ -490,7 +517,10 @@ bool UiIntegration::handleUrlClick(
 		const auto opened = HistoryView::VisitLinkOpenedCallback(
 			context,
 			Kind::InApp);
-		if (Core::App().openLocalUrl(local, context) && opened) {
+		const auto accepted = skipPluginIntents
+			? Core::App().openLocalUrlDirect(local, context)
+			: Core::App().openLocalUrl(local, context);
+		if (accepted && opened) {
 			opened();
 		}
 		return true;

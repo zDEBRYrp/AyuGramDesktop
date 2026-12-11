@@ -72,6 +72,10 @@ def dispatch(runtime, request, registry=None):
     if operation == "open_file":
         return runtime.open_file(request["path"], request.get("place", "unknown"),
             request.get("context", {}))
+    if operation == "has_intent_handlers":
+        return runtime.has_intent_handlers()
+    if operation == "dispatch_intent":
+        return runtime.dispatch_intent(request["url"])
     if operation == "plugin_hook":
         return runtime.dispatch_event_hook(
             request["kind"], request["event_name"], request["account"],

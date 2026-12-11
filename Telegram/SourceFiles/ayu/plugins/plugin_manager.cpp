@@ -51,6 +51,7 @@ bool Manager::enable(const QString &id, Callback callback) {
 			if (response.value(QStringLiteral("ok")).toBool()) {
 				invalidateHookCache();
 			}
+			refreshIntentHandlerState();
 			callback(std::move(response));
 		}, 240000);
 }
@@ -62,6 +63,7 @@ bool Manager::disable(const QString &id, Callback callback) {
 			if (response.value(QStringLiteral("ok")).toBool()) {
 				invalidateHookCache();
 			}
+			refreshIntentHandlerState();
 			callback(std::move(response));
 		});
 }
@@ -77,6 +79,7 @@ bool Manager::restore(Callback callback) {
 			if (response.value(QStringLiteral("ok")).toBool()) {
 				invalidateHookCache();
 			}
+			refreshIntentHandlerState();
 			callback(std::move(response));
 		}, 300000);
 }
@@ -90,8 +93,30 @@ bool Manager::setSetting(const QString &id, const QString &key, QJsonValue value
 		{"value", std::move(value)}},
 		[this, callback = std::move(callback)](QJsonObject response) mutable {
 			invalidateHookCache();
+			refreshIntentHandlerState();
 			callback(std::move(response));
 		});
+}
+
+bool Manager::hasIntentHandlers() const {
+	return _hasIntentHandlers;
+}
+
+bool Manager::dispatchIntent(const QString &url, Callback callback) {
+	if (!_hasIntentHandlers) return false;
+	return _worker.request({{"op", "dispatch_intent"}, {"url", url}},
+		std::move(callback), 5000);
+}
+
+void Manager::refreshIntentHandlerState() {
+	if (!_worker.active()) {
+		_hasIntentHandlers = false;
+		return;
+	}
+	_worker.request({{"op", "has_intent_handlers"}}, [this](QJsonObject response) {
+		_hasIntentHandlers = response.value(QStringLiteral("ok")).toBool()
+			&& response.value(QStringLiteral("result")).toBool();
+	});
 }
 
 bool Manager::invokeSettingAction(const QString &id, int rowIndex, Callback callback) {
@@ -181,6 +206,7 @@ bool Manager::appEvent(const QString &event, Callback callback) {
 
 void Manager::stop() {
 	invalidateHookCache();
+	_hasIntentHandlers = false;
 	_worker.stop();
 }
 

@@ -102,6 +102,10 @@ public:
 	QString phraseRestore() override;
 
 private:
+	bool handleUrlClickInternal(
+		const QString &url,
+		const QVariant &context,
+		bool skipPluginIntents);
 	int _touchCounter = 0;
 
 };

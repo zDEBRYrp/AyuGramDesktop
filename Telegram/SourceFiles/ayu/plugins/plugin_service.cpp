@@ -135,4 +135,14 @@ void DispatchHook(
 	});
 }
 
+bool HasIntentHandlers() {
+	return Instance()->hasIntentHandlers();
+}
+
+bool DispatchIntent(
+		const QString &url,
+		std::function<void(QJsonObject)> callback) {
+	return Instance()->dispatchIntent(url, std::move(callback));
+}
+
 } // namespace Ayu::Plugins

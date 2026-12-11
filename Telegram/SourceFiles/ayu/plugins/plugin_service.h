@@ -1,6 +1,9 @@
 #pragma once
 
 #include <QtCore/QString>
+#include <QtCore/QJsonObject>
+
+#include <functional>
 
 namespace Ayu::Plugins {
 
@@ -21,5 +24,7 @@ bool HasEnabledPlugins(const QString &workingDirectory);
 // Deliver observational update hooks without blocking Telegram's update loop.
 void DispatchHook(const QString &kind, int account, QString eventName,
 	QJsonValue payload);
+[[nodiscard]] bool HasIntentHandlers();
+bool DispatchIntent(const QString &url, std::function<void(QJsonObject)> callback);
 
 } // namespace Ayu::Plugins
