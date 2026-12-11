@@ -3188,9 +3188,12 @@ class _DesktopMatrix:
 						else Image.Resampling.NEAREST)
 				continue
 			_, x, y = operation
-			if abs(x) != 1.0 or abs(y) != 1.0:
-				raise NotImplementedError(
-					"Desktop Matrix currently supports unit scale and mirroring")
+			width = max(1, round(image.width * abs(x)))
+			height = max(1, round(image.height * abs(y)))
+			if (width, height) != image.size:
+				image = image.resize((width, height),
+					resample=Image.Resampling.BICUBIC if filtering
+						else Image.Resampling.NEAREST)
 			if x < 0:
 				image = image.transpose(transpose.FLIP_LEFT_RIGHT)
 			if y < 0:

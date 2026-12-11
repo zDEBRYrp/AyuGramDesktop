@@ -14,6 +14,20 @@ from extera_utils import lifecycle
 
 
 class AndroidUtilsTests(unittest.TestCase):
+    def test_android_matrix_applies_fractional_scale_and_mirroring(self):
+        from android_telegram import _DesktopMatrix
+        from PIL import Image
+
+        image = Image.new("RGB", (2, 1))
+        image.putpixel((0, 0), (255, 0, 0))
+        image.putpixel((1, 0), (0, 0, 255))
+        matrix = _DesktopMatrix()
+        matrix.setScale(-1.5, 2.0)
+        result = matrix._apply(image, filtering=False)
+        self.assertEqual(result.size, (3, 2))
+        self.assertEqual(result.getpixel((0, 0)), (0, 0, 255))
+        self.assertEqual(result.getpixel((2, 0)), (255, 0, 0))
+
     def test_http_connection_posts_body_and_reads_success_response(self):
         from android_telegram import _DesktopHttpConnection
         response = io.BytesIO(b"accepted")
