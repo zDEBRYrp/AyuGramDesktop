@@ -395,6 +395,111 @@ class Plugin(BasePlugin):
         center.postNotificationName(NotificationCenter.contactsDidLoad)
         self.assertNotIn(NotificationCenter.contactsDidLoad, center._observers)
 
+    def test_notification_center_observer_groups_route_and_remove_registrations(self):
+        from android_telegram import NotificationCenter, NotificationCenterDelegate
+
+        self.assertIs(NotificationCenter.NotificationCenterDelegate,
+            NotificationCenterDelegate)
+        group = NotificationCenter.getInstance(4).createObserversGroup(
+            NotificationCenterDelegate())
+        self.assertIsInstance(group, NotificationCenter.ObserversGroup)
+        group.removeAllObservers()
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from client_utils import NotificationCenterDelegate
+from org.telegram.messenger import NotificationCenter
+class Delegate(NotificationCenterDelegate):
+    def didReceivedNotification(self, notification_id, account, *args):
+        events = self.plugin.get_setting("events", [])
+        events.append([notification_id, account, list(args)])
+        self.plugin.set_setting("events", events)
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.delegate = Delegate()
+        self.delegate.plugin = self
+        self.center = NotificationCenter.getInstance(4)
+        self.group = (self.center.createObserversGroup(self.delegate)
+            .add(NotificationCenter.contactsDidLoad)
+            .addGlobal(NotificationCenter.activeAccountChanged))
+''')
+        center = NotificationCenter.getInstance(4)
+        global_center = NotificationCenter.getGlobalInstance()
+        center.postNotificationName(NotificationCenter.contactsDidLoad)
+        global_center.postNotificationName(NotificationCenter.activeAccountChanged, 5)
+        self.assertEqual(plugin.get_setting("events"), [
+            [NotificationCenter.contactsDidLoad, 4, []],
+            [NotificationCenter.activeAccountChanged, -1, [5]],
+        ])
+        plugin.group.removeAllObservers()
+        center.postNotificationName(NotificationCenter.contactsDidLoad)
+        global_center.postNotificationName(NotificationCenter.activeAccountChanged, 6)
+        self.assertEqual(len(plugin.get_setting("events")), 2)
+
+    def test_notification_center_group_releases_strong_delegate_on_plugin_unload(self):
+        import gc
+        import weakref
+        from android_telegram import NotificationCenter
+
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from client_utils import NotificationCenterDelegate
+from org.telegram.messenger import NotificationCenter
+class Delegate(NotificationCenterDelegate):
+    def didReceivedNotification(self, notification_id, account, *args):
+        pass
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.delegate = Delegate()
+        self.group = (NotificationCenter.getInstance(4)
+            .createObserversGroup(self.delegate)
+            .add(NotificationCenter.contactsDidLoad))
+''')
+        center = NotificationCenter.getInstance(4)
+        delegate_ref = weakref.ref(plugin.delegate)
+        plugin.delegate = None
+        self.runtime.unload("xposed_test")
+        gc.collect()
+        self.assertIsNone(delegate_ref())
+        center.postNotificationName(NotificationCenter.contactsDidLoad)
+        self.assertNotIn(NotificationCenter.contactsDidLoad, center._observers)
+
+    def test_notification_center_weak_group_does_not_retain_delegate_or_plugin(self):
+        import gc
+        import weakref
+        from android_telegram import NotificationCenter
+
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from client_utils import NotificationCenterDelegate
+from org.telegram.messenger import NotificationCenter
+class Delegate(NotificationCenterDelegate):
+    def didReceivedNotification(self, notification_id, account, *args):
+        self.plugin.set_setting("received", True)
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.delegate = Delegate()
+        self.delegate.plugin = self
+        self.center = NotificationCenter.getInstance(4)
+        self.group = (self.center.createWeakObserversGroup(self.delegate)
+            .add(NotificationCenter.contactsDidLoad)
+            .addGlobal(NotificationCenter.activeAccountChanged))
+''')
+        center = NotificationCenter.getInstance(4)
+        global_center = NotificationCenter.getGlobalInstance()
+        delegate_ref = weakref.ref(plugin.delegate)
+        self.assertIsInstance(plugin.group.__plugin_owner__, weakref.ReferenceType)
+        center.postNotificationName(NotificationCenter.contactsDidLoad)
+        self.assertTrue(plugin.get_setting("received"))
+        plugin.delegate = None
+        gc.collect()
+        self.assertIsNone(delegate_ref())
+        center.postNotificationName(NotificationCenter.contactsDidLoad)
+        global_center.postNotificationName(NotificationCenter.activeAccountChanged)
+        self.assertNotIn(NotificationCenter.contactsDidLoad, center._observers)
+        self.assertNotIn(NotificationCenter.activeAccountChanged,
+            global_center._observers)
+        self.runtime.unload("xposed_test")
+
     def test_notification_center_uses_sdk_ids_and_global_instance(self):
         from android_telegram import NotificationCenter, _NOTIFICATION_NAMES
 

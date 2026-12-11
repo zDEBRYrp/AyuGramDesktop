@@ -411,6 +411,70 @@ class NotificationCenterDelegate:
 		pass
 
 
+class _NotificationObserversGroup:
+	"""Manage account and global registrations for one Telegram delegate."""
+
+	def __init__(self, center, observer, weak=False):
+		self._center = center
+		self._weak = weak
+		self._observer = None if weak else observer
+		self._observer_ref = weakref.ref(observer) if weak else None
+		self._subscriptions = []
+		self._ayu_weak_notification_group = weak
+		self.__plugin_owner__ = None
+		self._capture_owner()
+
+	def _capture_owner(self):
+		if self.__plugin_owner__ is not None:
+			return
+		try:
+			from plugin_settings import _plugin
+			owner = _plugin()
+		except RuntimeError:
+			return
+		self.__plugin_owner__ = weakref.ref(owner)
+		NotificationCenter._groups.add(self)
+
+	def _get_observer(self):
+		return self._observer_ref() if self._weak else self._observer
+
+	def _add(self, center, notification_id):
+		observer = self._get_observer()
+		if center is None or observer is None:
+			self.removeAllObservers()
+			return self
+		self._capture_owner()
+		NotificationCenter._groups.add(self)
+		center.addObserver(self if self._weak else observer, notification_id)
+		self._subscriptions.append((center, notification_id))
+		return self
+
+	def add(self, notification_id):
+		return self._add(self._center, notification_id)
+
+	def addGlobal(self, notification_id):
+		return self._add(NotificationCenter.getGlobalInstance(), notification_id)
+
+	def didReceivedNotification(self, notification_id, account, *args):
+		observer = self._get_observer()
+		if observer is None:
+			self.removeAllObservers()
+			return
+		observer.didReceivedNotification(notification_id, account, *args)
+
+	def removeAllObservers(self):
+		observer = self if self._weak else self._get_observer()
+		for center, notification_id in self._subscriptions:
+			if observer is not None:
+				center.removeObserver(observer, notification_id)
+		self._subscriptions.clear()
+		self._center = None
+		self._observer = None
+		self._observer_ref = None
+		self.__plugin_owner__ = None
+		NotificationCenter._groups.discard(self)
+
+
 class NotificationCenter:
 	"""Account and global observer centers for desktop plugin callbacks."""
 
@@ -418,6 +482,7 @@ class NotificationCenter:
 		_NOTIFICATION_NAMES, 1)}
 	_notification_ids["messagesDidLoaded"] = _notification_ids["messagesDidLoad"]
 	_instances = {}
+	_groups = weakref.WeakSet()
 
 	def __init__(self, account):
 		self.account = account
@@ -454,6 +519,11 @@ class NotificationCenter:
 	def _resolve_observer(observer):
 		return observer() if isinstance(observer, weakref.ReferenceType) else observer
 
+	@staticmethod
+	def _observer_owner(observer):
+		owner = getattr(observer, "__plugin_owner__", None)
+		return owner() if isinstance(owner, weakref.ReferenceType) else owner
+
 	def _add_observer(self, observer, notification_id, weak):
 		if not callable(getattr(observer, "didReceivedNotification", None)):
 			raise TypeError("observer must implement didReceivedNotification")
@@ -468,7 +538,9 @@ class NotificationCenter:
 			except RuntimeError:
 				owner = None
 			if owner is not None:
-				setattr(observer, "__plugin_owner__", owner)
+				setattr(observer, "__plugin_owner__",
+					weakref.ref(owner) if getattr(observer,
+						"_ayu_weak_notification_group", False) else owner)
 
 	def removeObserver(self, observer, notification_id=None):
 		ids = (tuple(self._observers) if notification_id is None
@@ -492,7 +564,7 @@ class NotificationCenter:
 				if not observers:
 					self._observers.pop(notification_id, None)
 				continue
-			owner = getattr(observer, "__plugin_owner__", None)
+			owner = self._observer_owner(observer)
 			if owner is None:
 				observer.didReceivedNotification(notification_id, self.account, *args)
 				continue
@@ -510,8 +582,21 @@ class NotificationCenter:
 		center.postNotificationName(notification_id, *args)
 		return delivered
 
+	def createObserversGroup(self, observer):
+		if not callable(getattr(observer, "didReceivedNotification", None)):
+			raise TypeError("observer must implement didReceivedNotification")
+		return _NotificationObserversGroup(self, observer)
+
+	def createWeakObserversGroup(self, observer):
+		if not callable(getattr(observer, "didReceivedNotification", None)):
+			raise TypeError("observer must implement didReceivedNotification")
+		return _NotificationObserversGroup(self, observer, weak=True)
+
 	@classmethod
 	def removePluginObservers(cls, plugin):
+		for group in tuple(cls._groups):
+			if cls._observer_owner(group) is plugin:
+				group.removeAllObservers()
 		for center in tuple(cls._instances.values()):
 			for notification_id, observers in tuple(center._observers.items()):
 				for entry in tuple(observers):
@@ -523,7 +608,7 @@ class NotificationCenter:
 						if not current:
 							center._observers.pop(notification_id, None)
 						continue
-					if getattr(observer, "__plugin_owner__", None) is plugin:
+					if cls._observer_owner(observer) is plugin:
 						center.removeObserver(observer, notification_id)
 
 
@@ -574,6 +659,8 @@ class ConnectionsManager:
 
 for _notification_name, _notification_id in NotificationCenter._notification_ids.items():
 	setattr(NotificationCenter, _notification_name, _notification_id)
+NotificationCenter.NotificationCenterDelegate = NotificationCenterDelegate
+NotificationCenter.ObserversGroup = _NotificationObserversGroup
 
 
 class ChatObject:
