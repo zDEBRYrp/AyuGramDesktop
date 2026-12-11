@@ -95,6 +95,12 @@ qint64 PluginDialogId(PeerId peer) {
 	return -qint64(peerToChannel(peer).bare);
 }
 
+QString PluginPeerKind(PeerId peer) {
+	if (peerIsUser(peer)) return QStringLiteral("user");
+	if (peerIsChat(peer)) return QStringLiteral("chat");
+	return QStringLiteral("channel");
+}
+
 QJsonObject MessageEventData(not_null<HistoryItem*> item) {
 	const auto id = item->fullId();
 	const auto peer = item->history()->peer()->id;
@@ -105,6 +111,8 @@ QJsonObject MessageEventData(not_null<HistoryItem*> item) {
 		{QStringLiteral("dialog_id"), dialogId},
 		{QStringLiteral("peer_id"), dialogId},
 		{QStringLiteral("from_id"), PluginDialogId(sender)},
+		{QStringLiteral("peer_kind"), PluginPeerKind(peer)},
+		{QStringLiteral("from_kind"), PluginPeerKind(sender)},
 		{QStringLiteral("date"), qint64(item->date())},
 		{QStringLiteral("text"), item->originalText().text},
 		{QStringLiteral("out"), item->out()},

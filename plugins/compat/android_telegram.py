@@ -3418,7 +3418,7 @@ def install_modules():
 	messenger.MessagesController = MessagesController
 	messenger.AndroidUtilities = AndroidUtilities
 	messenger.SendMessagesHelper = _SendMessagesHelper
-	from runtime import DesktopMessage
+	from runtime import DesktopMessage, TL_peerUser, TL_peerChat, TL_peerChannel
 	messenger.MessageObject = DesktopMessage
 	messenger.R = SimpleNamespace()
 	messenger.Utilities = SimpleNamespace(Callback=_UtilitiesCallback)
@@ -3488,6 +3488,9 @@ def install_modules():
 		TL_inputPeerUser=_InputPeerUser,
 		TL_inputPeerChat=_InputPeerChat,
 		TL_inputPeerChannel=_InputPeerChannel,
+		TL_peerUser=TL_peerUser,
+		TL_peerChat=TL_peerChat,
+		TL_peerChannel=TL_peerChannel,
 	)
 	tgnet.TLObject = TLObject
 	tgnet.RequestDelegate = RequestDelegate

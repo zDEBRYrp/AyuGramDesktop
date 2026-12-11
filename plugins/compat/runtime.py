@@ -249,6 +249,35 @@ class MessageParams:
     peer: int = 0
 
 
+class _DesktopPeer:
+    def __init__(self, value=0):
+        self.user_id = self.chat_id = self.channel_id = 0
+        field = getattr(type(self), "_field", "user_id")
+        setattr(self, field, int(value))
+
+
+TL_peerUser = type("TL_peerUser", (_DesktopPeer,), {"_field": "user_id"})
+TL_peerChat = type("TL_peerChat", (_DesktopPeer,), {"_field": "chat_id"})
+TL_peerChannel = type("TL_peerChannel", (_DesktopPeer,), {"_field": "channel_id"})
+
+
+def _desktop_peer(data, field, legacy_field):
+    kind = data.get(field)
+    value = data.get(legacy_field, 0)
+    try:
+        from org.telegram.tgnet import TLRPC
+        peer_type = {
+            "user": TLRPC.TL_peerUser,
+            "chat": TLRPC.TL_peerChat,
+            "channel": TLRPC.TL_peerChannel,
+        }.get(kind)
+        if peer_type:
+            return peer_type(abs(int(value)))
+    except (ImportError, AttributeError, TypeError, ValueError):
+        pass
+    return value
+
+
 class DesktopMessage:
     """Desktop message handle compatible with portable MessageObject helpers."""
 
@@ -265,9 +294,9 @@ class DesktopMessage:
             message=self.messageText,
             date=self._data.get("date", 0),
             out=self._data.get("out", False),
-            from_id=self._data.get("from_id", 0),
+            from_id=_desktop_peer(self._data, "from_kind", "from_id"),
             dialog_id=self._data.get("dialog_id", 0),
-            peer_id=self._data.get("peer_id", self._data.get("dialog_id", 0)),
+            peer_id=_desktop_peer(self._data, "peer_kind", "peer_id"),
             grouped_id=self._data.get("grouped_id", 0),
             reply_to_msg_id=self._data.get("reply_to_msg_id", 0),
             reply_to_top_id=self._data.get("reply_to_top_id", 0),

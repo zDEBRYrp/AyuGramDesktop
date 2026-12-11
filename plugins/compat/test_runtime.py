@@ -15,6 +15,23 @@ class RuntimeTests(unittest.TestCase):
         self.runtime.close()
         self.directory.cleanup()
 
+    def test_desktop_message_exposes_tl_peer_objects(self):
+        from org.telegram.tgnet import TLRPC
+        from runtime import DesktopMessage
+
+        message = DesktopMessage({
+            "id": 12,
+            "dialog_id": -123,
+            "peer_id": -123,
+            "peer_kind": "channel",
+            "from_id": 456,
+            "from_kind": "user",
+        })
+        self.assertIsInstance(message.messageOwner.peer_id, TLRPC.TL_peerChannel)
+        self.assertEqual(message.messageOwner.peer_id.channel_id, 123)
+        self.assertIsInstance(message.messageOwner.from_id, TLRPC.TL_peerUser)
+        self.assertEqual(message.messageOwner.from_id.user_id, 456)
+
     def test_shared_config_proxy_save_preserves_existing_secret_privately(self):
         from android_telegram import SharedConfig
         from desktop_effects import collect_effects
