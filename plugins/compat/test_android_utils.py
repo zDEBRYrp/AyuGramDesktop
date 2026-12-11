@@ -555,12 +555,22 @@ class AndroidUtilsTests(unittest.TestCase):
     def test_java_file_child_and_file_output_stream_buffer_write(self):
         from android_telegram import install_modules
         install_modules()
-        from java.io import File, FileOutputStream
+        from java.io import File, FileInputStream, FileOutputStream
         with tempfile.TemporaryDirectory() as temp_dir:
             folder = File(temp_dir, "cache")
             self.assertTrue(folder.mkdirs())
             self.assertTrue(folder.isDirectory())
+            self.assertFalse(folder.mkdirs())
+            self.assertEqual(folder.getParentFile(), File(temp_dir))
             target = File(folder, "plugin.py")
+            self.assertTrue(target.createNewFile())
+            self.assertFalse(target.createNewFile())
+            self.assertTrue(target.isFile())
+            input_stream = FileInputStream(target)
+            try:
+                self.assertEqual(input_stream.available(), 0)
+            finally:
+                input_stream.close()
             stream = FileOutputStream(target)
             try:
                 self.assertEqual(stream.write(bytearray(b"_ABCD_"), 1, 4), 4)
@@ -568,8 +578,30 @@ class AndroidUtilsTests(unittest.TestCase):
                 stream.close()
             self.assertEqual(Path(target.getAbsolutePath()).read_bytes(), b"ABCD")
             self.assertTrue(target.exists())
+            self.assertEqual(target.length(), 4)
+            input_stream = FileInputStream(target)
+            try:
+                self.assertEqual(input_stream.available(), 4)
+                input_stream.mark(4)
+                self.assertEqual(input_stream.skip(2), 2)
+                buffer = bytearray(2)
+                self.assertEqual(input_stream.read(buffer), 2)
+                self.assertEqual(buffer, b"CD")
+                input_stream.reset()
+                self.assertEqual(input_stream.read(), b"ABCD")
+            finally:
+                input_stream.close()
+            with FileOutputStream(target, True) as stream:
+                stream.write(b"!")
+            self.assertEqual(Path(target.getAbsolutePath()).read_bytes(), b"ABCD!")
+            self.assertEqual(folder.list(), ["plugin.py"])
+            self.assertEqual(folder.listFiles(), [target])
+            self.assertEqual(target.toURI().getScheme(), "file")
+            self.assertTrue(target.toURI().toString().endswith("/cache/plugin.py"))
             self.assertTrue(target.delete())
             self.assertFalse(target.exists())
+            self.assertTrue(folder.delete())
+            self.assertFalse(folder.isDirectory())
 
     def test_listener_adapters_dispatch_expected_arguments_and_results(self):
         clicks = []

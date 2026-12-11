@@ -2673,35 +2673,179 @@ class _JavaStringBuilder(_JavaObject):
 
 
 class _DesktopFile:
+	separator = os.sep
+	separatorChar = os.sep
+	pathSeparator = os.pathsep
+	pathSeparatorChar = os.pathsep
+	__slots__ = ("path",)
+
 	def __init__(self, path, child=None):
 		self.path = os.path.join(os.fspath(path), os.fspath(child)) \
 			if child is not None else os.fspath(path)
 
+	def getPath(self):
+		return self.path
+
 	def getAbsolutePath(self):
 		return os.path.abspath(self.path)
+
+	def getAbsoluteFile(self):
+		return _DesktopFile(self.getAbsolutePath())
+
+	def getCanonicalPath(self):
+		return os.path.realpath(self.path)
+
+	def getCanonicalFile(self):
+		return _DesktopFile(self.getCanonicalPath())
+
+	def getParent(self):
+		parent = os.path.dirname(self.path.rstrip(os.sep))
+		return parent or None
+
+	def getParentFile(self):
+		parent = self.getParent()
+		return _DesktopFile(parent) if parent is not None else None
 
 	def exists(self):
 		return os.path.exists(self.path)
 
+	def isFile(self):
+		return os.path.isfile(self.path)
+
 	def isDirectory(self):
 		return os.path.isdir(self.path)
 
+	def canRead(self):
+		return os.access(self.path, os.R_OK)
+
+	def canWrite(self):
+		return os.access(self.path, os.W_OK)
+
+	def canExecute(self):
+		return os.access(self.path, os.X_OK)
+
+	def length(self):
+		try:
+			return os.path.getsize(self.path) if self.isFile() else 0
+		except OSError:
+			return 0
+
+	def lastModified(self):
+		try:
+			return int(os.path.getmtime(self.path) * 1000)
+		except OSError:
+			return 0
+
+	def setLastModified(self, timestamp):
+		if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)):
+			return False
+		try:
+			os.utime(self.path, (timestamp / 1000, timestamp / 1000))
+			return True
+		except OSError:
+			return False
+
+	def mkdir(self):
+		try:
+			os.mkdir(self.path)
+			return True
+		except OSError:
+			return False
+
 	def mkdirs(self):
 		try:
-			os.makedirs(self.path, exist_ok=True)
+			os.makedirs(self.path)
 			return True
+		except OSError:
+			return False
+
+	def createNewFile(self):
+		try:
+			descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+				0o666)
+			os.close(descriptor)
+			return True
+		except FileExistsError:
+			return False
 		except OSError:
 			return False
 
 	def delete(self):
 		try:
-			os.remove(self.path)
+			os.rmdir(self.path) if self.isDirectory() else os.remove(self.path)
 			return True
-		except FileNotFoundError:
+		except OSError:
+			return False
+
+	def list(self, filename_filter=None):
+		try:
+			entries = os.listdir(self.path)
+		except OSError:
+			return None
+		if filename_filter is not None:
+			entries = [name for name in entries
+				if filename_filter.accept(self, name)]
+		return entries
+
+	def listFiles(self, file_filter=None, filename_filter=None):
+		names = self.list(filename_filter)
+		if names is None:
+			return None
+		files = [_DesktopFile(self, name) for name in names]
+		return [file for file in files if file_filter is None or
+			file_filter.accept(file)]
+
+	def renameTo(self, destination):
+		try:
+			os.rename(self.path, os.fspath(destination))
+			return True
+		except OSError:
+			return False
+
+	def getTotalSpace(self):
+		import shutil
+		try:
+			return shutil.disk_usage(self.path).total
+		except OSError:
+			return 0
+
+	def getFreeSpace(self):
+		import shutil
+		try:
+			return shutil.disk_usage(self.path).free
+		except OSError:
+			return 0
+
+	def getUsableSpace(self):
+		import shutil
+		try:
+			return shutil.disk_usage(self.path).free
+		except OSError:
+			return 0
+
+	def isHidden(self):
+		return self.getName().startswith(".")
+
+	def setReadOnly(self):
+		try:
+			os.chmod(self.path, os.stat(self.path).st_mode & ~0o222)
+			return True
+		except OSError:
 			return False
 
 	def getName(self):
 		return os.path.basename(self.path.rstrip(os.sep))
+
+	def toURI(self):
+		from pathlib import Path
+		return _DesktopUri(Path(self.getAbsolutePath()).as_uri())
+
+	def __eq__(self, other):
+		return isinstance(other, _DesktopFile) and os.path.normcase(
+			self.getAbsolutePath()) == os.path.normcase(other.getAbsolutePath())
+
+	def __hash__(self):
+		return hash(os.path.normcase(self.getAbsolutePath()))
 
 	def __fspath__(self):
 		return self.path
@@ -4093,6 +4237,24 @@ class _DesktopUri:
 	def getPath(self):
 		return self._parsed.path
 
+	def getScheme(self):
+		return self._parsed.scheme or None
+
+	def getAuthority(self):
+		return self._parsed.netloc or None
+
+	def getQuery(self):
+		return self._parsed.query or None
+
+	def getFragment(self):
+		return self._parsed.fragment or None
+
+	def toString(self):
+		return self._value
+
+	def toURL(self):
+		return _DesktopUrl(self._value)
+
 	def getLastPathSegment(self):
 		return self._parsed.path.rstrip("/").split("/")[-1]
 
@@ -4345,6 +4507,46 @@ class _DesktopHttpInputStream:
 	def close(self):
 		return self._response.close()
 
+	def __enter__(self):
+		return self
+
+	def __exit__(self, *_error):
+		self.close()
+		return False
+
+	def available(self):
+		try:
+			position = self._response.tell()
+			self._response.seek(0, os.SEEK_END)
+			end = self._response.tell()
+			self._response.seek(position)
+			return max(0, end - position)
+		except (AttributeError, OSError):
+			return 0
+
+	def skip(self, count):
+		if isinstance(count, bool) or not isinstance(count, int):
+			raise TypeError("InputStream.skip expects an integer")
+		if count <= 0:
+			return 0
+		try:
+			position = self._response.tell()
+			self._response.seek(count, os.SEEK_CUR)
+			return self._response.tell() - position
+		except (AttributeError, OSError):
+			return len(self._response.read(count))
+
+	def mark(self, _read_limit=0):
+		self._mark = self._response.tell()
+
+	def reset(self):
+		if not hasattr(self, "_mark"):
+			raise OSError("InputStream has no mark")
+		self._response.seek(self._mark)
+
+	def markSupported(self):
+		return bool(getattr(self._response, "seekable", lambda: False)())
+
 
 class _DesktopUrl:
 	def __init__(self, value):
@@ -4423,10 +4625,12 @@ class _DesktopIntent:
 
 
 class _DesktopFileOutputStream:
-	def __init__(self, path):
+	def __init__(self, path, append=False):
+		if not isinstance(append, bool):
+			raise TypeError("FileOutputStream append flag must be boolean")
 		if isinstance(path, _DesktopFile):
 			path = path.path
-		self._stream = open(os.fspath(path), "wb")
+		self._stream = open(os.fspath(path), "ab" if append else "wb")
 
 	def write(self, data, offset=None, length=None):
 		if offset is not None or length is not None:
@@ -4445,6 +4649,20 @@ class _DesktopFileOutputStream:
 
 	def close(self):
 		return self._stream.close()
+
+	def __enter__(self):
+		return self
+
+	def __exit__(self, *_error):
+		self.close()
+		return False
+
+
+class _DesktopFileInputStream(_DesktopHttpInputStream):
+	def __init__(self, path):
+		if isinstance(path, _DesktopFile):
+			path = path.path
+		super().__init__(open(os.fspath(path), "rb"))
 
 
 class _DesktopCompressFormat:
@@ -4967,10 +5185,12 @@ def install_modules():
 	java_io = package("java.io")
 	java.io = java_io
 	java_io.File = _DesktopFile
+	java_io.FileInputStream = _DesktopFileInputStream
 	java_io.FileOutputStream = _DesktopFileOutputStream
 	java_net = package("java.net")
 	java.net = java_net
 	java_net.URL = _DesktopUrl
+	java_net.URI = _DesktopUri
 	java_net.HttpURLConnection = _DesktopHttpConnection
 	android = package("android")
 	android_os = package("android.os")
