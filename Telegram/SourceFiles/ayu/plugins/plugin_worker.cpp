@@ -727,6 +727,23 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 			: MTPInputPeer(MTP_inputPeerChannel(MTP_long(*peerId), MTP_long(accessHash)));
 		auto replyTo = MTPInputReplyTo();
 		auto sendFlags = MTPmessages_sendMessage::Flags();
+		auto textWithTags = TextWithTags();
+		textWithTags.text = message.toString();
+		const auto entityValues = params.value(QStringLiteral("entities"));
+		if (!entityValues.isUndefined() && !entityValues.isArray()) {
+			complete({}, QStringLiteral("MESSAGE_ENTITIES_INVALID"));
+			return;
+		}
+		if (!AppendTextEntities(textWithTags, entityValues.toArray())) {
+			complete({}, QStringLiteral("MESSAGE_ENTITIES_INVALID"));
+			return;
+		}
+		const auto entities = Api::EntitiesToMTP(session,
+			TextUtilities::ConvertTextTagsToEntities(textWithTags.tags),
+			Api::ConvertOption::SkipLocal);
+		if (!entities.v.isEmpty()) {
+			sendFlags |= MTPmessages_sendMessage::Flag::f_entities;
+		}
 		const auto replyValue = params.value(QStringLiteral("reply_to_msg_id"));
 		if (!replyValue.isUndefined()) {
 			const auto replyId = SafeJsonInteger(replyValue);
@@ -750,7 +767,7 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 			MTP_string(message.toString()),
 			MTP_long(randomId),
 			MTPReplyMarkup(),
-			MTPVector<MTPMessageEntity>(),
+			entities,
 			MTP_int(0), MTP_int(0), MTP_inputPeerEmpty(),
 			MTPInputQuickReplyShortcut(), MTP_long(0), MTP_long(0),
 			MTPSuggestedPost(), MTPInputRichMessage()

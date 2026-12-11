@@ -196,6 +196,23 @@ class _SendMessage(TLRequest):
 		self.message = ""
 		self.random_id = 0
 		self.reply_to = None
+		self.entities = _MutableVector()
+		self.flags = 0
+
+
+class _MessageEntity:
+	def __init__(self, kind, offset=0, length=0, **values):
+		self.kind = kind
+		self.offset = int(offset)
+		self.length = int(length)
+		for key, value in values.items():
+			setattr(self, key, value)
+
+
+def _entity_constructor(kind, extra=()):
+	def construct(offset=0, length=0, *values):
+		return _MessageEntity(kind, offset, length, **dict(zip(extra, values)))
+	return construct
 
 
 class _ForwardMessages(TLRequest):
@@ -266,6 +283,16 @@ def install_modules():
 		TL_messages_getReplies=_GetReplies,
 		TL_messages_getDialogs=_GetDialogs,
 		TL_messages_sendMessage=_SendMessage,
+		TL_messageEntityBold=_entity_constructor("bold"),
+		TL_messageEntityItalic=_entity_constructor("italic"),
+		TL_messageEntityUnderline=_entity_constructor("underline"),
+		TL_messageEntityStrike=_entity_constructor("strike"),
+		TL_messageEntityCode=_entity_constructor("code"),
+		TL_messageEntityPre=_entity_constructor("pre", ("language",)),
+		TL_messageEntitySpoiler=_entity_constructor("spoiler"),
+		TL_messageEntityBlockquote=_entity_constructor("blockquote", ("collapsed",)),
+		TL_messageEntityTextUrl=_entity_constructor("text_link", ("url",)),
+		TL_messageEntityCustomEmoji=_entity_constructor("custom_emoji", ("document_id",)),
 		TL_messages_forwardMessages=_ForwardMessages,
 		TL_inputReplyToMessage=_InputReplyToMessage,
 		TL_messages_deleteMessages=_DeleteMessages,

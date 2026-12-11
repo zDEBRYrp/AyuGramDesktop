@@ -616,6 +616,7 @@ class Plugin(BasePlugin):
         request.peer = TLRPC.TL_inputPeerChannel(77, 123456)
         request.message = "sent by raw TL"
         request.random_id = 123456789
+        request.entities.add(TLRPC.TL_messageEntityBold(0, 4))
         request.reply_to = TLRPC.TL_inputReplyToMessage()
         request.reply_to.reply_to_msg_id = 40
         request.reply_to.top_msg_id = 30
@@ -632,6 +633,7 @@ class Plugin(BasePlugin):
         self.assertEqual(effects[0]["params"], {
             "peer": {"kind": "channel", "id": 77, "access_hash": "123456"},
             "message": "sent by raw TL", "random_id": "123456789",
+            "entities": [{"type": "bold", "offset": 0, "length": 4}],
             "reply_to_msg_id": 40, "top_msg_id": 30})
         dump = '''{ updates
   updates: [ vector<0x00000000> (1)

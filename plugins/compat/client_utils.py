@@ -280,6 +280,25 @@ def send_request(request, callback):
 		params = {"peer": {"kind": peer_kind, "id": peer_id,
 			"access_hash": str(getattr(peer, "access_hash", 0))},
 			"message": message, "random_id": str(random_id)}
+		entities = []
+		for entity in getattr(request, "entities", ()):
+			kind = getattr(entity, "kind", None)
+			if kind not in {"bold", "italic", "underline", "strike", "code",
+					"pre", "spoiler", "blockquote", "text_link", "custom_emoji"}:
+				raise ValueError("messages.sendMessage contains an unsupported entity")
+			part = {"type": kind, "offset": getattr(entity, "offset", None),
+				"length": getattr(entity, "length", None)}
+			if kind == "pre":
+				part["language"] = getattr(entity, "language", "")
+			elif kind == "blockquote":
+				part["collapsed"] = bool(getattr(entity, "collapsed", False))
+			elif kind == "text_link":
+				part["url"] = getattr(entity, "url", "")
+			elif kind == "custom_emoji":
+				part["document_id"] = getattr(entity, "document_id", 0)
+			entities.append(part)
+		if entities:
+			params["entities"] = entities
 		reply_to = getattr(request, "reply_to", None)
 		if reply_to is not None:
 			reply_id = getattr(reply_to, "reply_to_msg_id", 0)
