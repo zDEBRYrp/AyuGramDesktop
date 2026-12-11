@@ -246,7 +246,10 @@ class MessagesController:
 		return InputChannel(channel_id, getattr(chat, "access_hash", 0))
 
 
-class TLRequest:
+from tl_shims import RequestDelegate, TLObject
+
+
+class TLRequest(TLObject):
 	method = ""
 
 	def __init__(self):
@@ -1058,6 +1061,8 @@ def install_modules():
 		TL_inputPeerChat=_InputPeerChat,
 		TL_inputPeerChannel=_InputPeerChannel,
 	)
+	tgnet.TLObject = TLObject
+	tgnet.RequestDelegate = RequestDelegate
 	java = package("java")
 	java_lang = package("java.lang")
 	java.lang = java_lang

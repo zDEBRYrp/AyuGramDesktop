@@ -127,7 +127,10 @@ def shutdown_queues():
 		queue.shutdown(wait=False, cancel_futures=True)
 
 
-class RequestCallback:
+from tl_shims import RequestDelegate
+
+
+class RequestCallback(RequestDelegate):
 	def __init__(self, callback, account=None):
 		if not callable(callback):
 			raise TypeError("Request callback must be callable")

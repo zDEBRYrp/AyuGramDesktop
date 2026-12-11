@@ -464,6 +464,27 @@ class Plugin(BasePlugin):
         self.assertEqual(plugin.get_setting("java_sdk_imports"), [
             True, True, [0, 127, -128], "_JavaArray", True, [0, 0, 0]])
 
+    def test_tgnet_base_types_and_request_delegate_imports(self):
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from java import dynamic_proxy
+from org.telegram.tgnet import RequestDelegate, TLObject, TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        class Delegate(dynamic_proxy(RequestDelegate)):
+            def __init__(self): super().__init__(); self.called = False
+            def run(self, response, error): self.called = response == "ok"
+        delegate = Delegate()
+        delegate.run("ok", None)
+        request = TLRPC.TL_messages_getFullChat()
+        self.set_setting("tl_base_types", [
+            isinstance(request, TLObject), isinstance(delegate, RequestDelegate),
+            delegate.called, request.getClass().getName(),
+        ])
+''')
+        self.assertEqual(plugin.get_setting("tl_base_types"), [
+            True, True, True, "android_telegram._GetFullChat"])
+
 
 if __name__ == "__main__":
     unittest.main()
