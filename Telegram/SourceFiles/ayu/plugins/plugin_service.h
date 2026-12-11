@@ -31,6 +31,10 @@ using PreparedMediaCallback = std::function<void(
 Manager *Instance();
 // Build the account-scoped peer and cached contacts snapshot for send hooks.
 QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer);
+// Build and publish cached account data for controllers outside chat hooks.
+QJsonObject BuildAccountContext(Main::Session &session);
+void UpdateAccountContext(Main::Session &session);
+void ClearAccountContext(int account);
 // Starts the process if needed. `started` tells the caller to request restore.
 bool EnsureStarted(const QString &workingDirectory, bool *started = nullptr);
 // Set the active Telegram account index exposed to compatibility plugins.

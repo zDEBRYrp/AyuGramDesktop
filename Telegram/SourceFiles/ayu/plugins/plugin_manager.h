@@ -48,6 +48,7 @@ public:
 	bool notificationEvent(const QString &name, int account,
 		QJsonArray args, bool global, Callback callback);
 	bool connectionStateChanged(int account, int state, Callback callback);
+	bool accountContextChanged(int account, QJsonObject context, Callback callback);
 	void stop();
 
 private:

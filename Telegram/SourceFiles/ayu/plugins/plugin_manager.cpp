@@ -237,6 +237,13 @@ bool Manager::connectionStateChanged(int account, int state, Callback callback) 
 		std::move(callback), 5000);
 }
 
+bool Manager::accountContextChanged(int account, QJsonObject context,
+		Callback callback) {
+	return _worker.request({{"op", "set_account_context"},
+		{"account", account}, {"context", std::move(context)}},
+		std::move(callback), 5000);
+}
+
 void Manager::stop() {
 	invalidateHookCache();
 	_hasIntentHandlers = false;

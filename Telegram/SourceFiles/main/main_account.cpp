@@ -568,6 +568,12 @@ void Account::forcedLogOut() {
 
 void Account::loggedOut() {
 	_loggingOut = false;
+	for (const auto &entry : domain().accounts()) {
+		if (entry.account.get() == this) {
+			Ayu::Plugins::ClearAccountContext(entry.index);
+			break;
+		}
+	}
 	Media::Player::mixer()->stopAndClear();
 	destroySession(DestroyReason::LoggedOut);
 	Tgw::EraseStorage(this);

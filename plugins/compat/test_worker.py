@@ -7,6 +7,47 @@ from pathlib import Path
 
 
 class WorkerTests(unittest.TestCase):
+    def test_account_context_is_available_before_plugin_load(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "account_context.plugin"
+            path.write_text('''
+from base_plugin import BasePlugin
+from client_utils import get_contacts_controller, get_user_config
+from ui.bulletin import BulletinHelper
+__id__ = "account_context"
+__name__ = "Account context"
+class AccountContext(BasePlugin):
+    def on_plugin_load(self):
+        contact = get_contacts_controller().contacts.get(0)
+        user = get_contacts_controller().contactsDict.get(contact.user_id)
+        BulletinHelper.show_info(
+            f"{get_user_config().getCurrentUser().username}:"
+            f"{user.user_id}:{get_contacts_controller().contactsLoaded}")
+''', encoding="utf-8")
+            requests = [
+                {"request_id": 1, "op": "set_selected_account", "account": 5},
+                {"request_id": 2, "op": "set_account_context", "account": 5,
+                    "context": {"self_user_id": 500.0,
+                        "self_user": {"id": 500, "username": "my_account"},
+                        "contacts_loaded": True,
+                        "contacts": [{"user_id": 94, "mutual": True}],
+                        "contact_users": [{"id": 94, "first_name": "Contact",
+                            "last_name": "User", "username": "contact",
+                            "bot": False, "access_hash": "123"}]}},
+                {"request_id": 3, "op": "load", "path": str(path)},
+                {"request_id": 4, "op": "shutdown"},
+            ]
+            worker = Path(__file__).with_name("worker.py")
+            result = subprocess.run([sys.executable, str(worker)],
+                input="".join(json.dumps(item) + "\n" for item in requests),
+                text=True, capture_output=True, timeout=10, check=True)
+            responses = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertTrue(all(response["ok"] for response in responses), responses)
+            self.assertEqual(responses[1]["result"], True)
+            self.assertEqual(responses[2]["effects"], [{
+                "type": "bulletin", "text": "my_account:94:True",
+                "kind": "info", "duration": 2500}])
+
     def test_global_notification_round_trips_through_worker(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "account_event.plugin"

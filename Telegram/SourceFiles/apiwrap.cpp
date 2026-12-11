@@ -1003,6 +1003,7 @@ void ApiWrap::requestContacts() {
 			}
 		}
 		_session->data().contactsLoaded() = true;
+		Ayu::Plugins::UpdateAccountContext(*_session);
 	}).fail([=] {
 		_contactsRequestId = 0;
 	}).send();

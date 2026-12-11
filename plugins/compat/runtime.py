@@ -371,6 +371,10 @@ class PluginRuntime:
         self._selected_account = set_default_account(account)
         return self._selected_account
 
+    def set_account_context(self, account, context):
+        from client_utils import set_account_context
+        return set_account_context(account, context)
+
     def dispatch_notification(self, name, account=None, args=(), global_center=False):
         from android_telegram import NotificationCenter
         return NotificationCenter.dispatch(name, account, args, global_center)
@@ -947,6 +951,7 @@ class PluginRuntime:
                 errors.append((plugin_id, error))
         from client_utils import shutdown_queues
         shutdown_queues()
-        from client_utils import set_default_account
+        from client_utils import _account_contexts, set_default_account
+        _account_contexts.clear()
         set_default_account(None)
         return errors

@@ -15,6 +15,8 @@ def dispatch(runtime, request, registry=None):
     operation = request["op"]
     if operation == "set_selected_account":
         return runtime.set_selected_account(request.get("account"))
+    if operation == "set_account_context":
+        return runtime.set_account_context(request["account"], request["context"])
     if operation == "notification_event":
         return runtime.dispatch_notification(request["name"],
             request.get("account"), request.get("args", []),

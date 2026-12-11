@@ -1,6 +1,7 @@
 #include "ayu/plugins/plugin_service.h"
 
 #include "ayu/plugins/plugin_manager.h"
+#include "core/application.h"
 #include "data/data_channel.h"
 #include "data/data_peer_id.h"
 #include "data/data_chat.h"
@@ -9,6 +10,8 @@
 #include "dialogs/dialogs_row.h"
 #include "history/history.h"
 #include "main/main_session.h"
+#include "main/main_account.h"
+#include "main/main_domain.h"
 #include "storage/storage_media_prepare.h"
 #include "ui/chat/attach/attach_prepare.h"
 
@@ -191,6 +194,11 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 		{"bot", self->isBot()},
 		{"access_hash", QString::number(self->accessHash())},
 	});
+	return result;
+}
+
+QJsonObject BuildAccountContext(Main::Session &session) {
+	auto result = BuildPeerContext(session, nullptr);
 	auto contacts = QJsonArray();
 	auto contactUsers = QJsonArray();
 	for (const auto &row : session.data().contactsList()->all()) {
@@ -218,35 +226,78 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 	return result;
 }
 
+void UpdateAccountContext(Main::Session &session) {
+	auto accountIndex = -1;
+	for (const auto &entry : session.account().domain().accounts()) {
+		if (entry.account.get() == &session.account()) {
+			accountIndex = entry.index;
+			break;
+		}
+	}
+	if (accountIndex < 0) return;
+	const auto manager = Instance();
+	if (!manager->active()) return;
+	if (!manager->accountContextChanged(accountIndex,
+		BuildAccountContext(session), [](QJsonObject response) {
+			if (!response.value(QStringLiteral("ok")).toBool()) {
+				qWarning() << "Could not update plugin account context:"
+					<< response.value(QStringLiteral("error")).toString();
+			}
+		})) {
+		qWarning() << "Could not queue plugin account context" << accountIndex;
+	}
+}
+
+void ClearAccountContext(int account) {
+	if (account < 0) return;
+	const auto manager = Instance();
+	if (!manager->active()) return;
+	if (!manager->accountContextChanged(account, {}, [](QJsonObject response) {
+			if (!response.value(QStringLiteral("ok")).toBool()) {
+				qWarning() << "Could not clear plugin account context:"
+					<< response.value(QStringLiteral("error")).toString();
+			}
+		})) {
+		qWarning() << "Could not queue plugin account context clear" << account;
+	}
+}
+
 bool EnsureStarted(const QString &workingDirectory, bool *started) {
 	if (started) *started = false;
 	TrackApplicationLifecycle();
 	const auto manager = Instance();
-	if (manager->active()) return true;
-	const auto python = Python311();
-	const auto script = QCoreApplication::applicationDirPath()
-		+ QStringLiteral("/modules/plugins/compat/worker.py");
-	if (python.isEmpty() || !manager->start(python, script, RegistryPath(workingDirectory))) {
-		return false;
-	}
-	if (started) *started = true;
-	if (SelectedAccount() >= 0
-		&& !manager->setSelectedAccount(SelectedAccount(), [](QJsonObject response) {
-			if (!response.value(QStringLiteral("ok")).toBool()) {
-				qWarning() << "Could not set plugin account:"
-					<< response.value(QStringLiteral("error")).toString();
+	if (!manager->active()) {
+		const auto python = Python311();
+		const auto script = QCoreApplication::applicationDirPath()
+			+ QStringLiteral("/modules/plugins/compat/worker.py");
+		if (python.isEmpty() || !manager->start(python, script,
+				RegistryPath(workingDirectory))) {
+			return false;
+		}
+		if (started) *started = true;
+		if (SelectedAccount() >= 0
+			&& !manager->setSelectedAccount(SelectedAccount(), [](QJsonObject response) {
+				if (!response.value(QStringLiteral("ok")).toBool()) {
+					qWarning() << "Could not set plugin account:"
+						<< response.value(QStringLiteral("error")).toString();
+				}
+			})) {
+			qWarning() << "Could not queue selected plugin account";
+		}
+		for (auto i = ConnectionStates().cbegin(); i != ConnectionStates().cend(); ++i) {
+			if (!manager->connectionStateChanged(i.key(), i.value(), [](QJsonObject response) {
+				if (!response.value(QStringLiteral("ok")).toBool()) {
+					qWarning() << "Could not restore plugin connection state:"
+						<< response.value(QStringLiteral("error")).toString();
+				}
+			})) {
+				qWarning() << "Could not queue plugin connection state" << i.key();
 			}
-		})) {
-		qWarning() << "Could not queue selected plugin account";
+		}
 	}
-	for (auto i = ConnectionStates().cbegin(); i != ConnectionStates().cend(); ++i) {
-		if (!manager->connectionStateChanged(i.key(), i.value(), [](QJsonObject response) {
-			if (!response.value(QStringLiteral("ok")).toBool()) {
-				qWarning() << "Could not restore plugin connection state:"
-					<< response.value(QStringLiteral("error")).toString();
-			}
-		})) {
-			qWarning() << "Could not queue plugin connection state" << i.key();
+	for (const auto &entry : Core::App().domain().accounts()) {
+		if (entry.account->sessionExists()) {
+			UpdateAccountContext(entry.account->session());
 		}
 	}
 	return true;

@@ -23,6 +23,7 @@ PLUGINS_QUEUE = "pluginsQueue"
 _account = ContextVar("ayugram_plugin_account", default=None)
 _peer_context = ContextVar("ayugram_plugin_peer_context", default=None)
 _selected_account = None
+_account_contexts = {}
 _queues: dict[str, ThreadPoolExecutor] = {}
 _request_ids = count(1)
 _request_lock = Lock()
@@ -96,6 +97,19 @@ def peer_scope(context, account=None):
 
 def get_peer_context():
 	return _peer_context.get() or {}
+
+
+def set_account_context(account, context):
+	_validate_account(account)
+	if not isinstance(context, dict):
+		raise TypeError("Telegram account context must be a dictionary")
+	_account_contexts[account] = dict(context)
+	return True
+
+
+def get_account_context(account):
+	_validate_account(account)
+	return _account_contexts.get(account, {})
 
 
 def get_queue_by_name(queue_name):

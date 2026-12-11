@@ -587,6 +587,38 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime._plugins["contacts_controller_snapshot"][0]
             .get_setting("result"), (5, True, False, 94, "Contact", True))
 
+    def test_contacts_controller_uses_cached_account_snapshot_during_load(self):
+        self.runtime.set_selected_account(5)
+        self.runtime.set_account_context(5, {
+            "self_user_id": 500.0,
+            "self_user": {"id": 500, "username": "my_account"},
+            "contacts_loaded": True,
+            "contacts": [{"user_id": 94, "mutual": True}],
+            "contact_users": [{"id": 94, "first_name": "Contact",
+                "last_name": "User", "username": "contact", "bot": False,
+                "access_hash": "123"}],
+        })
+        path = self.plugin("contacts_controller_on_load", '''
+from base_plugin import BasePlugin
+from client_utils import get_contacts_controller, get_messages_controller, get_user_config
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        controller = get_contacts_controller()
+        contact = controller.contacts.get(0)
+        self.set_setting("snapshot", (
+            controller.contactsLoaded,
+            controller.contactsDict.get(contact.user_id).user_id,
+            get_messages_controller().getUser(contact.user_id).first_name,
+            get_user_config().getClientUserId(),
+            get_user_config().getCurrentUser().username,
+            get_contacts_controller(6).contacts.size(),
+        ))
+''')
+        self.runtime.load(path)
+        self.assertEqual(self.runtime._plugins["contacts_controller_on_load"][0]
+            .get_setting("snapshot"), (True, 94, "Contact", 500,
+                "my_account", 0))
+
     def test_send_request_can_target_explicit_account_and_scopes_callback(self):
         from desktop_effects import collect_effects
         from worker import dispatch

@@ -5,7 +5,8 @@ from __future__ import annotations
 import os
 from types import SimpleNamespace
 
-from client_utils import get_hook_account, get_peer_context, get_selected_account
+from client_utils import (get_account_context, get_hook_account,
+	get_peer_context, get_selected_account)
 
 _java_class_names = {}
 
@@ -17,6 +18,7 @@ def _validate_account(account, adapter):
 
 
 def _peer_context_for_account(account):
+	base = get_account_context(account)
 	context = get_peer_context()
 	context_account = context.get("_ayu_account")
 	if context_account is None:
@@ -26,7 +28,7 @@ def _peer_context_for_account(account):
 			context_account = get_selected_account()
 		except RuntimeError:
 			return {}
-	return context if context_account == account else {}
+	return {**base, **context} if context_account == account else base
 
 # Generated from exteraGram NotificationCenter.java at b4d852f.
 _NOTIFICATION_NAMES = (
