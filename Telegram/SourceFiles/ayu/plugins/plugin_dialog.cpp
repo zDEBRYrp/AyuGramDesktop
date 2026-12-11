@@ -15,6 +15,7 @@
 #include <QtCore/QSet>
 #include <QtCore/QSignalBlocker>
 #include <QtCore/QUrl>
+#include <QtCore/QStringList>
 #include <QtCore/QUuid>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkReply>
@@ -372,6 +373,10 @@ private:
 				for (const auto &warning : inspection.value(QStringLiteral("warnings")).toArray()) {
 					warnings.push_back(warning.toString());
 				}
+				for (const auto &warning : inspection.value(
+						QStringLiteral("compatibility_warnings")).toArray()) {
+					warnings.push_back(warning.toString());
+				}
 				if (warnings.isEmpty()) {
 					review += QStringLiteral("\n\nПроверка метаданных не нашла предупреждений. Это не является аудитом безопасности кода.");
 				} else {
@@ -483,10 +488,21 @@ public:
 				const auto metadata = entry.value(QStringLiteral("metadata")).toObject();
 				const auto name = metadata.value(QStringLiteral("name")).toString(it.key());
 				const auto enabled = entry.value(QStringLiteral("enabled")).toBool();
-				auto item = new QListWidgetItem(name + (enabled
-					? QStringLiteral(" — включён") : QStringLiteral(" — выключен")), guard->_list);
+				const auto compatibilityWarnings = entry.value(
+					QStringLiteral("compatibility_warnings")).toArray();
+				auto label = name + (enabled
+					? QStringLiteral(" — включён") : QStringLiteral(" — выключен"));
+				if (!compatibilityWarnings.isEmpty()) {
+					label += QStringLiteral(" — API требует проверки: %1")
+						.arg(compatibilityWarnings.size());
+				}
+				auto item = new QListWidgetItem(label, guard->_list);
 				item->setData(Qt::UserRole, it.key());
-				item->setToolTip(entry.value(QStringLiteral("path")).toString());
+				auto tooltip = entry.value(QStringLiteral("path")).toString();
+				for (const auto &warning : compatibilityWarnings) {
+					tooltip += QStringLiteral("\n• ") + warning.toString();
+				}
+				item->setToolTip(tooltip);
 			}
 		})) {
 			showError(QStringLiteral("Процесс плагинов не запущен."));
@@ -510,7 +526,19 @@ private:
 		if (path.isEmpty()) return;
 		auto guard = QPointer<Dialog>(this);
 		if (!_manager->registerPlugin(path, [guard](QJsonObject response) {
-			if (guard && guard->check(response)) guard->refresh();
+			if (!guard || !guard->check(response)) return;
+			const auto inspection = response.value(QStringLiteral("result")).toObject()
+				.value(QStringLiteral("inspection")).toObject();
+			const auto warnings = inspection.value(
+				QStringLiteral("compatibility_warnings")).toArray();
+			if (!warnings.isEmpty()) {
+				auto lines = QStringList();
+				for (const auto &warning : warnings) lines.push_back(warning.toString());
+				QMessageBox::warning(guard, QStringLiteral("Ограничения совместимости"),
+					QStringLiteral("Статический анализ нашёл Android API, для которых нет host bridge:\n• ")
+						+ lines.join(QStringLiteral("\n• ")));
+			}
+			guard->refresh();
 		})) showError(QStringLiteral("Процесс плагинов не запущен."));
 	}
 

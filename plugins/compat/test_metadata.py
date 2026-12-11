@@ -31,6 +31,19 @@ class MetadataTests(unittest.TestCase):
             self.assertEqual(result.metadata["app_version"], ">=12.0")
             self.assertEqual(result.imports, ["android.widget", "base_plugin"])
             self.assertEqual(result.warnings, [])
+            self.assertEqual(len(result.compatibility_warnings), 1)
+            self.assertIn("android.widget", result.compatibility_warnings[0])
+
+    def test_android_class_lookups_are_reported_as_unsupported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "android_api.plugin"
+            path.write_text(
+                'from hook_utils import find_class\n'
+                'MentionsAdapter = find_class("org.telegram.ui.Adapters.MentionsAdapter")\n',
+                encoding="utf-8")
+            result = inspect_source(path)
+            self.assertEqual(len(result.compatibility_warnings), 1)
+            self.assertIn("MentionsAdapter", result.compatibility_warnings[0])
 
     def test_dynamic_metadata_is_not_executed(self):
         with tempfile.TemporaryDirectory() as directory:

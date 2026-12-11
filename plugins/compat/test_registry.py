@@ -67,6 +67,34 @@ class Hello(BasePlugin):
         with self.assertRaises(ValueError):
             self.registry.register(other)
 
+    def test_known_android_import_warnings_are_saved_for_plugin_manager(self):
+        path = self.root / "android.plugin"
+        path.write_text('''
+from android.widget import TextView
+__id__ = "android"
+__name__ = "Android API Example"
+''', encoding="utf-8")
+        registration = self.registry.register(path)
+        warnings = registration["inspection"]["compatibility_warnings"]
+        self.assertTrue(any("android.widget" in warning for warning in warnings))
+        stored = PluginRegistry(self.state).entries["android"]
+        self.assertEqual(stored["compatibility_warnings"], warnings)
+
+    def test_existing_registry_entries_receive_compatibility_warnings(self):
+        path = self.root / "existing.plugin"
+        path.write_text('''
+from android.widget import TextView
+__id__ = "existing"
+__name__ = "Existing"
+''', encoding="utf-8")
+        self.registry.register(path)
+        self.registry.entries["existing"].pop("compatibility_warnings")
+        self.registry.save()
+        migrated = PluginRegistry(self.state)
+        migrated.refresh_compatibility_warnings()
+        self.assertIn("android.widget", migrated.entries["existing"]
+            ["compatibility_warnings"][0])
+
     def test_running_plugin_cannot_be_reregistered(self):
         self.registry.register(self.path)
         self.registry.enable("hello", self.runtime)

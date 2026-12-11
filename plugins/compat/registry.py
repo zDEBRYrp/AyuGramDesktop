@@ -32,6 +32,24 @@ class PluginRegistry:
             if os.path.exists(name):
                 os.unlink(name)
 
+    def refresh_compatibility_warnings(self):
+        changed = False
+        for plugin_id, entry in self.entries.items():
+            if "compatibility_warnings" in entry:
+                continue
+            try:
+                inspection = inspect_source(Path(entry["path"]))
+                if inspection.sha256 != entry.get("sha256"):
+                    warnings = ["File changed since registration; compatibility scan skipped."]
+                else:
+                    warnings = inspection.compatibility_warnings
+            except (OSError, ValueError, UnicodeError, SyntaxError) as error:
+                warnings = [f"Static compatibility scan failed: {error}"]
+            entry["compatibility_warnings"] = warnings
+            changed = True
+        if changed:
+            self.save()
+
     def register(self, path):
         path = Path(path).resolve(strict=True)
         inspection = inspect_source(path)
@@ -47,6 +65,7 @@ class PluginRegistry:
             "enabled": False if changed else previous.get("enabled", False),
             "settings": {} if not previous else previous.get("settings", {}),
             "metadata": inspection.metadata,
+            "compatibility_warnings": inspection.compatibility_warnings,
         }
         self.save()
         return {"inspection": inspection.as_dict(), "changed": changed}

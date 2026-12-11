@@ -11,7 +11,7 @@ import importlib.util
 import marshal
 import tokenize
 import types
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 from zipfile import BadZipFile, ZipFile
@@ -26,6 +26,18 @@ FIELDS = frozenset({
 # exteraGram's public plugin format uses dunder metadata names. Keep aliases for
 # early desktop plugins that used undelimited names.
 ALIASES = {f"__{name}__": name for name in FIELDS}
+UNSUPPORTED_IMPORTS = {
+	"android.app": "Android Activity and Fragment APIs have no Desktop host.",
+	"android.content": "Android Context and Intent APIs have no Desktop host.",
+	"android.os": "Android OS services are unavailable in the Desktop runtime.",
+	"android.view": "Android View APIs cannot be hosted by Qt.",
+	"android.widget": "Android widgets cannot be hosted by Qt.",
+	"androidx": "AndroidX APIs are unavailable in the Desktop runtime.",
+	"com.exteragram": "ExteraGram app-specific Java APIs are not bridged.",
+	"dalvik.system": "The Android Dalvik runtime is unavailable on Desktop.",
+	"de.robv.android.xposed": "Native Android Xposed hooks are unavailable on Desktop.",
+	"org.telegram.ui.Adapters": "Android Telegram UI adapters are not bridged.",
+}
 
 
 @dataclass(frozen=True)
@@ -36,6 +48,7 @@ class Inspection:
     imports: list[str]
     warnings: list[str]
     main_file: str | None = None
+    compatibility_warnings: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -80,6 +93,17 @@ def inspect_source(path: Path) -> Inspection:
             imports.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module:
             imports.add(node.module)
+    references = set(imports)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        function = node.func
+        function_name = function.id if isinstance(function, ast.Name) else getattr(function, "attr", None)
+        if function_name not in {"find_class", "java_class", "jclass"}:
+            continue
+        value = node.args[0]
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            references.add(value.value)
     if "min_version" in metadata and "app_version" not in metadata:
         metadata["app_version"] = ">=" + str(metadata["min_version"])
     if not metadata.get("id"):
@@ -89,7 +113,18 @@ def inspect_source(path: Path) -> Inspection:
     return Inspection(
         path=str(path), sha256=hashlib.sha256(raw).hexdigest(),
         metadata=metadata, imports=sorted(imports), warnings=warnings,
+        compatibility_warnings=_compatibility_warnings(references),
     )
+
+
+def _compatibility_warnings(references: set[str]) -> list[str]:
+	warnings = set()
+	for reference in references:
+		for prefix, reason in UNSUPPORTED_IMPORTS.items():
+			if reference == prefix or reference.startswith(prefix + "."):
+				warnings.add(f"{reference}: {reason}")
+				break
+	return sorted(warnings)
 
 
 def _safe_member(name: str) -> str:
@@ -278,4 +313,5 @@ def inspect_elyx(path: Path) -> Inspection:
 	return Inspection(
 		path=str(path), sha256=sha256, metadata=canonical,
 		imports=sorted(imports), warnings=warnings, main_file=main_file,
+		compatibility_warnings=_compatibility_warnings(imports),
 	)

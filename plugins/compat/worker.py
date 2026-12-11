@@ -37,6 +37,7 @@ def dispatch(runtime, request, registry=None):
             registry.disable(request["id"], runtime)
             return None
         if operation == "list":
+            registry.refresh_compatibility_warnings()
             return registry.entries
         if operation == "restore":
             return registry.restore(runtime)
