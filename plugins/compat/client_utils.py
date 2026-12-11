@@ -280,6 +280,8 @@ def send_request(request, callback, *, account=None):
 				or not -9223372036854775808 <= hash_value <= 9223372036854775807):
 			raise ValueError("contacts.getContactIDs hash must be a signed 64-bit integer")
 		params = {"hash": str(hash_value)}
+	elif request.method == "contacts.getStatuses":
+		params = {}
 	elif request.method == "users.getFullUser":
 		user = getattr(request, "id", None)
 		kind = getattr(user, "kind", None)

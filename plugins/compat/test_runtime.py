@@ -1043,6 +1043,46 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime._plugins["contact_ids_request"][0]
             .get_setting("result"), (3, 11, 42, 73, None))
 
+    def test_contacts_get_statuses_round_trip_preserves_user_statuses(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("contact_statuses_request", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        send_request(TLRPC.TL_contacts_getStatuses(), self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", (response.size(),
+            response[0].user_id, response[0].status.__tl_type__,
+            response[0].status.expires, response[1].user_id,
+            response[1].status.__tl_type__, response[1].status.was_online,
+            getattr(error, "text", None)))
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "trigger")
+        self.assertEqual({key: value for key, value in effects[0].items()
+            if key != "request_id"}, {"type": "rpc_request", "account": 5,
+            "method": "contacts.getStatuses", "params": {}})
+        dump = '''[ vector<0x00000000> (2)
+  { contactStatus user_id: 7 [LONG],
+    status: { userStatusOnline expires: 123 [INT] }
+  },
+  { contactStatus user_id: 9 [LONG],
+    status: { userStatusOffline was_online: 50 [INT] }
+  }
+]'''
+        dispatch(self.runtime, {"op": "request_result",
+            "request_id": effects[0]["request_id"],
+            "response": {"__tl_dump__": dump}})
+        self.assertEqual(self.runtime._plugins["contact_statuses_request"][0]
+            .get_setting("result"), (2, 7, "userStatusOnline", 123,
+                9, "userStatusOffline", 50, None))
+
     def test_messages_get_peer_dialogs_round_trip_for_all_input_dialog_peers(self):
         from desktop_effects import collect_effects
         from worker import dispatch

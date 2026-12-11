@@ -1117,6 +1117,10 @@ class _GetContactIDs(TLRequest):
 		self.hash = 0
 
 
+class _GetContactStatuses(TLRequest):
+	method = "contacts.getStatuses"
+
+
 class _ReadMessageContents(TLRequest):
 	method = "messages.readMessageContents"
 
@@ -2132,6 +2136,7 @@ def install_modules():
 		TL_contacts_getBlocked=_GetBlocked,
 		TL_messages_getDialogFilters=_GetDialogFilters,
 		TL_contacts_getContactIDs=_GetContactIDs,
+		TL_contacts_getStatuses=_GetContactStatuses,
 		TL_messages_getHistory=_GetHistory,
 		TL_messages_search=_SearchMessages,
 		TL_messages_getReplies=_GetReplies,
