@@ -256,8 +256,8 @@ class Plugin(BasePlugin):
         self.assertEqual(NotificationCenter.messagesDidLoad, 15)
         self.assertEqual(NotificationCenter.userInfoDidLoad, 68)
         self.assertEqual(NotificationCenter.didUpdateConnectionState, 137)
-        self.assertEqual(NotificationCenter.activeAccountChanged, 254)
-        self.assertEqual(NotificationCenter.pushMessagesUpdated, 255)
+        self.assertEqual(NotificationCenter.activeAccountChanged, 253)
+        self.assertEqual(NotificationCenter.pushMessagesUpdated, 254)
         self.assertIs(NotificationCenter.getGlobalInstance(),
             NotificationCenter.getGlobalInstance())
         self.assertEqual(NotificationCenter.getGlobalInstance().account, -1)

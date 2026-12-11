@@ -224,7 +224,7 @@ class Plugin(BasePlugin):
         self.assertEqual(delivered, 1)
         plugin = self.runtime._plugins["active_account_notification"][0]
         self.assertEqual(plugin.get_setting("event"), [
-            254, -1, [], 2])
+            253, -1, [], 2])
 
     def test_upstream_sdk_import_surface_and_account_queue(self):
         path = self.plugin("portable_sdk", '''

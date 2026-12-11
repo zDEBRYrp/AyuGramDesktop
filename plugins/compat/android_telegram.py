@@ -27,8 +27,8 @@ class NotificationCenter:
 	messagesDidLoaded = messagesDidLoad
 	userInfoDidLoad = 68
 	didUpdateConnectionState = 137
-	activeAccountChanged = 254
-	pushMessagesUpdated = 255
+	activeAccountChanged = 253
+	pushMessagesUpdated = 254
 	_notification_ids = {
 		"didReceiveNewMessages": didReceiveNewMessages,
 		"updateInterfaces": updateInterfaces,
