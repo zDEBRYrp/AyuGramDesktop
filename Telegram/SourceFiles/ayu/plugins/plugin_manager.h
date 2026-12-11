@@ -32,6 +32,7 @@ public:
 		const QString &text, Callback callback);
 	bool prepareMediaPaths(int account, const QStringList &paths,
 		const QString &method, Callback callback);
+	bool openBrowserUrl(const QString &url, Callback callback);
 	bool menuItems(const QString &menuType, Callback callback,
 		QJsonObject context = {});
 	bool invokeMenuItem(const QString &pluginId, const QString &itemId,

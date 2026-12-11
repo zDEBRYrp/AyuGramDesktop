@@ -149,6 +149,11 @@ bool Manager::prepareMediaPaths(int account, const QStringList &paths,
 		{"paths", jsonPaths}, {"method", method}}, std::move(callback), 15000);
 }
 
+bool Manager::openBrowserUrl(const QString &url, Callback callback) {
+	return _worker.request({{"op", "open_browser_url"}, {"url", url}},
+		std::move(callback), 15000);
+}
+
 bool Manager::menuItems(const QString &menuType, Callback callback,
 		QJsonObject context) {
 	auto request = QJsonObject{{"op", "menu_items"}};

@@ -134,6 +134,37 @@ class Plugin(BasePlugin):
         with self.assertRaisesRegex(TypeError, "string paths"):
             self.runtime.prepare_media_paths(["photo.jpg"], account=0)
 
+    def test_browser_url_hook_modifies_and_can_cancel_opening(self):
+        self.runtime
+        self._plugin('''
+from base_plugin import BasePlugin, MethodHook
+from hook_utils import find_class
+class RewriteUrl(MethodHook):
+    def before_hooked_method(self, param):
+        param.args[0] = param.args[0].replace("utm_source=", "source=")
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        browser = find_class("org.telegram.messenger.browser.Browser")
+        self.hook_all_methods(browser, "openUrl", RewriteUrl())
+''')
+        self.assertEqual(self.runtime.open_browser_url(
+            "https://example.test/?utm_source=app"),
+            {"cancelled": False, "url": "https://example.test/?source=app"})
+        self.runtime.unload("xposed_test")
+        self._plugin('''
+from base_plugin import BasePlugin, MethodHook
+from hook_utils import find_class
+class CancelUrl(MethodHook):
+    def before_hooked_method(self, param): param.setResult(None)
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.hook_all_methods(
+            find_class("org.telegram.messenger.browser.Browser"),
+            "openUrl", CancelUrl())
+''')
+        self.assertEqual(self.runtime.open_browser_url("https://example.test/"),
+            {"cancelled": True, "url": "https://example.test/"})
+
     def test_replacement_and_manual_unhook(self):
         from org.telegram.messenger import ChatObject
 

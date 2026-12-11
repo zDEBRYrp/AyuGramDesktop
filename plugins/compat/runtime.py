@@ -833,6 +833,20 @@ class PluginRuntime:
             raise TypeError("Media hooks must leave a list of string paths")
         return {"paths": result}
 
+    def open_browser_url(self, url):
+        if not isinstance(url, str):
+            raise TypeError("Browser URL must be a string")
+        from client_utils import account_scope
+        from hook_utils import find_class
+
+        browser = find_class("org.telegram.messenger.browser.Browser")
+        if browser is None:
+            raise RuntimeError("Browser compatibility shim is unavailable")
+        with account_scope(None):
+            result = browser.openUrl(url)
+        return {"cancelled": result is None,
+            "url": result if isinstance(result, str) else url}
+
     def dispatch_event_hook(self, kind, event_name, account, payload, error=None):
         """Deliver a named SDK hook from a desktop event bridge.
 

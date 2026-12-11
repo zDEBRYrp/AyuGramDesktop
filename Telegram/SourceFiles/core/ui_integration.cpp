@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "core/ui_integration.h"
 
+#include "ayu/plugins/plugin_manager.h"
 #include "ayu/plugins/plugin_service.h"
 
 #include "api/api_feed_events.h"
@@ -476,7 +477,8 @@ bool UiIntegration::handleUrlClick(
 bool UiIntegration::handleUrlClickInternal(
 		const QString &original,
 		const QVariant &context,
-		bool skipPluginIntents) {
+		bool skipPluginIntents,
+		bool skipBrowserHooks) {
 	// Only our own token may be added below, never one that came with it,
 	// unless the url itself was given to us by the server for this login.
 	const auto url = context.value<ClickHandlerContext>().keepWebAuthTokens
@@ -501,6 +503,32 @@ bool UiIntegration::handleUrlClickInternal(
 				handleUrlClickInternal(original, context, true);
 			}
 		})) {
+			return true;
+		}
+	}
+	if (!skipBrowserHooks
+		&& !Core::App().passcodeLocked()
+		&& (scheme.compare(u"http"_q, Qt::CaseInsensitive) == 0
+			|| scheme.compare(u"https"_q, Qt::CaseInsensitive) == 0)
+		&& Ayu::Plugins::HasEnabledPlugins(cWorkingDir())) {
+		const auto manager = Ayu::Plugins::Instance();
+		if (manager->active() && manager->openBrowserUrl(url,
+				crl::guard(this, [=](QJsonObject response) {
+			if (!response.value(QStringLiteral("ok")).toBool()) {
+				handleUrlClickInternal(url, context, true, true);
+				return;
+			}
+			const auto result = response.value(QStringLiteral("result")).toObject();
+			if (result.value(QStringLiteral("cancelled")).toBool()) {
+				return;
+			}
+			const auto opened = result.value(QStringLiteral("url"));
+			if (!opened.isString()) {
+				handleUrlClickInternal(url, context, true, true);
+			} else if (!opened.toString().isEmpty()) {
+				handleUrlClickInternal(opened.toString(), context, true, true);
+			}
+		}))) {
 			return true;
 		}
 	}

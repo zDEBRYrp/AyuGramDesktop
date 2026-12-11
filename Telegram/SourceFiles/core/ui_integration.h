@@ -105,7 +105,8 @@ private:
 	bool handleUrlClickInternal(
 		const QString &url,
 		const QVariant &context,
-		bool skipPluginIntents);
+		bool skipPluginIntents,
+		bool skipBrowserHooks = false);
 	int _touchCounter = 0;
 
 };

@@ -78,6 +78,40 @@ class MediaHook(BasePlugin):
             self.assertEqual(responses[2]["result"], {
                 "paths": ["photo.jpg.clean"]})
 
+    def test_browser_url_hook_round_trips_through_worker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "browser_hook.plugin"
+            path.write_text('''
+from base_plugin import BasePlugin, MethodHook
+from hook_utils import find_class
+__id__ = "browser_hook"
+__name__ = "Browser hook"
+class RewriteUrl(MethodHook):
+    def before_hooked_method(self, param):
+        param.args[0] = param.args[0].replace("utm_source=", "source=")
+class BrowserHook(BasePlugin):
+    def on_plugin_load(self):
+        self.hook_all_methods(
+            find_class("org.telegram.messenger.browser.Browser"),
+            "openUrl", RewriteUrl())
+''', encoding="utf-8")
+            requests = [
+                {"request_id": 1, "op": "set_selected_account", "account": 2},
+                {"request_id": 2, "op": "load", "path": str(path)},
+                {"request_id": 3, "op": "open_browser_url",
+                    "url": "https://example.test/?utm_source=app"},
+                {"request_id": 4, "op": "shutdown"},
+            ]
+            worker = Path(__file__).with_name("worker.py")
+            result = subprocess.run([sys.executable, str(worker)],
+                input="".join(json.dumps(item) + "\n" for item in requests),
+                text=True, capture_output=True, timeout=10, check=True)
+            responses = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertTrue(all(response["ok"] for response in responses), responses)
+            self.assertEqual(responses[2]["result"], {
+                "cancelled": False,
+                "url": "https://example.test/?source=app"})
+
     def test_connection_state_event_updates_sdk_shim_before_notification(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "connection_state.plugin"

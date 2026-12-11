@@ -1110,6 +1110,12 @@ class _SendMessagesHelper:
 		return path
 
 
+class _Browser:
+	@staticmethod
+	def openUrl(url, *args, **kwargs):
+		return url
+
+
 class _JavaIterator:
 	def __init__(self, values):
 		self._values = iter(values)
@@ -1789,10 +1795,13 @@ def install_modules():
 	org = package("org")
 	telegram = package("org.telegram")
 	messenger = package("org.telegram.messenger")
+	browser = package("org.telegram.messenger.browser")
 	tgnet = package("org.telegram.tgnet")
 	ui = package("org.telegram.ui")
 	org.telegram = telegram
 	telegram.messenger = messenger
+	messenger.browser = browser
+	browser.Browser = _Browser
 	telegram.tgnet = tgnet
 	telegram.ui = ui
 	messenger.ChatObject = ChatObject

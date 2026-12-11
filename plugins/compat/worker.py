@@ -69,6 +69,8 @@ def dispatch(runtime, request, registry=None):
     if operation == "prepare_media_paths":
         return runtime.prepare_media_paths(request["paths"],
             request.get("method", "prepareSendingMedia"), request.get("account"))
+    if operation == "open_browser_url":
+        return runtime.open_browser_url(request["url"])
     if operation == "request_result":
         from client_utils import dispatch_request_result
         return dispatch_request_result(request["request_id"],
