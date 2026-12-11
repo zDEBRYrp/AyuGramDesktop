@@ -190,6 +190,9 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 				{"can_manage_tags", (rights & ChatAdminRight::ManageRanks) != 0},
 				{"can_manage_linked_chats", (rights & ChatAdminRight::ManageLinkedPeers) != 0},
 				{"should_send_anonymously", (rights & ChatAdminRight::Anonymous) != 0},
+				{"can_add_bots", !chat->isMigrated()},
+				{"can_manage_my_tag", chat->amCreator()
+					|| !bool(peer->amRestricted(ChatRestriction::EditRank))},
 			};
 			result.insert(QStringLiteral("chat"), chatContext);
 		} else if (const auto channel = peer->asChannel()) {
@@ -223,6 +226,11 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 				{"can_manage_tags", (rights & ChatAdminRight::ManageRanks) != 0},
 				{"can_manage_linked_chats", (rights & ChatAdminRight::ManageLinkedPeers) != 0},
 				{"should_send_anonymously", (rights & ChatAdminRight::Anonymous) != 0},
+				{"can_add_bots", channel->isMegagroup()
+					&& (channel->canPostMessages() || channel->canAddAdmins()
+						|| channel->amCreator())},
+				{"can_manage_my_tag", channel->amCreator()
+					|| !bool(peer->amRestricted(ChatRestriction::EditRank))},
 			});
 		}
 		if (result.contains(QStringLiteral("chat"))) {
