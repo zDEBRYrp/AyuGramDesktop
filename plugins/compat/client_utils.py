@@ -983,6 +983,19 @@ def get_messages_controller(account=None):
 	return MessagesController.getInstance(account)
 
 
+def get_media_data_controller(account=None):
+	if account is None:
+		account = get_hook_account()
+	if account is None:
+		try:
+			account = get_selected_account()
+		except RuntimeError:
+			account = 0
+	_validate_account(account)
+	from android_telegram import MediaDataController
+	return MediaDataController.getInstance(account)
+
+
 def get_contacts_controller(account=None):
 	if account is None:
 		account = get_hook_account()

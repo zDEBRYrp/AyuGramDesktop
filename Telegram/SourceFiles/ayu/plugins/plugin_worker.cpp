@@ -338,6 +338,15 @@ QWidget *BuildAlertView(
 			if (child) scroll->setWidget(child);
 		}
 		widget = scroll;
+	} else if (type == QStringLiteral("image_view")) {
+		auto image = new QLabel(QStringLiteral("□"));
+		image->setAlignment(Qt::AlignCenter);
+		image->setMinimumSize(48, 48);
+		const auto radius = spec.value(QStringLiteral("round_radius")).toInt();
+		if (radius > 0) {
+			image->setStyleSheet(QStringLiteral("border-radius: %1px;").arg(radius));
+		}
+		widget = image;
 	} else if (type == QStringLiteral("check_box")) {
 		auto checkbox = new QCheckBox(spec.value(QStringLiteral("text")).toString());
 		checkbox->setChecked(spec.value(QStringLiteral("checked")).toBool());

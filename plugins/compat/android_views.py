@@ -59,6 +59,24 @@ class View:
 	VISIBLE = 0
 	INVISIBLE = 4
 	GONE = 8
+	NO_ID = -1
+
+	class MeasureSpec:
+		UNSPECIFIED = 0
+		EXACTLY = 1 << 30
+		AT_MOST = 2 << 30
+
+		@staticmethod
+		def makeMeasureSpec(size, mode):
+			return (int(size) & 0x3FFFFFFF) | (int(mode) & 0xC0000000)
+
+		@staticmethod
+		def getSize(measure_spec):
+			return int(measure_spec) & 0x3FFFFFFF
+
+		@staticmethod
+		def getMode(measure_spec):
+			return int(measure_spec) & 0xC0000000
 
 	class OnClickListener:
 		def onClick(self, view):
@@ -87,6 +105,27 @@ class View:
 
 	def getVisibility(self):
 		return self.visibility
+
+	def getContext(self):
+		return self.context
+
+	def requestLayout(self):
+		return None
+
+	def onMeasure(self, width_measure_spec, height_measure_spec):
+		self.setMeasuredDimension(
+			self.MeasureSpec.getSize(width_measure_spec),
+			self.MeasureSpec.getSize(height_measure_spec))
+
+	def setMeasuredDimension(self, width, height):
+		self.measured_width = int(width)
+		self.measured_height = int(height)
+
+	def getMeasuredWidth(self):
+		return getattr(self, "measured_width", 0)
+
+	def getMeasuredHeight(self):
+		return getattr(self, "measured_height", 0)
 
 	def setEnabled(self, enabled):
 		if type(enabled) is not bool:
@@ -286,6 +325,29 @@ class ScrollView(FrameLayout):
 		if self.children:
 			raise ValueError("ScrollView can contain only one direct child")
 		super().addView(child, params)
+
+
+class BackupImageView(View):
+	_view_type = "image_view"
+
+	def __init__(self, context=None):
+		super().__init__(context)
+		self.round_radius = 0
+		self.image_token = None
+
+	def setRoundRadius(self, radius):
+		if isinstance(radius, bool) or not isinstance(radius, int):
+			raise TypeError("image round radius must be an integer")
+		self.round_radius = max(0, radius)
+		self._changed(round_radius=self.round_radius)
+
+	def setImageToken(self, *token):
+		self.image_token = tuple(token)
+		self._changed(image_token=list(token))
+
+	def _serialize_fields(self):
+		return {"round_radius": self.round_radius,
+			"image_token": list(self.image_token) if self.image_token else None}
 
 
 class TextView(View):

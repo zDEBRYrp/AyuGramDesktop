@@ -179,12 +179,15 @@ def describe(row: Any) -> dict:
             result["view"] = serialize()
         if row.factory is not None:
             result["custom_kind"] = "factory"
-            result["factory_clickable"] = bool(
-                getattr(row.factory, "is_clickable", False))
+            row_clickable = getattr(row.factory, "is_clickable", None)
+            if row_clickable is None:
+                row_clickable = callable(getattr(row.factory, "onClick", None))
+            result["factory_clickable"] = bool(row_clickable)
             result["factory_shadow"] = bool(
                 getattr(row.factory, "is_shadow", False))
             result["factory_has_on_click"] = callable(
-                getattr(row.factory, "on_click", None))
+                getattr(row.factory, "on_click", None)
+                or getattr(row.factory, "onClick", None))
         elif row.view is not None:
             result["custom_kind"] = "view"
         elif row.item is not None:

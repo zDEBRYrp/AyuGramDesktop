@@ -47,6 +47,24 @@ def _materialize_custom_rows(plugin, rows):
         build = getattr(row.factory, "_desktop_build", None)
         if callable(build):
             row.view, row.item = build(plugin, row)
+            continue
+        from extera_utils.classes import get_peer
+        if get_peer(row.factory) is None:
+            continue
+        from client_utils import get_selected_account
+        try:
+            account = get_selected_account()
+        except RuntimeError:
+            account = 0
+        from android_telegram import DesktopFragment
+        context = DesktopFragment.getInstance(account).getParentActivity()
+        item = row.factory.create(plugin, row, row.factory_args)
+        view = row.factory.createView(context, None, account, 0, None)
+        if not callable(getattr(view, "serialize", None)):
+            raise TypeError("CustomSetting.Factory.createView must return an Android View")
+        row.factory.bindView(view, item, False, None, None)
+        row.factory.attachedView(None, view, item)
+        row.view, row.item = view, item
     return rows
 
 
@@ -521,6 +539,8 @@ class PluginRuntime:
             with _plugin_scope(plugin):
                 plugin.on_plugin_load()
             self._plugins[plugin_id] = (plugin, module_name)
+            from android_telegram import _DesktopPluginsController
+            _DesktopPluginsController.getInstance().plugins[plugin_id] = plugin
             self._plugin_packages[plugin_id] = package_name
             self._plugin_local_modules[plugin_id] = self._local_modules_since(
                 modules_before_load, plugin_directory)
@@ -557,6 +577,8 @@ class PluginRuntime:
 
     def unload(self, plugin_id):
         plugin, module_name = self._plugins.pop(plugin_id)
+        from android_telegram import _DesktopPluginsController
+        _DesktopPluginsController.getInstance().plugins.pop(plugin_id, None)
         from client_utils import cancel_plugin_requests
         cancel_plugin_requests(plugin)
         from ui.alert import remove_plugin_dialogs
@@ -776,6 +798,9 @@ class PluginRuntime:
         if action in {"factory_click", "factory_long_click"}:
             callback_name = "on_click" if action == "factory_click" else "on_long_click"
             callback = getattr(row.factory, callback_name, None)
+            if not callable(callback):
+                java_callback_name = "onClick" if action == "factory_click" else "onLongClick"
+                callback = getattr(row.factory, java_callback_name, None)
             if not callable(callback):
                 return {"invoked": False}
             with _plugin_scope(plugin):

@@ -653,6 +653,15 @@ private:
 						}
 					}
 					widget = scroll;
+				} else if (type == QStringLiteral("image_view")) {
+					auto image = new QLabel(QStringLiteral("□"), content);
+					image->setAlignment(Qt::AlignCenter);
+					image->setMinimumSize(48, 48);
+					const auto radius = spec.value(QStringLiteral("round_radius")).toInt();
+					if (radius > 0) {
+						image->setStyleSheet(QStringLiteral("border-radius: %1px;").arg(radius));
+					}
+					widget = image;
 				} else if (type == QStringLiteral("check_box")) {
 					auto checkbox = new QCheckBox(
 						spec.value(QStringLiteral("text")).toString(), content);
@@ -865,12 +874,17 @@ private:
 								&& row.value(QStringLiteral("factory_clickable")).toBool()) {
 								auto button = new QPushButton(content);
 								button->setFlat(true);
+								button->setContextMenuPolicy(Qt::CustomContextMenu);
 								auto buttonLayout = new QVBoxLayout(button);
 								buttonLayout->setContentsMargins(0, 0, 0, 0);
 								buttonLayout->addWidget(customWidget);
 								connect(button, &QPushButton::clicked, button, [invokeCustomView, i] {
 									invokeCustomView(int(i), {}, QStringLiteral("factory_click"));
 								});
+								connect(button, &QWidget::customContextMenuRequested,
+									button, [invokeCustomView, i](const QPoint&) {
+										invokeCustomView(int(i), {}, QStringLiteral("factory_long_click"));
+									});
 								layout->addWidget(button);
 							} else {
 								layout->addWidget(customWidget);

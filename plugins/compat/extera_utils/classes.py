@@ -264,6 +264,18 @@ class _PeerRegistry:
 _peers = _PeerRegistry()
 
 
+def get_peer(java_instance):
+	"""Return the Python peer attached to a desktop Java-class proxy."""
+	return _peers.find(java_instance)
+
+
+def _retain_peer(java_instance, peer):
+	try:
+		java_instance._extera_peer_owner = peer
+	except (AttributeError, TypeError):
+		pass
+
+
 class Base:
 	"""Managed Python peer for a Python-backed desktop shim class."""
 
@@ -294,6 +306,7 @@ class Base:
 		instance = proxy_class.__new__(proxy_class)
 		self.__dict__["_extera_java_instance"] = instance
 		_peers.attach(instance, self)
+		_retain_peer(instance, self)
 		try:
 			java_class.__init__(instance, *constructor_args, **(kwargs or {}))
 		except BaseException:
@@ -366,6 +379,7 @@ class Base:
 		peer = cls.__new__(cls)
 		peer.__dict__["_extera_java_instance"] = instance
 		_peers.attach(instance, peer)
+		_retain_peer(instance, peer)
 		if init_args is not None:
 			initializer = cls.__init__
 			if initializer is not Base.__init__:
@@ -376,6 +390,10 @@ class Base:
 		instance = self.__dict__.pop("_extera_java_instance", None)
 		if instance is not None and instance is not self:
 			_peers.detach(instance)
+			try:
+				del instance._extera_peer_owner
+			except (AttributeError, TypeError):
+				pass
 		self.on_release()
 		return instance is not None
 

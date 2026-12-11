@@ -12,9 +12,9 @@ from types import SimpleNamespace
 
 from client_utils import (get_account_context, get_hook_account,
 	get_peer_context, get_selected_account)
-from android_views import (Button, CheckBox, ColorStateList, CompoundButton,
-	EditText, FrameLayout, Gravity, LinearLayout, ScrollView, TextView, Toast,
-	View, ViewGroup)
+from android_views import (BackupImageView, Button, CheckBox, ColorStateList,
+	CompoundButton, EditText, FrameLayout, Gravity, LinearLayout, ScrollView,
+	TextView, Toast, View, ViewGroup)
 
 _java_class_names = {}
 
@@ -2593,6 +2593,8 @@ class _DesktopLayoutHelper:
 
 
 class _DesktopUItem:
+	_factories = []
+
 	def __init__(self, kind, text=""):
 		self.kind = kind
 		self.text = str(text)
@@ -2603,6 +2605,94 @@ class _DesktopUItem:
 	@classmethod
 	def asShadow(cls, text):
 		return cls("shadow", text)
+
+	@classmethod
+	def ofFactory(cls, factory_class):
+		item = cls("factory")
+		item.factory_class = factory_class
+		return item
+
+	class UItemFactory:
+		@staticmethod
+		def setup(factory):
+			if factory not in _DesktopUItem._factories:
+				_DesktopUItem._factories.append(factory)
+			return factory
+
+
+class _DesktopCustomSettingFactory:
+	def create(self, plugin, setting, args):
+		return _DesktopUItem.ofFactory(type(self))
+
+	def createView(self, context, list_view, current_account,
+			class_guid, resources_provider):
+		return None
+
+	def bindView(self, view, item, divider, adapter, list_view):
+		return False
+
+	def onClick(self, plugin, item, view):
+		return None
+
+	def onLongClick(self, plugin, item, view):
+		return False
+
+	def attachedView(self, list_view, view, item):
+		return None
+
+	def isClickable(self):
+		return False
+
+	def isShadow(self):
+		return False
+
+
+class _DesktopMediaDataController:
+	_instances = {}
+
+	@classmethod
+	def getInstance(cls, account=0):
+		return cls._instances.setdefault(account, cls())
+
+	@staticmethod
+	def setPlaceholderImageByIndex(view, sticker_set_name, sticker_index, size):
+		setter = getattr(view, "setImageToken", None)
+		if callable(setter):
+			setter(sticker_set_name, sticker_index, size)
+
+	@staticmethod
+	def setPlaceholderImage(view, *_args):
+		return None
+
+
+MediaDataController = _DesktopMediaDataController
+
+
+class _DesktopJavaCollection(list):
+	def toArray(self):
+		return list(self)
+
+
+class _DesktopPluginMap(dict):
+	def values(self):
+		return _DesktopJavaCollection(super().values())
+
+
+class _DesktopPluginsController:
+	_instance = None
+
+	def __init__(self):
+		self.plugins = _DesktopPluginMap()
+
+	@classmethod
+	def getInstance(cls):
+		if cls._instance is None:
+			cls._instance = cls()
+		return cls._instance
+
+
+class _DesktopPlugin:
+	pass
 
 
 class AndroidUtilities:
@@ -3203,12 +3293,14 @@ def install_modules():
 	actionbar.Theme = _DesktopTheme()
 	components.LayoutHelper = _DesktopLayoutHelper
 	components.UItem = _DesktopUItem
+	components.BackupImageView = BackupImageView
 	messenger.ChatObject = ChatObject
 	messenger.UserObject = UserObject
 	messenger.DialogObject = DialogObject
 	messenger.ContactsController = ContactsController
 	messenger.UserConfig = UserConfig
 	messenger.AccountInstance = AccountInstance
+	messenger.MediaDataController = _DesktopMediaDataController
 	messenger.ApplicationLoader = ApplicationLoader
 	messenger.NotificationCenterDelegate = NotificationCenterDelegate
 	messenger.NotificationCenter = NotificationCenter
@@ -3408,11 +3500,16 @@ def install_modules():
 	exteragram_messenger = package("com.exteragram.messenger")
 	exteragram_plugins = package("com.exteragram.messenger.plugins")
 	exteragram_plugins_ui = package("com.exteragram.messenger.plugins.ui")
+	exteragram_models = package("com.exteragram.messenger.plugins.models")
 	com.exteragram = exteragram
 	exteragram.messenger = exteragram_messenger
 	exteragram_messenger.plugins = exteragram_plugins
 	exteragram_plugins.ui = exteragram_plugins_ui
-	exteragram_plugins.PluginsController = SimpleNamespace()
+	exteragram_plugins.models = exteragram_models
+	exteragram_plugins.Plugin = _DesktopPlugin
+	exteragram_plugins.PluginsController = _DesktopPluginsController
+	exteragram_models.CustomSetting = SimpleNamespace(
+	Factory=_DesktopCustomSettingFactory)
 	exteragram_plugins_ui.PluginSettingsActivity = SimpleNamespace()
 	return ("org", "org.telegram", "org.telegram.messenger", "org.telegram.tgnet",
 		"org.telegram.ui", "org.telegram.ui.ActionBar", "java", "java.lang",
@@ -3423,4 +3520,5 @@ def install_modules():
 		"android.content.res", "android.text", "android.text.method",
 		"android.net", "com", "com.exteragram", "com.exteragram.messenger",
 		"com.exteragram.messenger.plugins",
-		"com.exteragram.messenger.plugins.ui")
+		"com.exteragram.messenger.plugins.ui",
+		"com.exteragram.messenger.plugins.models")
