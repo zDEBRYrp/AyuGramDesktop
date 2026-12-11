@@ -13,7 +13,8 @@ class ClientUtilsTests(unittest.TestCase):
                 caption="file", account=2))
         self.assertEqual(effects, [{"type": "send_media", "media_type": "document",
             "account": 2, "peer": -42, "path": r"C:\\tmp\\file.bin",
-            "caption": "file", "entities": [], "notify": True}])
+            "caption": "file", "entities": [], "hasMediaSpoilers": False,
+            "notify": True}])
 
     def test_bound_client_sends_document_with_its_account(self):
         with collect_effects() as effects:
@@ -29,7 +30,8 @@ class ClientUtilsTests(unittest.TestCase):
             "account": None, "peer": 42, "path": "/tmp/photo.jpg",
             "caption": "hi", "entities": [{"type": "tag_set", "offset": 0,
                 "length": 2, "tags": [{"type": "bold"}]}],
-            "high_quality": True, "replyToMsg": 8, "notify": False}])
+            "high_quality": True, "hasMediaSpoilers": False,
+            "replyToMsg": 8, "notify": False}])
 
     def test_send_video_and_audio_choose_media_types(self):
         with collect_effects() as effects:
@@ -69,7 +71,28 @@ class ClientUtilsTests(unittest.TestCase):
     def test_send_message_rejects_media_and_unknown_desktop_params(self):
         with collect_effects():
             with self.assertRaises(NotImplementedError):
-                send_message({"peer": -42, "message": "hello", "photo": object()})
+                send_message({"peer": -42, "message": "hello", "unknown": object()})
+
+    def test_send_message_maps_local_photo_media_fields(self):
+        with collect_effects() as effects:
+            send_message({"peer": 42, "message": "<b>cap</b>",
+                "photo": True, "path": "/tmp/photo.jpg",
+                "sendingHighQuality": True, "hasMediaSpoilers": True,
+                "ttl": 10, "replyToMsg": 7}, parse_mode="HTML")
+        self.assertEqual(effects[0], {
+            "type": "send_media", "media_type": "photo", "account": None,
+            "peer": 42, "path": "/tmp/photo.jpg", "caption": "cap",
+            "entities": [{"type": "tag_set", "offset": 0, "length": 3,
+                "tags": [{"type": "bold"}]}], "high_quality": True,
+            "hasMediaSpoilers": True, "replyToMsg": 7, "notify": True,
+            "ttl": 10})
+
+    def test_send_message_rejects_media_objects_without_local_path(self):
+        with collect_effects():
+            with self.assertRaises(TypeError):
+                send_message({"peer": 42, "photo": object(), "caption": "x"})
+            with self.assertRaises(NotImplementedError):
+                send_message({"peer": 42, "message": "x", "replyMarkup": object()})
 
     def test_send_text_rejects_unsupported_or_invalid_arguments(self):
         with collect_effects():

@@ -313,6 +313,16 @@ void ApplySendMediaEffect(const QJsonObject &effect) {
 		if (!highQuality.isUndefined() && !highQuality.isBool()) return;
 		file.sendLargePhotos = highQuality.toBool();
 	}
+	const auto spoilers = effect.value(QStringLiteral("hasMediaSpoilers"));
+	if (!spoilers.isUndefined() && !spoilers.isBool()) return;
+	file.spoiler = spoilers.toBool();
+	const auto ttl = effect.value(QStringLiteral("ttl"));
+	if (!ttl.isUndefined() && !ttl.isNull()) {
+		const auto seconds = SafeJsonInteger(ttl);
+		if (!seconds || *seconds <= 0 || *seconds > INT_MAX
+			|| action.options.scheduled) return;
+		file.ttlSeconds = crl::time(*seconds);
+	}
 	file.caption.text = captionValue.toString();
 	const auto entitiesValue = effect.value(QStringLiteral("entities"));
 	if (!entitiesValue.isUndefined() && !entitiesValue.isArray()) return;

@@ -155,7 +155,8 @@ def send_message(params, parse_mode=None, *, account=None):
 		raise TypeError("params must be a dictionary")
 	allowed = {"peer", "message", "caption", "entities", "replyToMsg",
 		"replyToTopMsg", "notify", "scheduleDate", "scheduleRepeatPeriod",
-		"effect_id", "searchLinks"}
+		"effect_id", "searchLinks", "photo", "document", "path",
+		"sendingHighQuality", "hasMediaSpoilers", "ttl", "replyMarkup", "params"}
 	unsupported = set(params) - allowed
 	if unsupported:
 		option = sorted(unsupported)[0]
@@ -164,6 +165,47 @@ def send_message(params, parse_mode=None, *, account=None):
 	if (isinstance(peer, bool) or not isinstance(peer, int) or peer == 0
 		or abs(peer) > 9007199254740991):
 		raise TypeError("peer must be a non-zero integer dialog id")
+	if account is not None and (isinstance(account, bool) or not isinstance(account, int)
+		or account < 0 or account > 9007199254740991):
+		raise TypeError("account must be a non-negative integer")
+	photo = params.get("photo") is not None
+	document = params.get("document") is not None
+	path = params.get("path")
+	if params.get("searchLinks", True) is not True:
+		raise NotImplementedError("client_utils.send_message searchLinks=False is not supported yet")
+	if params.get("replyMarkup") is not None or params.get("params") is not None:
+		raise NotImplementedError("send_message replyMarkup and params are not supported yet")
+	if photo or document or path is not None:
+		if photo and document:
+			raise ValueError("send_message cannot send photo and document together")
+		caption = params.get("message") or params.get("caption", "")
+		if not isinstance(caption, str):
+			raise TypeError("message or caption must be a string")
+		if not isinstance(path, str) or not path:
+			raise TypeError("media send_message requires a local file path")
+		mediaType = "photo" if photo else "document"
+		if "entities" in params and not parse_mode:
+			entities = params["entities"]
+			if not isinstance(entities, list) or any(not isinstance(item, dict) for item in entities):
+				raise TypeError("entities must be a list of entity dictionaries")
+			from text_formatting import normalize_entities
+			entities = normalize_entities(entities)
+		else:
+			entities = None
+		return _send_file(mediaType, peer, path, caption=caption,
+			account=account, parse_mode=parse_mode, entities=entities,
+			high_quality=params.get("sendingHighQuality", False),
+			replyToMsg=params.get("replyToMsg"),
+			replyToTopMsg=params.get("replyToTopMsg"),
+			notify=params.get("notify", True),
+			scheduleDate=params.get("scheduleDate"),
+			scheduleRepeatPeriod=params.get("scheduleRepeatPeriod"),
+			effect_id=params.get("effect_id"),
+			hasMediaSpoilers=params.get("hasMediaSpoilers", False),
+			ttl=params.get("ttl"))
+	if params.get("ttl") is not None or params.get("hasMediaSpoilers", False) \
+		or params.get("sendingHighQuality", False):
+		raise ValueError("media-only send_message options require a media path")
 	text = params.get("message")
 	if not text:
 		text = params.get("caption", text)
@@ -171,9 +213,6 @@ def send_message(params, parse_mode=None, *, account=None):
 		raise TypeError("message or caption must be a string")
 	if not text:
 		raise ValueError("Message text must not be empty")
-	if account is not None and (isinstance(account, bool) or not isinstance(account, int)
-		or account < 0 or account > 9007199254740991):
-		raise TypeError("account must be a non-negative integer")
 	if parse_mode not in (None, "") and not isinstance(parse_mode, str):
 		raise TypeError("parse_mode must be a string or None")
 	if parse_mode:
@@ -213,7 +252,7 @@ def send_message(params, parse_mode=None, *, account=None):
 
 
 def _send_file(media_type, peer, path, *, caption="", account=None,
-		parse_mode=None, high_quality=False, **kwargs):
+		parse_mode=None, high_quality=False, entities=None, **kwargs):
 	if (isinstance(peer, bool) or not isinstance(peer, int) or peer == 0
 		or abs(peer) > 9007199254740991):
 		raise TypeError("peer must be a non-zero integer dialog id")
@@ -226,12 +265,14 @@ def _send_file(media_type, peer, path, *, caption="", account=None,
 		raise TypeError("account must be a non-negative integer")
 	if parse_mode not in (None, "") and not isinstance(parse_mode, str):
 		raise TypeError("parse_mode must be a string or None")
+	if type(high_quality) is not bool:
+		raise TypeError("high_quality must be a boolean")
 	if media_type != "photo" and high_quality:
 		raise TypeError("high_quality is only supported for photos")
 	if "parse_mode" in kwargs:
 		parse_mode = kwargs.pop("parse_mode")
 	allowed = {"replyToMsg", "replyToTopMsg", "notify", "scheduleDate",
-		"scheduleRepeatPeriod"}
+		"scheduleRepeatPeriod", "effect_id", "hasMediaSpoilers", "ttl"}
 	unsupported = set(kwargs) - allowed
 	if unsupported:
 		option = sorted(unsupported)[0]
@@ -244,10 +285,13 @@ def _send_file(media_type, peer, path, *, caption="", account=None,
 		formatted = parse_text(caption, parse_mode)
 		effect["caption"] = formatted["message"]
 		effect["entities"] = formatted["entities"]
+	elif entities is not None:
+		effect["entities"] = entities
 	if media_type == "photo":
-		if type(high_quality) is not bool:
-			raise TypeError("high_quality must be a boolean")
 		effect["high_quality"] = high_quality
+	if type(kwargs.get("hasMediaSpoilers", False)) is not bool:
+		raise TypeError("hasMediaSpoilers must be a boolean")
+	effect["hasMediaSpoilers"] = kwargs.get("hasMediaSpoilers", False)
 	for key in ("replyToMsg", "replyToTopMsg", "scheduleDate", "scheduleRepeatPeriod"):
 		value = kwargs.get(key)
 		if value is not None:
@@ -261,6 +305,19 @@ def _send_file(media_type, peer, path, *, caption="", account=None,
 		raise ValueError("replyToTopMsg requires a positive replyToMsg")
 	if "scheduleRepeatPeriod" in effect and not effect.get("scheduleDate"):
 		raise ValueError("scheduleRepeatPeriod requires a non-zero scheduleDate")
+	if "ttl" in kwargs and kwargs["ttl"] is not None:
+		ttl = kwargs["ttl"]
+		if isinstance(ttl, bool) or not isinstance(ttl, int) or ttl < 0 or ttl > 9007199254740991:
+			raise TypeError("ttl must be a non-negative integer")
+		if ttl and effect.get("scheduleDate"):
+			raise ValueError("ttl cannot be used with scheduled media")
+		if ttl:
+			effect["ttl"] = ttl
+	if "effect_id" in kwargs and kwargs["effect_id"] is not None:
+		value = kwargs["effect_id"]
+		if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > 9007199254740991:
+			raise TypeError("effect_id must be a non-negative integer")
+		effect["effect_id"] = value
 	if type(kwargs.get("notify", True)) is not bool:
 		raise TypeError("notify must be a boolean")
 	effect["notify"] = kwargs.get("notify", True)
