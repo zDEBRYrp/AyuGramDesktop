@@ -111,6 +111,8 @@ add_custom_command(TARGET Telegram POST_BUILD
         "${ayu_plugin_worker_dir}/dependencies.py"
         "${ayu_plugin_worker_dir}/client_utils.py"
         "${ayu_plugin_worker_dir}/tl_shims.py"
+        "${ayu_plugin_worker_dir}/desktop_effects.py"
+        "${ayu_plugin_worker_dir}/text_formatting.py"
         "${ayu_plugin_worker_dir}/log_utils.py"
         "${ayu_plugin_worker_dir}/registry.py"
         "${ayu_plugin_worker_dir}/runtime.py"
