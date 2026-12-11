@@ -41,7 +41,7 @@ Status below is tied to current source evidence, not metadata inspection alone.
 | Surface | Desktop status | Evidence / remaining work |
 | --- | --- | --- |
 | `.plugin` Python metadata and import inventory | Implemented | Static AST inspection; two public sample files parse successfully. |
-| Python 3.11 lifecycle, settings, outgoing text hook | Implemented in worker | `START`/`STOP` callbacks are tied to plugin restore and worker shutdown; Qt application foreground/background changes dispatch `RESUME`/`PAUSE`. Unit tests cover callback semantics and JSON worker transport; no real public plugin has been run end to end. |
+| Python 3.11 lifecycle, settings, outgoing text hook | Implemented in worker | `START`/`STOP` callbacks are tied to plugin restore and worker shutdown; Qt application foreground/background changes dispatch `RESUME`/`PAUSE`. Unit tests cover callback semantics and JSON worker transport. The unmodified public Chat Member Count source now passes plugin loading, hook cancellation, RPC request dispatch, callback delivery, and bulletin generation through the Python worker; native Qt UI and an authenticated Telegram session are still unverified. |
 | Elyx Python archive | Implemented for source and matching-runtime bytecode archives | Archive safety, Python 3.11 `.pyc` validation/loading, relative imports, lifecycle and hook tests pass. Java, DEX, native payloads, and encrypted archives remain unsupported. |
 | Request/update callback API | Partially connected | `send_request` performs full-chat and full-channel lookups through Desktop's MTP session and dispatches asynchronous results to `RequestCallback`. For those bridged methods, `pre_request_hook` can cancel or modify request fields and `post_request_hook` receives a modifiable response object. Incoming `TL_update...` and `TL_updates...` hooks are dispatched asynchronously from Desktop's update path. The generated TL dump is decoded into nested Python attribute objects and lists, with `__tl_type__` on constructors and the original text at `__tl_dump__`; these are structural data objects, not Android TLRPC classes. Update-hook MODIFY/CANCEL results do not alter Desktop's already-running update application. Other Telegram-originated MTP requests remain unconnected. |
 | Narrow Telegram Java object shims | Partially implemented | Import shims for `ChatObject`, `DialogObject`, `UserConfig`, `TLRPC.TL_channels_getFullChannel`, and `TLRPC.TL_messages_getFullChat` support the public Chat Member Count plugin's group-count path. They are Python data adapters, not general Java objects or class proxies. |
@@ -84,20 +84,22 @@ Status below is tied to current source evidence, not metadata inspection alone.
   `Bitmap`, `Matrix`, `ExifInterface`, `FileOutputStream`, and Telegram's
   `ApplicationLoader`, so its pure Python portions cannot yet be exercised
   through the unmodified plugin lifecycle.
-- `ogr42/telegram/chat_member_count.py` (version `1.1.0`, Git blob
-  `bb55fa7e57270fec502409909b14cdaeb7e16588`): loaded the unmodified public
-  source through `PluginRuntime` on Python 3.11. The runtime created all four
-  settings rows, cancelled `.members`, emitted `channels.getFullChannel`,
-  dispatched a simulated response with 17 members, and emitted the expected
-  desktop bulletin text. This validates the Python runtime/worker path only;
-  it does not exercise AyuGram's in-app UI, native MTP transport, or a live
-  Telegram account.
+- `ogr42/telegram/chat_member_count.py` (version `1.1.0`, upstream commit
+  `31a0f262d69d6dcc9cd4ec1236db2abcaac535d8`, SHA-256
+  `c818d197e63f7610adb53dc87513d2ca1e298cca803c2d5b5eebc716574b81c6`):
+  downloaded and loaded the exact, unmodified public source through
+  `PluginRuntime` on Python 3.11. It cancelled `.members`, emitted
+  `channels.getFullChannel` with the channel ID and access hash, accepted a
+  simulated response with 1,234 members, and emitted the expected bulletin.
+  This validates the Python runtime/worker path only; it does not exercise
+  AyuGram's in-app UI, native MTProto transport, or a live Telegram account.
 
 The two `makarworld` probes establish package/metadata compatibility only;
 they were not run. The `Privacy Cleaner` probe exercised the actual runtime
 load boundary and confirms its Android dependency is currently unsupported.
-One public Python plugin now passes worker-level behavioral execution, but no
-public plugin has yet passed an in-app behavioral run in AyuGram Desktop.
+The unmodified public Chat Member Count source now passes worker-level
+behavioral execution; no public plugin has yet passed an in-app behavioral
+run in AyuGram Desktop.
 
 ## References
 
@@ -107,7 +109,7 @@ public plugin has yet passed an in-app behavioral run in AyuGram Desktop.
 - SDK source: https://github.com/exteraSquad/exteraGram/tree/main/plugins-pysdk/src
 - Telegram notification IDs: https://github.com/exteraSquad/exteraGram/blob/main/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java
 - Privacy Cleaner probe: https://github.com/py-sato/Privacy-Cleaner/blob/main/privacy_cleaner.plugin
-- Chat Member Count probe: https://github.com/ogr42/telegram/blob/claude/chat-member-count-plugin-daxob4/chat_member_count.py
+- Chat Member Count probe: https://github.com/ogr42/telegram/blob/31a0f262d69d6dcc9cd4ec1236db2abcaac535d8/chat_member_count.py
 - exteraless compatibility and package formats: https://github.com/exteraless/exteraless
 - exteria compatibility observations: https://github.com/sqmrak/exteria/blob/main/docs/plugins.md
 
