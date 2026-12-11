@@ -428,6 +428,37 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();
+	} else if (method == QStringLiteral("messages.getChats")) {
+		const auto values = params.value(QStringLiteral("id")).toArray();
+		if (values.isEmpty() || values.size() > 100) {
+			complete({}, QStringLiteral("CHAT_IDS_INVALID"));
+			return;
+		}
+		auto ids = QVector<MTPlong>();
+		ids.reserve(values.size());
+		for (const auto &value : values) {
+			const auto id = SafeJsonInteger(value);
+			if (!id || *id <= 0) {
+				complete({}, QStringLiteral("CHAT_IDS_INVALID"));
+				return;
+			}
+			ids.push_back(MTP_long(*id));
+		}
+		session->api().request(MTPmessages_GetChats(
+			MTP_vector<MTPlong>(std::move(ids))
+		)).done([complete](const MTPmessages_Chats &result) {
+			mtpBuffer serialized;
+			result.write(serialized);
+			if (serialized.isEmpty()) {
+				complete({}, QStringLiteral("EMPTY_RESPONSE"));
+				return;
+			}
+			const auto *from = serialized.constData();
+			complete(QJsonObject{{QStringLiteral("__tl_dump__"),
+				MTP::details::DumpToText(from, from + serialized.size())}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
 	} else if (method == QStringLiteral("messages.getHistory")) {
 		const auto peer = params.value(QStringLiteral("peer")).toObject();
 		const auto peerId = SafeJsonInteger(peer.value(QStringLiteral("id")));

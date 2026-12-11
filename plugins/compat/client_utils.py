@@ -155,6 +155,13 @@ def send_request(request, callback):
 				or item <= 0 or item > 2147483647 for item in ids):
 			raise ValueError("messages.getMessages requires positive message ids")
 		params = {"id": ids}
+	elif request.method == "messages.getChats":
+		ids = list(request.id)
+		if not ids or len(ids) > 100 or any(isinstance(item, bool)
+				or not isinstance(item, int) or item <= 0
+				or item > 9223372036854775807 for item in ids):
+			raise ValueError("messages.getChats requires 1 to 100 positive chat ids")
+		params = {"id": ids}
 	elif request.method == "messages.getHistory":
 		peer = request.peer
 		peer_kind = getattr(peer, "kind", None)

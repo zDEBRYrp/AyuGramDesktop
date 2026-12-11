@@ -417,6 +417,46 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime._plugins["get_messages"][0]
             .get_setting("result"), ("messages", 42, "hello", None))
 
+    def test_get_chats_decodes_tl_response_for_request_callback(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("get_chats", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from java.lang import Long
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_messages_getChats()
+        request.id.add(Long(1234567890123))
+        send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", (response.__tl_type__,
+            response.chats[0].id, response.chats[0].title,
+            getattr(error, "text", None)))
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "check", {})
+        self.assertEqual(effects[0]["method"], "messages.getChats")
+        self.assertEqual(effects[0]["params"], {"id": [1234567890123]})
+        dump = '''{ chats
+  chats: [ vector<0x00000000> (1)
+    { chat
+      id: 1234567890123 [LONG],
+      title: "Test group" [STRING]
+    },
+  ]
+}'''
+        with collect_effects():
+            dispatch(self.runtime, {"op": "request_result",
+                "request_id": effects[0]["request_id"],
+                "response": {"__tl_dump__": dump}})
+        self.assertEqual(self.runtime._plugins["get_chats"][0]
+            .get_setting("result"), ("chats", 1234567890123, "Test group", None))
+
     def test_get_history_sends_input_peer_and_decodes_nested_response(self):
         from desktop_effects import collect_effects
         from worker import dispatch
