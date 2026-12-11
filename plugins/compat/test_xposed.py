@@ -411,8 +411,9 @@ class Plugin(BasePlugin):
         context = {
             "chat": {"id": 12, "title": "sample", "access_hash": 42},
             "user": {"id": 13, "username": "sample_user"},
+            "self_user": {"id": 501, "username": "current_account"},
             "dialog": {"id": 12, "title": "sample dialog"},
-            "self_user_id": 13,
+            "self_user_id": 501.0,
         }
         with _plugin_scope(plugin, account=4), peer_scope(context):
             controller = MessagesController.getInstance(4)
@@ -423,8 +424,8 @@ class Plugin(BasePlugin):
             self.assertEqual(controller.getUser(13).username, "sample_user")
             self.assertEqual(controller.getDialog(12).title, "sample dialog")
             config = UserConfig.getInstance(4)
-            self.assertEqual(config.getClientUserId(), 13)
-            self.assertEqual(config.getCurrentUser().username, "sample_user")
+            self.assertEqual(config.getClientUserId(), 501)
+            self.assertEqual(config.getCurrentUser().username, "current_account")
             self.assertIs(get_user_config(4), config)
             account_instance = AccountInstance.getInstance(4)
             self.assertIs(get_account_instance(4), account_instance)

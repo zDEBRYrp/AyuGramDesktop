@@ -572,11 +572,17 @@ class UserConfig:
 	def getClientUserId(self):
 		context = _peer_context_for_account(self.account)
 		value = context.get("self_user_id", 0)
-		return value if isinstance(value, int) and not isinstance(value, bool) else 0
+		if isinstance(value, bool):
+			return 0
+		if isinstance(value, int):
+			return value
+		if isinstance(value, float) and value.is_integer():
+			return int(value)
+		return 0
 
 	def getCurrentUser(self):
 		context = _peer_context_for_account(self.account)
-		user = context.get("self_user") or context.get("user")
+		user = context.get("self_user")
 		return SimpleNamespace(**user) if isinstance(user, dict) else None
 
 
@@ -725,9 +731,9 @@ class MessagesController:
 
 	def getUser(self, user_id):
 		context = _peer_context_for_account(self.account)
-		user = context.get("user")
-		if isinstance(user, dict) and user.get("id") == user_id:
-			return SimpleNamespace(**user)
+		for user in (context.get("self_user"), context.get("user")):
+			if isinstance(user, dict) and user.get("id") == user_id:
+				return SimpleNamespace(**user)
 		for user in context.get("contact_users", []):
 			if isinstance(user, dict) and user.get("id") == user_id:
 				return SimpleNamespace(**user)

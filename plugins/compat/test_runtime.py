@@ -359,6 +359,7 @@ class Plugin(BasePlugin):
             "self_input_user": self_input_user.kind,
             "dialog_id": params.peer,
             "self_user_id": UserConfig.getInstance(account).getClientUserId(),
+            "current_user": UserConfig.getInstance(account).getCurrentUser().username,
             "is_secret": DialogObject.isEncryptedDialog(params.peer),
             "request_method": request.method,
         })
@@ -367,7 +368,8 @@ class Plugin(BasePlugin):
         self.runtime.load(path)
         peer_context = {
             "dialog_id": -77,
-            "self_user_id": 9,
+            "self_user_id": 9.0,
+            "self_user": {"id": 9, "username": "self_user"},
             "chat": {"id": 77, "title": "Example", "is_channel": True,
                 "access_hash": 456, "participants_count": 12,
                 "megagroup": True, "gigagroup": False},
@@ -385,6 +387,7 @@ class Plugin(BasePlugin):
             "self_input_user": "self",
             "dialog_id": -77,
             "self_user_id": 9,
+            "current_user": "self_user",
             "is_secret": False,
             "request_method": "channels.getFullChannel",
         })

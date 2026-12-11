@@ -180,8 +180,17 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 		}
 		result.insert(QStringLiteral("dialog_id"), double(dialogId));
 	}
+	const auto self = session.user();
 	result.insert(QStringLiteral("self_user_id"),
-		double(session.userId().bare));
+		double(peerToUser(self->id).bare));
+	result.insert(QStringLiteral("self_user"), QJsonObject{
+		{"id", double(peerToUser(self->id).bare)},
+		{"first_name", self->firstName},
+		{"last_name", self->lastName},
+		{"username", self->username()},
+		{"bot", self->isBot()},
+		{"access_hash", QString::number(self->accessHash())},
+	});
 	auto contacts = QJsonArray();
 	auto contactUsers = QJsonArray();
 	for (const auto &row : session.data().contactsList()->all()) {
