@@ -149,7 +149,7 @@ __name__ = "Updates"
 class Updates(BasePlugin):
     def on_plugin_load(self): self.add_hook("TL_update", match_substring=True)
     def on_update_hook(self, update_name, account, update):
-        update["plugin"] = self.id
+        update.plugin = self.id
         return HookResult(strategy=HookStrategy.MODIFY, update=update)
 ''', encoding="utf-8")
             requests = [

@@ -375,7 +375,7 @@ class Plugin(BasePlugin):
         self.add_hook("TL_messages_sendMessage", priority=2)
     def on_update_hook(self, update_name, account, update):
         assert get_selected_account() == account
-        update["seen"] = update_name
+        update.seen = update_name
         return HookResult(update=update)
     def pre_request_hook(self, request_name, account, request):
         request["account"] = get_selected_account()
@@ -391,6 +391,23 @@ class Plugin(BasePlugin):
         self.assertEqual(request["request"]["account"], 6)
         with self.assertRaises(ValueError):
             self.runtime.dispatch_event_hook("unknown", "x", 0, {})
+
+    def test_update_hook_receives_tl_dump_as_attribute_object(self):
+        path = self.plugin("update_dump", '''
+from base_plugin import BasePlugin, HookResult
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_hook("TL_updateNewMessage")
+    def on_update_hook(self, name, account, update):
+        self.set_setting("seen", (name, account, update.__tl_dump__))
+        return HookResult()
+''')
+        self.runtime.load(path)
+        result = self.runtime.dispatch_event_hook("update", "TL_updateNewMessage", 2,
+            {"__tl_dump__": "{ updateNewMessage\\n  message: { message }\\n}"})
+        self.assertEqual(result["plugins"], ["update_dump"])
+        self.assertEqual(self.runtime._plugins["update_dump"][0].get_setting("seen"),
+            ("TL_updateNewMessage", 2,
+                "{ updateNewMessage\\n  message: { message }\\n}"))
 
     def test_event_hook_cancel_and_modify_final_stop_chain(self):
         first = self.plugin("first", '''

@@ -83,7 +83,7 @@ class ClientUtilsTests(unittest.TestCase):
         with collect_effects() as effects, account_scope(7):
             self.assertIsNone(send_text(-42, "hello"))
         self.assertEqual(effects, [{
-            "type": "send_message", "account": None, "peer": -42,
+            "type": "send_message", "account": 7, "peer": -42,
             "text": "hello", "entities": [], "notify": True}])
 
     def test_account_client_uses_its_bound_account(self):

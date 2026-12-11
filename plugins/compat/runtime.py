@@ -601,6 +601,8 @@ class PluginRuntime:
             current = _hook_object(payload["params"])
         elif mtp_response:
             current = _hook_object(payload["__mtp_response__"])
+        elif kind in ("update", "updates") and isinstance(payload, dict):
+            current = _hook_object(payload)
         else:
             current = payload
         if kind == "post_request" and isinstance(error, str) and error:
@@ -631,6 +633,8 @@ class PluginRuntime:
         if mtp_request:
             current = {"method": payload["method"], "params": _hook_json(current)}
         elif mtp_response:
+            current = _hook_json(current)
+        elif kind in ("update", "updates"):
             current = _hook_json(current)
         return {result_field: current, "cancelled": cancelled, "plugins": delivered}
 

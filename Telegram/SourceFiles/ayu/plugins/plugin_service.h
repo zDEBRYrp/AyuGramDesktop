@@ -15,5 +15,9 @@ void RestoreAtStartup(const QString &workingDirectory);
 // True if a configured plugin should handle outgoing messages. Invalid
 // registry data is treated as enabled to avoid silently bypassing plugins.
 bool HasEnabledPlugins(const QString &workingDirectory);
+[[nodiscard]] bool HooksActive();
+// Deliver observational update hooks without blocking Telegram's update loop.
+void DispatchHook(const QString &kind, int account, QString eventName,
+	QJsonValue payload);
 
 } // namespace Ayu::Plugins

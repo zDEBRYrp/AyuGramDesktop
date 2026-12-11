@@ -7,6 +7,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "api/api_updates.h"
 
+#include "ayu/plugins/plugin_service.h"
+#include "main/main_domain.h"
+#include "mtproto/details/mtproto_dump_to_text.h"
+
 #include "api/api_ai_compose_styles.h"
 #include "api/api_authorizations.h"
 #include "api/api_chat_participants.h"
@@ -89,6 +93,31 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 namespace Api {
 namespace {
+
+[[nodiscard]] int PluginAccountIndex(not_null<Main::Session*> session) {
+	for (const auto &[index, account] : Core::App().domain().accounts()) {
+		if (account && account->maybeSession() == session) return index;
+	}
+	return -1;
+}
+
+[[nodiscard]] QString PluginTlDump(const mtpBuffer &serialized) {
+	if (serialized.isEmpty()) return {};
+	const auto *from = serialized.constData();
+	return MTP::details::DumpToText(from, from + serialized.size());
+}
+
+[[nodiscard]] QString PluginTlName(const QString &text) {
+	if (!text.startsWith(u"{ "_q)) return {};
+	const auto end = text.indexOf(u' ', 2);
+	const auto lineEnd = text.indexOf(u'\n', 2);
+	const auto nameEnd = (end < 0) ? lineEnd : ((lineEnd < 0) ? end : std::min(end, lineEnd));
+	return (nameEnd > 2) ? text.mid(2, nameEnd - 2) : QString();
+}
+
+[[nodiscard]] QJsonObject PluginTlPayload(QString dump) {
+	return {{QStringLiteral("__tl_dump__"), std::move(dump)}};
+}
 
 constexpr auto kChannelGetDifferenceLimit = 100;
 
@@ -1611,6 +1640,18 @@ void Updates::applyUpdateNoPtsCheck(const MTPUpdate &update) {
 void Updates::applyUpdates(
 		const MTPUpdates &updates,
 		uint64 sentMessageRandomId) {
+	const auto account = PluginAccountIndex(_session);
+	if (account >= 0 && Ayu::Plugins::HooksActive()) {
+		mtpBuffer serialized;
+		updates.write(serialized);
+		auto dump = PluginTlDump(serialized);
+		const auto name = PluginTlName(dump);
+		if (!name.isEmpty()) {
+			Ayu::Plugins::DispatchHook(QStringLiteral("updates"), account,
+				QStringLiteral("TL_") + name,
+				PluginTlPayload(std::move(dump)));
+		}
+	}
 	const auto randomId = sentMessageRandomId;
 
 	switch (updates.type()) {
@@ -1736,6 +1777,18 @@ void Updates::applyUpdates(
 }
 
 void Updates::feedUpdate(const MTPUpdate &update) {
+	const auto account = PluginAccountIndex(_session);
+	if (account >= 0 && Ayu::Plugins::HooksActive()) {
+		mtpBuffer serialized;
+		update.write(serialized);
+		auto dump = PluginTlDump(serialized);
+		const auto name = PluginTlName(dump);
+		if (!name.isEmpty()) {
+			Ayu::Plugins::DispatchHook(QStringLiteral("update"), account,
+				QStringLiteral("TL_") + name,
+				PluginTlPayload(std::move(dump)));
+		}
+	}
 	switch (update.type()) {
 
 	// New messages.

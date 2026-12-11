@@ -109,4 +109,26 @@ bool HasEnabledPlugins(const QString &workingDirectory) {
 	return false;
 }
 
+bool HooksActive() {
+	return Instance()->active();
+}
+
+void DispatchHook(
+		const QString &kind,
+		int account,
+		QString eventName,
+		QJsonValue payload) {
+	const auto manager = Instance();
+	if (!manager->active()) return;
+	const auto loggedKind = kind;
+	const auto loggedEventName = eventName;
+	manager->pluginHook(kind, eventName, account, std::move(payload),
+		QJsonValue(), [loggedKind, loggedEventName](QJsonObject response) {
+		if (!response.value(QStringLiteral("ok")).toBool()) {
+			qWarning() << "Plugin" << loggedKind << "hook" << loggedEventName
+				<< "failed:" << response.value(QStringLiteral("error")).toString();
+		}
+	});
+}
+
 } // namespace Ayu::Plugins
