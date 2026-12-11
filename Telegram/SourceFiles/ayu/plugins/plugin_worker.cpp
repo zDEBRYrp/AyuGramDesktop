@@ -6,6 +6,7 @@
 #include "apiwrap.h"
 #include "chat_helpers/message_field.h"
 #include "core/application.h"
+#include "core/core_settings_proxy.h"
 #include "data/data_peer_id.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
@@ -19,6 +20,7 @@
 #include "main/main_session.h"
 #include "mtproto/details/mtproto_dump_to_text.h"
 #include "storage/localimageloader.h"
+#include "storage/localstorage.h"
 #include "storage/storage_media_prepare.h"
 #include "ui/toast/toast.h"
 #include "ui/chat/attach/attach_prepare.h"
@@ -46,6 +48,7 @@
 #include <QtWidgets/QProgressDialog>
 
 #include <climits>
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <utility>
@@ -142,6 +145,7 @@ void ApplySendMessageEffect(const QJsonObject &effect);
 void ApplySendMediaEffect(const QJsonObject &effect);
 void ApplyEditMessageEffect(const QJsonObject &effect);
 void ApplyOpenUsernameEffect(const QJsonObject &effect);
+void ApplyProxySettingsEffect(const QJsonObject &effect);
 
 void ApplyEffects(Worker *worker, const QJsonObject &response) {
 	for (const auto &effectValue : response.value(
@@ -189,6 +193,8 @@ void ApplyEffects(Worker *worker, const QJsonObject &response) {
 			ApplyEditMessageEffect(effect);
 		} else if (type == QStringLiteral("open_username")) {
 			ApplyOpenUsernameEffect(effect);
+		} else if (type == QStringLiteral("proxy_settings")) {
+			ApplyProxySettingsEffect(effect);
 		}
 	}
 }
@@ -1704,6 +1710,145 @@ void ApplyOpenUsernameEffect(const QJsonObject &effect) {
 			: username,
 		.resolveType = resolveType,
 	});
+}
+
+void ApplyProxySettingsEffect(const QJsonObject &effect) {
+	const auto parseProxy = [](const QJsonValue &value)
+		-> std::optional<MTP::ProxyData> {
+		if (!value.isObject()) return std::nullopt;
+		const auto object = value.toObject();
+		const auto type = object.value(QStringLiteral("type"));
+		const auto host = object.value(QStringLiteral("host"));
+		const auto port = SafeJsonInteger(object.value(QStringLiteral("port")));
+		const auto user = object.value(QStringLiteral("user"));
+		const auto password = object.value(QStringLiteral("password"));
+		if (!type.isString() || !host.isString() || host.toString().isEmpty()
+			|| host.toString().size() > 2048 || !port || *port < 1
+			|| *port > 65535
+			|| (!user.isUndefined() && !user.isString())
+			|| (!password.isUndefined() && !password.isString())) {
+			return std::nullopt;
+		}
+		auto proxy = MTP::ProxyData();
+		const auto name = type.toString();
+		if (name == QStringLiteral("mtproto")) {
+			proxy.type = MTP::ProxyData::Type::Mtproto;
+		} else if (name == QStringLiteral("socks5")) {
+			proxy.type = MTP::ProxyData::Type::Socks5;
+		} else if (name == QStringLiteral("http")) {
+			proxy.type = MTP::ProxyData::Type::Http;
+		} else if (name == QStringLiteral("web")) {
+			proxy.type = MTP::ProxyData::Type::Web;
+		} else {
+			return std::nullopt;
+		}
+		if (proxy.type == MTP::ProxyData::Type::Web) {
+			proxy.setWebAddress(host.toString());
+		} else {
+			proxy.host = host.toString();
+			proxy.user = user.toString();
+			proxy.password = password.toString();
+		}
+		proxy.port = uint32(*port);
+		return proxy;
+	};
+	const auto completeProxy = [](MTP::ProxyData proxy,
+			const std::vector<MTP::ProxyData> &previous)
+		-> std::optional<MTP::ProxyData> {
+		const auto found = std::find_if(previous.begin(), previous.end(),
+			[&](const auto &item) {
+				const auto sameAddress = (item.type == MTP::ProxyData::Type::Web)
+					? item.webAddress() == proxy.webAddress()
+					: item.host == proxy.host;
+				return item.type == proxy.type && sameAddress
+					&& item.port == proxy.port;
+			});
+		if (found != previous.end()) {
+			if (proxy.user.isEmpty()) proxy.user = found->user;
+			if (proxy.password.isEmpty()) proxy.password = found->password;
+		}
+		return proxy.valid()
+			? std::optional<MTP::ProxyData>(std::move(proxy))
+			: std::nullopt;
+	};
+
+	auto &settings = Core::App().settings().proxy();
+	const auto previous = settings.list();
+	auto parsedList = std::optional<std::vector<MTP::ProxyData>>();
+	if (effect.contains(QStringLiteral("proxy_list"))) {
+		const auto values = effect.value(QStringLiteral("proxy_list"));
+		if (!values.isArray() || values.toArray().size() > 500) return;
+		auto list = std::vector<MTP::ProxyData>();
+		for (const auto &value : values.toArray()) {
+			const auto parsed = parseProxy(value);
+			if (!parsed) return;
+			const auto complete = completeProxy(*parsed, previous);
+			if (!complete) return;
+			if (std::find(list.begin(), list.end(), *complete) == list.end()) {
+				list.push_back(*complete);
+			}
+		}
+		parsedList = std::move(list);
+	}
+	auto rotation = std::optional<bool>();
+	if (effect.contains(QStringLiteral("rotation_enabled"))) {
+		const auto value = effect.value(QStringLiteral("rotation_enabled"));
+		if (!value.isBool()) return;
+		rotation = value.toBool();
+	}
+	auto selected = std::optional<MTP::ProxyData>();
+	auto mode = settings.settings();
+	if (effect.contains(QStringLiteral("selected"))) {
+		const auto value = effect.value(QStringLiteral("selected"));
+		auto proxy = MTP::ProxyData();
+		if (!value.isNull()) {
+			const auto parsed = parseProxy(value);
+			if (!parsed) return;
+			const auto complete = completeProxy(*parsed, previous);
+			if (!complete) return;
+			proxy = *complete;
+		}
+		if (effect.contains(QStringLiteral("enabled"))) {
+			const auto enabled = effect.value(QStringLiteral("enabled"));
+			if (!enabled.isBool() || (enabled.toBool()
+					&& proxy.type == MTP::ProxyData::Type::None)) {
+				return;
+			}
+			mode = enabled.toBool()
+				? MTP::ProxyData::Settings::Enabled
+				: MTP::ProxyData::Settings::Disabled;
+		}
+		selected = proxy;
+	} else if (effect.contains(QStringLiteral("enabled"))) {
+		const auto enabled = effect.value(QStringLiteral("enabled"));
+		if (!enabled.isBool() || (enabled.toBool()
+				&& settings.selected().type == MTP::ProxyData::Type::None)) {
+			return;
+		}
+		mode = enabled.toBool()
+			? MTP::ProxyData::Settings::Enabled
+			: MTP::ProxyData::Settings::Disabled;
+	}
+	if (parsedList) {
+		settings.setList(std::move(*parsedList));
+		const auto current = settings.selected();
+		if (!selected && current.type != MTP::ProxyData::Type::None
+			&& std::find(settings.list().begin(), settings.list().end(), current)
+				== settings.list().end()) {
+			if (settings.isEnabled()) {
+				Core::App().setCurrentProxy(
+					MTP::ProxyData(), MTP::ProxyData::Settings::System);
+			} else {
+				settings.setSelected(MTP::ProxyData());
+			}
+		}
+	}
+	if (rotation) settings.setProxyRotationEnabled(*rotation);
+	if (selected) Core::App().setCurrentProxy(*selected, mode);
+	else if (effect.contains(QStringLiteral("enabled"))) {
+		Core::App().setCurrentProxy(settings.selected(), mode);
+	}
+	Local::writeSettings();
 }
 
 void ApplySendMessageEffect(const QJsonObject &effect) {

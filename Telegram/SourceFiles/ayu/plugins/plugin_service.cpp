@@ -2,6 +2,7 @@
 
 #include "ayu/plugins/plugin_manager.h"
 #include "core/application.h"
+#include "core/core_settings_proxy.h"
 #include "base/unixtime.h"
 #include "data/data_channel.h"
 #include "data/data_peer_id.h"
@@ -321,6 +322,36 @@ QJsonObject BuildAccountContext(Main::Session &session) {
 	auto result = BuildPeerContext(session, nullptr);
 	result.insert(QStringLiteral("server_time"),
 		double(base::unixtime::now()));
+	const auto &proxySettings = Core::App().settings().proxy();
+	const auto proxyObject = [](const MTP::ProxyData &proxy) {
+		const auto type = [&] {
+			switch (proxy.type) {
+			case MTP::ProxyData::Type::Mtproto: return QStringLiteral("mtproto");
+			case MTP::ProxyData::Type::Socks5: return QStringLiteral("socks5");
+			case MTP::ProxyData::Type::Http: return QStringLiteral("http");
+			case MTP::ProxyData::Type::Web: return QStringLiteral("web");
+			case MTP::ProxyData::Type::None: return QStringLiteral("none");
+			}
+			return QStringLiteral("none");
+		}();
+		return QJsonObject{
+			{"type", type},
+			{"host", proxy.type == MTP::ProxyData::Type::Web
+				? proxy.webAddress()
+				: proxy.host},
+			{"port", double(proxy.port)},
+		};
+	};
+	auto proxyList = QJsonArray();
+	for (const auto &proxy : proxySettings.list()) {
+		proxyList.push_back(proxyObject(proxy));
+	}
+	result.insert(QStringLiteral("proxy_list"), proxyList);
+	result.insert(QStringLiteral("selected_proxy"),
+		proxyObject(proxySettings.selected()));
+	result.insert(QStringLiteral("proxy_enabled"), proxySettings.isEnabled());
+	result.insert(QStringLiteral("proxy_rotation_enabled"),
+		proxySettings.proxyRotationEnabled());
 	auto contacts = QJsonArray();
 	auto contactUsers = QJsonArray();
 	for (const auto &row : session.data().contactsList()->all()) {

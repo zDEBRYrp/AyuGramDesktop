@@ -684,6 +684,130 @@ class ConnectionsManager:
 			callback = delegate
 		return send_request(request, callback, account=self.account)
 
+	def setProxySettings(self, enabled, address, port, username="", password="", secret=""):
+		if not isinstance(enabled, bool):
+			raise TypeError("ConnectionsManager.setProxySettings enabled must be boolean")
+		proxy_type = "mtproto" if secret else "socks5"
+		from desktop_effects import emit_effect
+		emit_effect({"type": "proxy_settings", "selected": {
+			"type": proxy_type, "host": str(address), "port": int(port),
+			"user": str(username), "password": str(secret or password)},
+			"enabled": enabled})
+
+
+class _DesktopProxyInfo:
+	def __init__(self, address="", port=0, username="", password="", secret="",
+			proxy_type=None):
+		self.address = address
+		self.port = port
+		self.username = username
+		self.password = password
+		self.secret = secret
+		self.proxy_type = proxy_type or ("mtproto" if secret else "socks5")
+
+
+class _ProxyVector(list):
+	def size(self):
+		return len(self)
+
+	def get(self, index):
+		return self[index]
+
+	def add(self, value):
+		self.append(value)
+		return True
+
+	def remove(self, value):
+		if isinstance(value, int) and not isinstance(value, bool):
+			return self.pop(value)
+		return super().remove(value)
+
+
+class SharedConfig:
+	"""Subset of Telegram's process-wide proxy settings used by exteraGram plugins."""
+
+	ProxyInfo = _DesktopProxyInfo
+	proxyList = _ProxyVector()
+	currentProxy = None
+	proxyEnabled = False
+	proxyRotationEnabled = False
+	_loaded = False
+	_initial_selected = None
+	_initial_enabled = False
+	_initial_rotation = False
+
+	@classmethod
+	def _ensure_loaded(cls):
+		if cls._loaded:
+			return
+		try:
+			context = get_account_context(get_selected_account())
+		except RuntimeError:
+			context = {}
+		cls._load_context(context)
+
+	@classmethod
+	def _load_context(cls, context):
+		if cls._loaded or not isinstance(context, dict):
+			return
+		proxies = context.get("proxy_list", [])
+		cls.proxyList = _ProxyVector(
+			_DesktopProxyInfo(item.get("host", ""), item.get("port", 0),
+				proxy_type=item.get("type", "socks5"))
+			for item in proxies if isinstance(item, dict))
+		selected = context.get("selected_proxy")
+		cls.currentProxy = (_DesktopProxyInfo(
+			selected.get("host", ""), selected.get("port", 0),
+			proxy_type=selected.get("type", "socks5"))
+			if isinstance(selected, dict) and selected.get("type") != "none" else None)
+		cls.proxyEnabled = context.get("proxy_enabled", False) is True
+		cls.proxyRotationEnabled = context.get("proxy_rotation_enabled", False) is True
+		cls._initial_selected = cls._proxy_key(cls.currentProxy)
+		cls._initial_enabled = cls.proxyEnabled
+		cls._initial_rotation = cls.proxyRotationEnabled
+		cls._loaded = True
+
+	@staticmethod
+	def _proxy_key(proxy):
+		if proxy is None:
+			return None
+		return (proxy.proxy_type, proxy.address, proxy.port, proxy.username,
+			proxy.password, proxy.secret)
+
+	@classmethod
+	def addProxy(cls, proxy):
+		cls._ensure_loaded()
+		if not isinstance(proxy, _DesktopProxyInfo):
+			raise TypeError("SharedConfig.addProxy expects ProxyInfo")
+		cls.proxyList.add(proxy)
+
+	@classmethod
+	def deleteProxy(cls, proxy):
+		cls._ensure_loaded()
+		for index, current in enumerate(cls.proxyList):
+			if current.address == proxy.address and current.port == proxy.port:
+				return cls.proxyList.pop(index)
+		return None
+
+	@classmethod
+	def saveProxyList(cls):
+		cls._ensure_loaded()
+		from desktop_effects import emit_effect
+		def serialize(proxy):
+			kind = proxy.proxy_type or ("mtproto" if proxy.secret else "socks5")
+			return {"type": kind, "host": str(proxy.address), "port": int(proxy.port),
+				"user": str(proxy.username), "password": str(proxy.secret or proxy.password)}
+		effect = {"type": "proxy_settings",
+			"proxy_list": [serialize(proxy) for proxy in cls.proxyList],
+		}
+		if (cls._proxy_key(cls.currentProxy) != cls._initial_selected
+				or bool(cls.proxyEnabled) != cls._initial_enabled):
+			effect["selected"] = serialize(cls.currentProxy) if cls.currentProxy else None
+			effect["enabled"] = bool(cls.proxyEnabled)
+		if bool(cls.proxyRotationEnabled) != cls._initial_rotation:
+			effect["rotation_enabled"] = bool(cls.proxyRotationEnabled)
+		emit_effect(effect)
+
 
 for _notification_name, _notification_id in NotificationCenter._notification_ids.items():
 	setattr(NotificationCenter, _notification_name, _notification_id)
@@ -2722,6 +2846,7 @@ def install_modules():
 	messenger.ApplicationLoader = ApplicationLoader
 	messenger.NotificationCenterDelegate = NotificationCenterDelegate
 	messenger.NotificationCenter = NotificationCenter
+	messenger.SharedConfig = SharedConfig
 	messenger.MessagesController = MessagesController
 	messenger.AndroidUtilities = AndroidUtilities
 	messenger.SendMessagesHelper = _SendMessagesHelper

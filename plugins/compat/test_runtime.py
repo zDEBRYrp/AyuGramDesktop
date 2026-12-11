@@ -15,6 +15,62 @@ class RuntimeTests(unittest.TestCase):
         self.runtime.close()
         self.directory.cleanup()
 
+    def test_shared_config_proxy_save_preserves_existing_secret_privately(self):
+        from android_telegram import SharedConfig
+        from desktop_effects import collect_effects
+
+        SharedConfig._loaded = False
+        self.runtime.set_selected_account(0)
+        self.runtime.set_account_context(0, {
+            "proxy_list": [{"type": "mtproto", "host": "proxy.example",
+                "port": 443}],
+            "selected_proxy": {"type": "mtproto", "host": "proxy.example",
+                "port": 443},
+            "proxy_enabled": True,
+        })
+        proxy = SharedConfig.proxyList.get(0)
+        self.assertEqual(proxy.address, "proxy.example")
+        self.assertEqual(proxy.secret, "")
+        self.assertEqual(proxy.proxy_type, "mtproto")
+        with collect_effects() as effects:
+            SharedConfig.saveProxyList()
+        self.assertEqual(effects[0]["proxy_list"], [{
+            "type": "mtproto", "host": "proxy.example", "port": 443,
+            "user": "", "password": "",
+        }])
+        self.assertNotIn("enabled", effects[0])
+
+    def test_shared_config_adds_mtproto_proxy_and_emits_secret_for_native_apply(self):
+        from android_telegram import SharedConfig
+        from desktop_effects import collect_effects
+
+        SharedConfig._loaded = False
+        self.runtime.set_selected_account(0)
+        self.runtime.set_account_context(0, {"proxy_list": []})
+        proxy = SharedConfig.ProxyInfo("proxy.example", 443, "", "", "secret")
+        SharedConfig.addProxy(proxy)
+        SharedConfig.currentProxy = proxy
+        SharedConfig.proxyEnabled = True
+        with collect_effects() as effects:
+            SharedConfig.saveProxyList()
+        self.assertEqual(effects[0]["selected"]["type"], "mtproto")
+        self.assertEqual(effects[0]["selected"]["password"], "secret")
+        self.assertEqual(effects[0]["proxy_list"][0]["password"], "secret")
+
+    def test_connections_manager_emits_native_proxy_settings_effect(self):
+        from android_telegram import ConnectionsManager
+        from desktop_effects import collect_effects
+
+        with collect_effects() as effects:
+            ConnectionsManager.getInstance(0).setProxySettings(
+                True, "proxy.example", 443, secret="secret")
+        self.assertEqual(effects[0], {
+            "type": "proxy_settings",
+            "selected": {"type": "mtproto", "host": "proxy.example",
+                "port": 443, "user": "", "password": "secret"},
+            "enabled": True,
+        })
+
     def plugin(self, name, body):
         path = self.root / (name + ".plugin")
         path.write_text(

@@ -373,7 +373,10 @@ class PluginRuntime:
 
     def set_account_context(self, account, context):
         from client_utils import set_account_context
-        return set_account_context(account, context)
+        result = set_account_context(account, context)
+        from android_telegram import SharedConfig
+        SharedConfig._load_context(context)
+        return result
 
     def dispatch_notification(self, name, account=None, args=(), global_center=False):
         from android_telegram import NotificationCenter
