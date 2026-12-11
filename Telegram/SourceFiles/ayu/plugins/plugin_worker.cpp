@@ -398,6 +398,15 @@ QWidget *BuildAlertView(
 	}
 	const auto enabled = spec.value(QStringLiteral("enabled"));
 	if (enabled.isBool()) widget->setEnabled(enabled.toBool());
+	const auto backgroundColor = SafeJsonInteger(
+		spec.value(QStringLiteral("background_color")));
+	if (backgroundColor && *backgroundColor >= 0
+		&& *backgroundColor <= 0xFFFFFFFFLL) {
+		widget->setStyleSheet(widget->styleSheet()
+			+ QStringLiteral("background-color: %1;").arg(
+				QColor::fromRgba(static_cast<QRgb>(*backgroundColor))
+					.name(QColor::HexArgb)));
+	}
 	const auto visibility = spec.value(QStringLiteral("visibility")).toInt(0);
 	widget->setVisible(visibility == 0);
 	const auto layout = spec.value(QStringLiteral("layout")).toObject();

@@ -56,6 +56,7 @@ def _listener(listener, method):
 
 
 class View:
+	_view_type = "view"
 	VISIBLE = 0
 	INVISIBLE = 4
 	GONE = 8
@@ -95,6 +96,7 @@ class View:
 		self.layout_params = None
 		self.click_listener = None
 		self.long_click_listener = None
+		self.background_color = None
 		self._dialog_builder = None
 
 	def setVisibility(self, visibility):
@@ -139,6 +141,10 @@ class View:
 	def setPadding(self, left, top, right, bottom):
 		self.padding = [_dimension(value) for value in (left, top, right, bottom)]
 		self._changed(padding=self.padding)
+
+	def setBackgroundColor(self, color):
+		self.background_color = _color(color)
+		self._changed(background_color=self.background_color)
 
 	def setLayoutParams(self, params):
 		if not isinstance(params, _LayoutParams):
@@ -192,7 +198,8 @@ class View:
 		self._dialog_builder = builder
 		result = {"id": self.view_id, "type": self._view_type,
 			"visibility": self.visibility, "enabled": self.enabled,
-			"padding": list(self.padding), "layout": self._layout()}
+			"padding": list(self.padding), "layout": self._layout(),
+			"background_color": self.background_color}
 		result.update(self._serialize_fields())
 		return result
 

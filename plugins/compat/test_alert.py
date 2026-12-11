@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from android_views import CheckBox, EditText, LinearLayout, ScrollView, TextView
+from android_views import CheckBox, EditText, LinearLayout, ScrollView, TextView, View
 from desktop_effects import collect_effects
 from runtime import PluginRuntime
 from worker import dispatch
@@ -93,6 +93,9 @@ class Dialog(BasePlugin):
         self.form_layout = LinearLayout(activity)
         self.form_layout.setOrientation(LinearLayout.VERTICAL)
         self.form_layout.setPadding(margin, margin, margin, margin)
+        self.divider = View(activity)
+        self.divider.setBackgroundColor(Theme.getColor(Theme.key_divider))
+        self.form_layout.addView(self.divider)
         self.link = TextView(activity)
         self.link.setText("Set by replying")
         self.link.setTextColor(Theme.getColor(Theme.key_dialogTextLink))
@@ -220,7 +223,8 @@ class Dialog(BasePlugin):
 		self.assertEqual(effect["view"]["type"], "scroll_view")
 		layout = effect["view"]["children"][0]
 		self.assertEqual(layout["type"], "linear_layout")
-		link, edit, checkbox, topic = layout["children"]
+		divider, link, edit, checkbox, topic = layout["children"]
+		self.assertIsInstance(divider["background_color"], int)
 		self.assertEqual((link["type"], link["text"]),
 			("text_view", "Set by replying"))
 		self.assertEqual(link["gravity"], 17)
