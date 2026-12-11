@@ -99,6 +99,9 @@ class Dialog(BasePlugin):
         self.link = TextView(activity)
         self.link.setText("Set by replying")
         self.link.setTextColor(Theme.getColor(Theme.key_dialogTextLink))
+        self.link.setLinkTextColor(Theme.getColor(Theme.key_dialogTextLink))
+        self.link.setMovementMethod(LinkMovementMethod.getInstance())
+        self.link.setLineSpacing(2, 1.2)
         self.link.setGravity(Gravity.CENTER)
         class Click(dynamic_proxy(View.OnClickListener)):
             def onClick(inner, clicked): self.set_setting("link_clicked", True)
@@ -115,6 +118,8 @@ class Dialog(BasePlugin):
         self.form_layout.addView(self.input)
         self.checkbox = CheckBox(activity)
         self.checkbox.setText("Enable topic")
+        self.checkbox.setButtonTintList(ColorStateList(
+            [[-16842912], [16842912]], [0xFF123456, 0xFFABCDEF]))
         self.topic = EditText(activity)
         self.topic.setVisibility(View.GONE)
         class Toggle(dynamic_proxy(CompoundButton.OnCheckedChangeListener)):
@@ -228,10 +233,16 @@ class Dialog(BasePlugin):
 		self.assertEqual((link["type"], link["text"]),
 			("text_view", "Set by replying"))
 		self.assertEqual(link["gravity"], 17)
+		self.assertTrue(link["links_enabled"])
+		self.assertEqual(link["line_spacing_extra"], 2.0)
+		self.assertEqual(link["line_spacing_multiplier"], 1.2)
+		self.assertEqual(link["link_text_color"], link["text_color"])
 		self.assertEqual(edit["hint"], "Destination")
 		self.assertIsInstance(edit["hint_color"], int)
 		self.assertEqual(edit["padding"], [4, 2, 4, 2])
 		self.assertEqual(topic["visibility"], 8)
+		self.assertEqual(checkbox["button_tint"]["colors"],
+			[0xFF123456, 0xFFABCDEF])
 		plugin = self.runtime._plugins["dialog"][0]
 		self.assertEqual(plugin.input.getText().toString(), "")
 		with collect_effects() as effects:

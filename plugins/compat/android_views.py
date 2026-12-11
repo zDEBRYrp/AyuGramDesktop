@@ -375,9 +375,12 @@ class TextView(View):
 		self.hint = ""
 		self.text_color = None
 		self.hint_color = None
+		self.link_text_color = None
 		self.text_size = 14.0
 		self.gravity = 0
 		self.movement_method = None
+		self.line_spacing_extra = 0.0
+		self.line_spacing_multiplier = 1.0
 		self.clickable = False
 
 	def setText(self, text):
@@ -405,6 +408,10 @@ class TextView(View):
 		self.hint_color = _color(color)
 		self._changed(hint_color=self.hint_color)
 
+	def setLinkTextColor(self, color):
+		self.link_text_color = _color(color)
+		self._changed(link_text_color=self.link_text_color)
+
 	def setTextSize(self, *args):
 		value = args[-1]
 		if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -418,6 +425,17 @@ class TextView(View):
 
 	def setMovementMethod(self, method):
 		self.movement_method = method
+		self._changed(links_enabled=method is not None)
+
+	def setLineSpacing(self, add, multiplier):
+		if (isinstance(add, bool) or not isinstance(add, (int, float))
+				or isinstance(multiplier, bool)
+				or not isinstance(multiplier, (int, float))):
+			raise TypeError("line spacing values must be numeric")
+		self.line_spacing_extra = float(add)
+		self.line_spacing_multiplier = float(multiplier)
+		self._changed(line_spacing_extra=self.line_spacing_extra,
+			line_spacing_multiplier=self.line_spacing_multiplier)
 
 	def setTextIsSelectable(self, selectable):
 		self.setClickable(bool(selectable))
@@ -425,6 +443,10 @@ class TextView(View):
 	def _serialize_fields(self):
 		return {"text": self.text, "hint": self.hint,
 			"text_color": self.text_color, "hint_color": self.hint_color,
+			"link_text_color": self.link_text_color,
+			"links_enabled": self.movement_method is not None,
+			"line_spacing_extra": self.line_spacing_extra,
+			"line_spacing_multiplier": self.line_spacing_multiplier,
 			"text_size": self.text_size, "gravity": self.gravity,
 			"clickable": self.clickable}
 
@@ -489,7 +511,12 @@ class CompoundButton(TextView):
 		self.button_tint = tint
 
 	def _serialize_fields(self):
-		return {**super()._serialize_fields(), "checked": self.checked}
+		button_tint = None
+		if isinstance(self.button_tint, ColorStateList):
+			button_tint = {"states": [list(state) for state in self.button_tint.states],
+				"colors": list(self.button_tint.colors)}
+		return {**super()._serialize_fields(), "checked": self.checked,
+			"button_tint": button_tint}
 
 
 class CheckBox(CompoundButton):

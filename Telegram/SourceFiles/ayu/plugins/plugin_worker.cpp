@@ -382,9 +382,26 @@ QWidget *BuildAlertView(
 			});
 			widget = button;
 		} else {
-			widget = new QLabel(text);
-			static_cast<QLabel*>(widget)->setWordWrap(true);
+			auto label = new QLabel(text);
+			label->setWordWrap(true);
+			if (spec.value(QStringLiteral("links_enabled")).toBool()) {
+				label->setTextInteractionFlags(Qt::LinksAccessibleByMouse
+					| Qt::TextSelectableByMouse);
+				label->setOpenExternalLinks(true);
+				const auto linkColor = SafeJsonInteger(
+					spec.value(QStringLiteral("link_text_color")));
+				if (linkColor && *linkColor >= 0
+					&& *linkColor <= 0xFFFFFFFFLL) {
+					const auto cssColor = QColor::fromRgba(
+						static_cast<QRgb>(*linkColor)).name(QColor::HexArgb);
+					label->setText(QStringLiteral(
+						"<style>a { color: %1; }</style>%2").arg(cssColor, text));
+				}
+			}
+			widget = label;
 		}
+	} else if (type == QStringLiteral("view")) {
+		widget = new QWidget();
 	} else {
 		return nullptr;
 	}
@@ -419,11 +436,54 @@ QWidget *BuildAlertView(
 		widget->setStyleSheet(QStringLiteral("color: %1;").arg(
 			QColor::fromRgba(static_cast<QRgb>(*color)).name(QColor::HexArgb)));
 	}
+	if (auto checkbox = qobject_cast<QCheckBox*>(widget)) {
+		const auto tint = spec.value(QStringLiteral("button_tint")).toObject();
+		const auto colors = tint.value(QStringLiteral("colors")).toArray();
+		if (colors.size() == 2) {
+			const auto unchecked = SafeJsonInteger(colors.at(0));
+			const auto checked = SafeJsonInteger(colors.at(1));
+			if (unchecked && checked
+				&& *unchecked >= 0 && *unchecked <= 0xFFFFFFFFLL
+				&& *checked >= 0 && *checked <= 0xFFFFFFFFLL) {
+				checkbox->setStyleSheet(checkbox->styleSheet()
+					+ QStringLiteral(
+						"QCheckBox::indicator:unchecked { background-color: %1; }"
+						"QCheckBox::indicator:checked { background-color: %2; }")
+						.arg(QColor::fromRgba(static_cast<QRgb>(*unchecked))
+							.name(QColor::HexArgb),
+							QColor::fromRgba(static_cast<QRgb>(*checked))
+							.name(QColor::HexArgb)));
+			}
+		}
+	}
 	const auto size = spec.value(QStringLiteral("text_size"));
 	if (size.isDouble() && size.toDouble() > 0) {
 		auto font = widget->font();
 		font.setPointSizeF(size.toDouble());
 		widget->setFont(font);
+	}
+	if (auto label = qobject_cast<QLabel*>(widget)) {
+		const auto multiplier = spec.value(
+			QStringLiteral("line_spacing_multiplier")).toDouble(1.0);
+		const auto extra = spec.value(
+			QStringLiteral("line_spacing_extra")).toDouble();
+		if (std::isfinite(multiplier) && std::isfinite(extra)
+			&& multiplier > 0 && (multiplier != 1.0 || extra != 0.0)) {
+			const auto lineHeight = qMax(1.0,
+				label->fontMetrics().lineSpacing() * multiplier + extra);
+			const auto linkColor = SafeJsonInteger(
+				spec.value(QStringLiteral("link_text_color")));
+			auto rules = QStringLiteral("body { line-height: %1px; }")
+				.arg(lineHeight);
+			if (linkColor && *linkColor >= 0
+				&& *linkColor <= 0xFFFFFFFFLL) {
+				rules += QStringLiteral(" a { color: %1; }").arg(
+					QColor::fromRgba(static_cast<QRgb>(*linkColor))
+						.name(QColor::HexArgb));
+			}
+			label->setText(QStringLiteral("<style>%1</style>%2")
+				.arg(rules, label->text()));
+		}
 	}
 	const auto gravity = spec.value(QStringLiteral("gravity"));
 	if (gravity.isDouble()) {
