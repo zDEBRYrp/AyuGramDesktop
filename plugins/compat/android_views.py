@@ -173,15 +173,51 @@ class ViewGroup(View):
 			raise TypeError("addView expects an Android View")
 		if len(self.children) >= 512:
 			raise ValueError("Android dialog view has too many children")
+		index = None
+		if isinstance(params, int) and not isinstance(params, bool):
+			index = params
+			params = None
 		if params is not None:
 			child.setLayoutParams(params)
-		self.children.append(child)
+		if index is None:
+			self.children.append(child)
+		else:
+			if not 0 <= index <= len(self.children):
+				raise IndexError("Android child index is out of range")
+			self.children.insert(index, child)
 		if self._dialog_builder is not None:
 			child.serialize(self._dialog_builder, 1)
 			self._changed(children=self._serialize_children())
 
+	def getChildCount(self):
+		return len(self.children)
+
+	def getChildAt(self, index):
+		if isinstance(index, bool) or not isinstance(index, int):
+			raise TypeError("Android child index must be an integer")
+		return self.children[index] if 0 <= index < len(self.children) else None
+
+	def indexOfChild(self, child):
+		try:
+			return self.children.index(child)
+		except ValueError:
+			return -1
+
 	def removeView(self, child):
 		self.children.remove(child)
+		self._changed(children=self._serialize_children())
+
+	def removeViewAt(self, index):
+		if isinstance(index, bool) or not isinstance(index, int):
+			raise TypeError("Android child index must be an integer")
+		del self.children[index]
+		self._changed(children=self._serialize_children())
+
+	def bringChildToFront(self, child):
+		index = self.indexOfChild(child)
+		if index < 0:
+			return
+		self.children.append(self.children.pop(index))
 		self._changed(children=self._serialize_children())
 
 	def removeAllViews(self):

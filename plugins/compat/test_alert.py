@@ -9,6 +9,22 @@ from worker import dispatch
 
 
 class AlertDialogTests(unittest.TestCase):
+	def test_android_view_group_child_access_and_order(self):
+		from android_views import ViewGroup
+		parent = ViewGroup()
+		first, second = TextView(), TextView()
+		parent.addView(first)
+		parent.addView(second, 0)
+		self.assertEqual(parent.getChildCount(), 2)
+		self.assertIs(parent.getChildAt(0), second)
+		self.assertIs(parent.getChildAt(1), first)
+		self.assertIsNone(parent.getChildAt(2))
+		self.assertEqual(parent.indexOfChild(first), 1)
+		parent.bringChildToFront(second)
+		self.assertEqual(parent.indexOfChild(second), 1)
+		parent.removeViewAt(0)
+		self.assertIs(parent.getChildAt(0), second)
+
 	def setUp(self):
 		self.temp = tempfile.TemporaryDirectory()
 		self.path = Path(self.temp.name) / "dialog.plugin"
