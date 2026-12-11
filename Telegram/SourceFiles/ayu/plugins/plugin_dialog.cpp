@@ -22,6 +22,7 @@
 #include <QtNetwork/QNetworkRequest>
 #include <QtGui/QRegularExpressionValidator>
 #include <QtGui/QIntValidator>
+#include <QtGui/QColor>
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
@@ -701,6 +702,8 @@ private:
 						label->setWordWrap(true);
 						widget = label;
 					}
+				} else if (type == QStringLiteral("view")) {
+					widget = new QWidget(content);
 				} else {
 					return nullptr;
 				}
@@ -716,6 +719,15 @@ private:
 			if (height > 0) widget->setFixedHeight(height);
 			const auto width = layoutSpec.value(QStringLiteral("width")).toInt(-2);
 			if (width > 0) widget->setFixedWidth(width);
+				if (spec.value(QStringLiteral("background_set")).toBool()) {
+					const auto color = spec.value(QStringLiteral("background_color"));
+					if (color.isDouble() && color.toDouble() >= 0
+						&& color.toDouble() <= 4294967295.0) {
+						widget->setStyleSheet(QStringLiteral("background-color: %1;").arg(
+							QColor::fromRgba(static_cast<QRgb>(color.toDouble()))
+								.name(QColor::HexArgb)));
+					}
+				}
 			return widget;
 			};
 			for (auto i = 0; i != rows.size(); ++i) {

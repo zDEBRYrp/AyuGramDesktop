@@ -233,6 +233,7 @@ class Dialog(BasePlugin):
 		self.assertEqual(edit["padding"], [4, 2, 4, 2])
 		self.assertEqual(topic["visibility"], 8)
 		plugin = self.runtime._plugins["dialog"][0]
+		self.assertEqual(plugin.input.getText().toString(), "")
 		with collect_effects() as effects:
 			dispatch(self.runtime, {"op": "alert_dialog_view_action",
 				"dialog_id": effect["dialog_id"], "view_id": edit["id"],

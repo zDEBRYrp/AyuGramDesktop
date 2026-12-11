@@ -8,6 +8,12 @@ from itertools import count
 _ids = count(1)
 
 
+class JavaText(str):
+	"""Text value with the java.lang.CharSequence.toString() method."""
+	def toString(self):
+		return str(self)
+
+
 class Gravity:
 	NO_GRAVITY = 0
 	LEFT = 3
@@ -97,6 +103,7 @@ class View:
 		self.click_listener = None
 		self.long_click_listener = None
 		self.background_color = None
+		self.background_set = False
 		self._dialog_builder = None
 
 	def setVisibility(self, visibility):
@@ -144,6 +151,7 @@ class View:
 
 	def setBackgroundColor(self, color):
 		self.background_color = _color(color)
+		self.background_set = True
 		self._changed(background_color=self.background_color)
 
 	def setLayoutParams(self, params):
@@ -199,7 +207,8 @@ class View:
 		result = {"id": self.view_id, "type": self._view_type,
 			"visibility": self.visibility, "enabled": self.enabled,
 			"padding": list(self.padding), "layout": self._layout(),
-			"background_color": self.background_color}
+			"background_color": self.background_color,
+			"background_set": self.background_set}
 		result.update(self._serialize_fields())
 		return result
 
@@ -376,7 +385,7 @@ class TextView(View):
 		self._changed(text=self.text)
 
 	def getText(self):
-		return self.text
+		return JavaText(self.text)
 
 	def append(self, text):
 		self.setText(self.text + str(text))
