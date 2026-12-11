@@ -37,6 +37,31 @@ class InputChannel:
 		self.access_hash = int(access_hash)
 
 
+class InputPeer:
+	def __init__(self, kind, peer_id, access_hash=0):
+		self.kind = kind
+		self.id = int(peer_id)
+		self.access_hash = int(access_hash)
+
+
+class _InputPeerUser(InputPeer):
+	def __init__(self, user_id=0, access_hash=0):
+		super().__init__("user", user_id, access_hash)
+		self.user_id = self.id
+
+
+class _InputPeerChat(InputPeer):
+	def __init__(self, chat_id=0):
+		super().__init__("chat", chat_id)
+		self.chat_id = self.id
+
+
+class _InputPeerChannel(InputPeer):
+	def __init__(self, channel_id=0, access_hash=0):
+		super().__init__("channel", channel_id, access_hash)
+		self.channel_id = self.id
+
+
 class MessagesController:
 	def getChat(self, chat_id):
 		chat = get_peer_context().get("chat")
@@ -95,6 +120,21 @@ class _GetMessages(TLRequest):
 		self.id = _MutableVector()
 
 
+class _GetHistory(TLRequest):
+	method = "messages.getHistory"
+
+	def __init__(self):
+		super().__init__()
+		self.peer = None
+		self.offset_id = 0
+		self.offset_date = 0
+		self.add_offset = 0
+		self.limit = 100
+		self.max_id = 0
+		self.min_id = 0
+		self.hash = 0
+
+
 class _MutableVector(list):
 	def add(self, value):
 		self.append(value)
@@ -126,8 +166,12 @@ def install_modules():
 	tgnet.TLRPC = SimpleNamespace(
 		TL_channels_getFullChannel=_GetFullChannel,
 		TL_messages_getFullChat=_GetFullChat,
+		TL_messages_getHistory=_GetHistory,
 		TL_messages_getMessages=_GetMessages,
 		TL_messages_readMessageContents=_ReadMessageContents,
+		TL_inputPeerUser=_InputPeerUser,
+		TL_inputPeerChat=_InputPeerChat,
+		TL_inputPeerChannel=_InputPeerChannel,
 	)
 	java = package("java")
 	java_lang = package("java.lang")

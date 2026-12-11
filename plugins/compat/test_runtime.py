@@ -377,6 +377,50 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime._plugins["get_messages"][0]
             .get_setting("result"), ("messages", 42, "hello", None))
 
+    def test_get_history_sends_input_peer_and_decodes_nested_response(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("get_history", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_messages_getHistory()
+        request.peer = TLRPC.TL_inputPeerChannel(77, 123456)
+        request.offset_id = 90
+        request.limit = 25
+        send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", (response.__tl_type__,
+            response.messages[0].id, response.messages[0].message,
+            getattr(error, "text", None)))
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "check", {})
+        self.assertEqual(effects[0]["method"], "messages.getHistory")
+        self.assertEqual(effects[0]["params"], {
+            "peer": {"kind": "channel", "id": 77, "access_hash": "123456"},
+            "offset_id": 90, "offset_date": 0, "add_offset": 0,
+            "limit": 25, "max_id": 0, "min_id": 0, "hash": 0})
+        dump = '''{ messages
+  messages: [ vector<0x00000000> (1)
+    { message
+      id: 89 [INT],
+      message: "history result" [STRING]
+    },
+  ]
+}'''
+        with collect_effects():
+            dispatch(self.runtime, {"op": "request_result",
+                "request_id": effects[0]["request_id"],
+                "response": {"__tl_dump__": dump}})
+        self.assertEqual(self.runtime._plugins["get_history"][0]
+            .get_setting("result"), ("messages", 89, "history result", None))
+
     def test_text_setting_click_callback_runs_in_plugin_scope(self):
         path = self.plugin("text_action", '''
 from base_plugin import BasePlugin

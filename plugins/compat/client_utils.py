@@ -155,6 +155,29 @@ def send_request(request, callback):
 				or item <= 0 or item > 2147483647 for item in ids):
 			raise ValueError("messages.getMessages requires positive message ids")
 		params = {"id": ids}
+	elif request.method == "messages.getHistory":
+		peer = request.peer
+		peer_kind = getattr(peer, "kind", None)
+		peer_id = getattr(peer, "id", None)
+		if peer_kind == "user":
+			peer_id = getattr(peer, "user_id", peer_id)
+		elif peer_kind == "chat":
+			peer_id = getattr(peer, "chat_id", peer_id)
+		elif peer_kind == "channel":
+			peer_id = getattr(peer, "channel_id", peer_id)
+		if peer is None or peer_kind not in {"user", "chat", "channel"}:
+			raise ValueError("messages.getHistory requires an InputPeer user, chat, or channel")
+		if isinstance(peer_id, bool) or not isinstance(peer_id, int) or peer_id <= 0:
+			raise ValueError("messages.getHistory requires a positive peer id")
+		params = {"peer": {"kind": peer.kind, "id": peer_id,
+			"access_hash": str(getattr(peer, "access_hash", 0))}}
+		for field in ("offset_id", "offset_date", "add_offset", "limit", "max_id", "min_id", "hash"):
+			value = getattr(request, field, 0)
+			if isinstance(value, bool) or not isinstance(value, int):
+				raise ValueError(f"messages.getHistory {field} must be an integer")
+			params[field] = value
+		if not 1 <= params["limit"] <= 100:
+			raise ValueError("messages.getHistory limit must be between 1 and 100")
 	else:
 		raise NotImplementedError(f"MTProto request {request.method!r} is not supported yet")
 	from plugin_settings import _plugin
