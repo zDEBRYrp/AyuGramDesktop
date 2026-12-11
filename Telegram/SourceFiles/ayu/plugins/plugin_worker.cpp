@@ -2505,6 +2505,11 @@ void ApplySendMessageEffect(const QJsonObject &effect) {
 		effect.value(QStringLiteral("entities")).toArray())) {
 		return;
 	}
+	const auto searchLinks = effect.value(QStringLiteral("searchLinks"));
+	if (!searchLinks.isUndefined()) {
+		if (!searchLinks.isBool()) return;
+		message.webPage.removed = !searchLinks.toBool();
+	}
 
 	const auto replyTo = effect.value(QStringLiteral("replyToMsg"));
 	if (!replyTo.isUndefined() && !replyTo.isNull()) {

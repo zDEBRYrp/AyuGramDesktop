@@ -122,6 +122,17 @@ class ClientUtilsTests(unittest.TestCase):
             "type": "send_message", "account": 7, "peer": -42,
             "text": "hello", "entities": [], "notify": True}])
 
+    def test_send_text_can_disable_web_page_preview(self):
+        with collect_effects() as effects:
+            send_text(42, "https://example.test", searchLinks=False)
+        self.assertEqual(effects, [{
+            "type": "send_message", "account": None, "peer": 42,
+            "text": "https://example.test", "entities": [], "notify": True,
+            "searchLinks": False}])
+        with collect_effects():
+            with self.assertRaises(TypeError):
+                send_text(42, "text", searchLinks=0)
+
     def test_account_client_uses_its_bound_account(self):
         with collect_effects() as effects:
             get_client(3).send_text(12, "hello")

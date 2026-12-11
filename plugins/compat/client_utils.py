@@ -1095,8 +1095,9 @@ def send_message(params, parse_mode=None, *, account=None):
 	photo = params.get("photo") is not None
 	document = params.get("document") is not None
 	path = params.get("path")
-	if params.get("searchLinks", True) is not True:
-		raise NotImplementedError("client_utils.send_message searchLinks=False is not supported yet")
+	search_links = params.get("searchLinks", True)
+	if type(search_links) is not bool:
+		raise TypeError("searchLinks must be a boolean")
 	if params.get("replyMarkup") is not None or params.get("params") is not None:
 		raise NotImplementedError("send_message replyMarkup and params are not supported yet")
 	if photo or document or path is not None:
@@ -1156,6 +1157,8 @@ def send_message(params, parse_mode=None, *, account=None):
 			formatted = {"message": text, "entities": normalize_entities(entities)}
 	effect = {"type": "send_message", "account": account,
 		"peer": peer, "text": formatted["message"], "entities": formatted["entities"]}
+	if not search_links:
+		effect["searchLinks"] = False
 	for key in ("replyToMsg", "replyToTopMsg", "scheduleDate", "scheduleRepeatPeriod", "effect_id"):
 		value = params.get(key)
 		if value is not None:
@@ -1183,8 +1186,6 @@ def send_message(params, parse_mode=None, *, account=None):
 		raise ValueError("replyToTopMsg requires replyToMsg")
 	if "scheduleRepeatPeriod" in effect and not effect.get("scheduleDate"):
 		raise ValueError("scheduleRepeatPeriod requires a non-zero scheduleDate")
-	if params.get("searchLinks", True) is not True:
-		raise NotImplementedError("client_utils.send_message searchLinks=False is not supported yet")
 	from desktop_effects import emit_effect
 	emit_effect(effect)
 	return None
