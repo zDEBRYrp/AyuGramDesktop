@@ -418,6 +418,42 @@ class AndroidUtilsTests(unittest.TestCase):
         self.assertTrue(semaphore.tryAcquire(1, 1, TimeUnit.SECONDS))
         self.assertEqual(semaphore.drainPermits(), 0)
 
+    def test_java_reentrant_lock_and_concurrent_hash_map_under_contention(self):
+        from android_telegram import install_modules
+        install_modules()
+        from java.util.concurrent import ConcurrentHashMap, Executors, TimeUnit
+        from java.util.concurrent.locks import ReentrantLock
+
+        lock = ReentrantLock()
+        lock.lock()
+        lock.lock()
+        self.assertTrue(lock.isLocked())
+        self.assertTrue(lock.isHeldByCurrentThread())
+        self.assertEqual(lock.getHoldCount(), 2)
+        lock.unlock()
+        self.assertEqual(lock.getHoldCount(), 1)
+        lock.unlock()
+        self.assertFalse(lock.isLocked())
+        self.assertTrue(lock.tryLock())
+        lock.unlock()
+
+        shared = ConcurrentHashMap()
+        self.assertEqual(shared.putIfAbsent("count", 0), None)
+        executor = Executors.newFixedThreadPool(8)
+        try:
+            futures = [executor.submit(lambda: [shared.merge(
+                "count", 1, lambda old, new: old + new) for _ in range(500)])
+                for _ in range(8)]
+            for future in futures:
+                future.get(2, TimeUnit.SECONDS)
+        finally:
+            executor.shutdown()
+        self.assertTrue(executor.awaitTermination(2, TimeUnit.SECONDS))
+        self.assertEqual(shared.get("count"), 4000)
+        self.assertEqual(shared.computeIfAbsent("other", lambda key: len(key)), 5)
+        self.assertEqual(shared.compute("other", lambda key, old: old + 1), 6)
+        self.assertEqual(shared.size(), 2)
+
     def test_java_http_stream_read_fills_mutable_buffer(self):
         from android_telegram import _DesktopHttpInputStream
         from io import BytesIO

@@ -2183,16 +2183,22 @@ class Plugin(BasePlugin):
     def test_java_time_unit_namespace_is_available_to_plugins(self):
         path = self.plugin("android_api", '''
 from base_plugin import BasePlugin
-from java.util.concurrent import CountDownLatch, Executors, Semaphore, TimeUnit
+from java.util.concurrent import (ConcurrentHashMap, CountDownLatch, Executors,
+    Semaphore, TimeUnit)
+from java.util.concurrent.locks import ReentrantLock
 from java.util.concurrent.atomic import AtomicInteger
 class Plugin(BasePlugin):
     def on_plugin_load(self):
         counter = AtomicInteger()
         latch = CountDownLatch(1)
         semaphore = Semaphore(1)
+        cache = ConcurrentHashMap()
+        lock = ReentrantLock()
         latch.countDown()
         self.latch_released = latch.await_(0, TimeUnit.MILLISECONDS)
         self.semaphore_permits = semaphore.availablePermits()
+        with lock:
+            self.cached_value = cache.computeIfAbsent("sdk", lambda key: key.upper())
         executor = Executors.newSingleThreadExecutor()
         try:
             self.interval_ms = executor.submit(
@@ -2209,6 +2215,7 @@ class Plugin(BasePlugin):
         self.assertEqual(plugin.atomic_value, 1)
         self.assertTrue(plugin.latch_released)
         self.assertEqual(plugin.semaphore_permits, 1)
+        self.assertEqual(plugin.cached_value, "SDK")
 
     def test_registered_update_and_request_hooks_are_dispatched_in_priority_order(self):
         path = self.plugin("event_hooks", '''

@@ -3488,6 +3488,225 @@ class _JavaSemaphore:
 			raise ValueError("permits must be a positive integer")
 
 
+class _JavaReentrantLock:
+	def __init__(self, fair=False):
+		if type(fair) is not bool:
+			raise TypeError("fair must be a boolean")
+		self._fair = fair
+		self._lock = threading.RLock()
+		self._state_lock = threading.Lock()
+		self._owner = None
+		self._hold_count = 0
+
+	def lock(self):
+		self._lock.acquire()
+		self._record_acquire()
+
+	lockInterruptibly = lock
+
+	def tryLock(self, *args):
+		if not args:
+			acquired = self._lock.acquire(blocking=False)
+		elif len(args) == 2 and isinstance(args[1], _JavaTimeUnit):
+			timeout, unit = args
+			if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+				raise TypeError("lock timeout must be numeric")
+			seconds = max(0, timeout) * unit._nanos_per_unit / 1_000_000_000
+			acquired = self._lock.acquire(timeout=seconds)
+		else:
+			raise TypeError("tryLock expects () or (timeout, TimeUnit)")
+		if acquired:
+			self._record_acquire()
+		return acquired
+
+	def _record_acquire(self):
+		owner = threading.get_ident()
+		with self._state_lock:
+			if self._owner == owner:
+				self._hold_count += 1
+			else:
+				self._owner = owner
+				self._hold_count = 1
+
+	def unlock(self):
+		owner = threading.get_ident()
+		with self._state_lock:
+			if self._owner != owner or self._hold_count == 0:
+				raise RuntimeError("current thread does not hold this lock")
+			self._hold_count -= 1
+			if self._hold_count == 0:
+				self._owner = None
+		self._lock.release()
+
+	def isLocked(self):
+		with self._state_lock: return self._owner is not None
+
+	def isHeldByCurrentThread(self):
+		with self._state_lock: return self._owner == threading.get_ident()
+
+	def getHoldCount(self):
+		with self._state_lock:
+			return self._hold_count if self._owner == threading.get_ident() else 0
+
+	def __enter__(self):
+		self.lock()
+		return self
+
+	def __exit__(self, *_error):
+		self.unlock()
+		return False
+
+
+class _JavaConcurrentHashMap(_JavaMap):
+	def __init__(self, initial=None, **values):
+		super().__init__()
+		self._concurrent_lock = threading.RLock()
+		if initial is not None:
+			self.update(initial)
+		if values:
+			self.update(values)
+
+	@staticmethod
+	def _validate_entry(key, value):
+		if key is None or value is None:
+			raise TypeError("ConcurrentHashMap does not allow null keys or values")
+
+	def __getitem__(self, key):
+		with self._concurrent_lock: return super().__getitem__(key)
+
+	def __setitem__(self, key, value):
+		self._validate_entry(key, value)
+		with self._concurrent_lock: super().__setitem__(key, value)
+
+	def __delitem__(self, key):
+		with self._concurrent_lock: super().__delitem__(key)
+
+	def __iter__(self):
+		with self._concurrent_lock: return iter(tuple(super().keys()))
+
+	def __len__(self):
+		with self._concurrent_lock: return super().__len__()
+
+	def __contains__(self, key):
+		with self._concurrent_lock: return super().__contains__(key)
+
+	def get(self, key, default=None):
+		with self._concurrent_lock: return super().get(key, default)
+
+	def getOrDefault(self, key, default):
+		return self.get(key, default)
+
+	def update(self, values=(), **kwargs):
+		pairs = values.items() if hasattr(values, "items") else values
+		with self._concurrent_lock:
+			for key, value in pairs:
+				self._validate_entry(key, value)
+				super().__setitem__(key, value)
+			for key, value in kwargs.items():
+				self._validate_entry(key, value)
+				super().__setitem__(key, value)
+
+	def pop(self, key, *default):
+		if len(default) > 1: raise TypeError("pop expected at most 2 arguments")
+		with self._concurrent_lock:
+			if key in self: return super().pop(key)
+			if default: return default[0]
+			raise KeyError(key)
+
+	def setdefault(self, key, default=None):
+		with self._concurrent_lock:
+			if key in self: return super().__getitem__(key)
+			self._validate_entry(key, default)
+			super().__setitem__(key, default)
+			return default
+
+	def put(self, key, value):
+		self._validate_entry(key, value)
+		with self._concurrent_lock:
+			previous = super().get(key)
+			super().__setitem__(key, value)
+			return previous
+
+	def putIfAbsent(self, key, value):
+		self._validate_entry(key, value)
+		with self._concurrent_lock:
+			previous = super().get(key)
+			if key not in self: super().__setitem__(key, value)
+			return previous
+
+	def remove(self, key, *expected):
+		with self._concurrent_lock:
+			if key not in self: return False if expected else None
+			previous = super().__getitem__(key)
+			if expected:
+				if len(expected) != 1: raise TypeError("remove expects key or key and value")
+				if previous != expected[0]: return False
+			super().__delitem__(key)
+			return True if expected else previous
+
+	def replace(self, key, *values):
+		with self._concurrent_lock:
+			if key not in self: return False if len(values) == 2 else None
+			previous = super().__getitem__(key)
+			if len(values) == 1:
+				self._validate_entry(key, values[0])
+				super().__setitem__(key, values[0])
+				return previous
+			if len(values) != 2: raise TypeError("replace expects key/value or key/old/new")
+			old, new = values
+			self._validate_entry(key, new)
+			if previous != old: return False
+			super().__setitem__(key, new)
+			return True
+
+	def computeIfAbsent(self, key, function):
+		with self._concurrent_lock:
+			if key in self: return super().__getitem__(key)
+			value = function(key)
+			if value is not None: self._validate_entry(key, value); super().__setitem__(key, value)
+			return value
+
+	def computeIfPresent(self, key, function):
+		with self._concurrent_lock:
+			if key not in self: return None
+			value = function(key, super().__getitem__(key))
+			if value is None: super().__delitem__(key)
+			else: self._validate_entry(key, value); super().__setitem__(key, value)
+			return value
+
+	def compute(self, key, function):
+		with self._concurrent_lock:
+			previous = super().get(key)
+			value = function(key, previous)
+			if value is None: super().pop(key, None)
+			else: self._validate_entry(key, value); super().__setitem__(key, value)
+			return value
+
+	def merge(self, key, value, function):
+		self._validate_entry(key, value)
+		with self._concurrent_lock:
+			previous = super().get(key)
+			result = value if previous is None else function(previous, value)
+			if result is None: super().pop(key, None)
+			else: self._validate_entry(key, result); super().__setitem__(key, result)
+			return result
+
+	def containsKey(self, key): return key in self
+	def containsValue(self, value):
+		with self._concurrent_lock: return value in super().values()
+	def size(self): return len(self)
+	def isEmpty(self): return not self
+	def clear(self):
+		with self._concurrent_lock: super().clear()
+	def keySet(self):
+		with self._concurrent_lock: return set(super().keys())
+	def values(self):
+		with self._concurrent_lock: return list(super().values())
+	def items(self):
+		with self._concurrent_lock: return list(super().items())
+	def entrySet(self): return set(self.items())
+
+
 class _UtilitiesCallback:
 	def run(self, value):
 		raise NotImplementedError
@@ -4454,6 +4673,10 @@ def install_modules():
 	java_util_concurrent.Executors = _JavaExecutors
 	java_util_concurrent.CountDownLatch = _JavaCountDownLatch
 	java_util_concurrent.Semaphore = _JavaSemaphore
+	java_util_concurrent.ConcurrentHashMap = _JavaConcurrentHashMap
+	java_util_concurrent_locks = package("java.util.concurrent.locks")
+	java_util_concurrent.locks = java_util_concurrent_locks
+	java_util_concurrent_locks.ReentrantLock = _JavaReentrantLock
 	java_util_concurrent_atomic = package("java.util.concurrent.atomic")
 	java_util_concurrent.atomic = java_util_concurrent_atomic
 	java_util_concurrent_atomic.AtomicBoolean = _JavaAtomicBoolean
