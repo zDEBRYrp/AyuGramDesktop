@@ -1272,6 +1272,101 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();
+	} else if (method == QStringLiteral("channels.getParticipants")) {
+		const auto channelId = SafeJsonInteger(
+			params.value(QStringLiteral("channel_id")));
+		bool channelHashValid = false;
+		const auto channelHash = params.value(QStringLiteral("access_hash"))
+			.toString().toLongLong(&channelHashValid);
+		const auto offset = SafeJsonInteger(params.value(QStringLiteral("offset")));
+		const auto limit = SafeJsonInteger(params.value(QStringLiteral("limit")));
+		bool hashValid = false;
+		const auto hash = params.value(QStringLiteral("hash"))
+			.toString().toLongLong(&hashValid);
+		if (!channelId || *channelId <= 0 || !channelHashValid) {
+			complete({}, QStringLiteral("CHANNEL_INVALID"));
+			return;
+		}
+		if (!offset || *offset < 0 || *offset > INT_MAX
+			|| !limit || *limit < 1 || *limit > 200 || !hashValid) {
+			complete({}, QStringLiteral("PARTICIPANTS_PARAMS_INVALID"));
+			return;
+		}
+		const auto filter = params.value(QStringLiteral("filter")).toObject();
+		const auto filterKind = filter.value(QStringLiteral("kind")).toString();
+		const auto query = filter.value(QStringLiteral("q"));
+		const auto completeParticipants = [complete](
+				const MTPchannels_ChannelParticipants &result) {
+			mtpBuffer serialized;
+			result.write(serialized);
+			if (serialized.isEmpty()) {
+				complete({}, QStringLiteral("EMPTY_RESPONSE"));
+				return;
+			}
+			const auto *from = serialized.constData();
+			complete(QJsonObject{{QStringLiteral("__tl_dump__"),
+				MTP::details::DumpToText(from, from + serialized.size())}});
+		};
+		const auto send = [&](auto participantsFilter) {
+			session->api().request(MTPchannels_GetParticipants(
+				MTP_inputChannel(MTP_long(*channelId), MTP_long(channelHash)),
+				participantsFilter,
+				MTP_int(int(*offset)),
+				MTP_int(int(*limit)),
+				MTP_long(hash)
+			)).done(completeParticipants).fail([complete](const MTP::Error &error) {
+				complete({}, error.type());
+			}).send();
+		};
+		if (filterKind == QStringLiteral("recent")) {
+			send(MTP_channelParticipantsRecent());
+		} else if (filterKind == QStringLiteral("admins")) {
+			send(MTP_channelParticipantsAdmins());
+		} else if (filterKind == QStringLiteral("bots")) {
+			send(MTP_channelParticipantsBots());
+		} else if (filterKind == QStringLiteral("contacts")) {
+			if (!query.isString()) {
+				complete({}, QStringLiteral("PARTICIPANTS_FILTER_INVALID"));
+				return;
+			}
+			send(MTP_channelParticipantsContacts(MTP_string(query.toString())));
+		} else if (filterKind == QStringLiteral("mentions")) {
+			auto flags = 0;
+			auto queryText = QString();
+			if (!query.isUndefined()) {
+				if (!query.isString()) {
+					complete({}, QStringLiteral("PARTICIPANTS_FILTER_INVALID"));
+					return;
+				}
+				flags |= (1 << 0);
+				queryText = query.toString();
+			}
+			auto topMessageId = 0;
+			const auto topMessageIdValue = filter.value(QStringLiteral("top_msg_id"));
+			if (!topMessageIdValue.isUndefined()) {
+				const auto parsed = SafeJsonInteger(topMessageIdValue);
+				if (!parsed || *parsed < 0 || *parsed > INT_MAX) {
+					complete({}, QStringLiteral("PARTICIPANTS_FILTER_INVALID"));
+					return;
+				}
+				flags |= (1 << 1);
+				topMessageId = int(*parsed);
+			}
+			send(MTP_channelParticipantsMentions(
+				MTP_flags(flags),
+				MTP_string(queryText),
+				MTP_int(topMessageId)));
+		} else if (!query.isString()) {
+			complete({}, QStringLiteral("PARTICIPANTS_FILTER_INVALID"));
+		} else if (filterKind == QStringLiteral("search")) {
+			send(MTP_channelParticipantsSearch(MTP_string(query.toString())));
+		} else if (filterKind == QStringLiteral("banned")) {
+			send(MTP_channelParticipantsBanned(MTP_string(query.toString())));
+		} else if (filterKind == QStringLiteral("kicked")) {
+			send(MTP_channelParticipantsKicked(MTP_string(query.toString())));
+		} else {
+			complete({}, QStringLiteral("PARTICIPANTS_FILTER_INVALID"));
+		}
 	} else {
 		complete({}, QStringLiteral("REQUEST_UNSUPPORTED"));
 	}

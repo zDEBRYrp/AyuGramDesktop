@@ -870,6 +870,41 @@ class _GetChannelParticipant(TLRequest):
 		self.participant = None
 
 
+class _ChannelParticipantsFilter(TLObject):
+	def __init__(self, kind, q=None, top_msg_id=None):
+		self.kind = kind
+		if q is not None:
+			self.q = q
+		if top_msg_id is not None:
+			self.top_msg_id = top_msg_id
+
+
+def _channel_participants_filter(kind, takes_query=False):
+	if takes_query:
+		def construct(q=""):
+			return _ChannelParticipantsFilter(kind, q)
+	else:
+		def construct():
+			return _ChannelParticipantsFilter(kind)
+	return construct
+
+
+def _channel_participants_mentions(q=None, top_msg_id=None):
+	return _ChannelParticipantsFilter("mentions", q, top_msg_id)
+
+
+class _GetChannelParticipants(TLRequest):
+	method = "channels.getParticipants"
+
+	def __init__(self):
+		super().__init__()
+		self.channel = None
+		self.filter = None
+		self.offset = 0
+		self.limit = 200
+		self.hash = 0
+
+
 class _MutableVector(list):
 	def __init__(self, initial_capacity=0):
 		if isinstance(initial_capacity, bool):
@@ -1472,6 +1507,15 @@ def install_modules():
 		TL_messages_deleteMessages=_DeleteMessages,
 		TL_channels_deleteMessages=_DeleteChannelMessages,
 		TL_channels_getParticipant=_GetChannelParticipant,
+		TL_channels_getParticipants=_GetChannelParticipants,
+		TL_channelParticipantsRecent=_channel_participants_filter("recent"),
+		TL_channelParticipantsAdmins=_channel_participants_filter("admins"),
+		TL_channelParticipantsBots=_channel_participants_filter("bots"),
+		TL_channelParticipantsSearch=_channel_participants_filter("search", True),
+		TL_channelParticipantsBanned=_channel_participants_filter("banned", True),
+		TL_channelParticipantsKicked=_channel_participants_filter("kicked", True),
+		TL_channelParticipantsContacts=_channel_participants_filter("contacts", True),
+		TL_channelParticipantsMentions=_channel_participants_mentions,
 		TL_inputChannel=InputChannel,
 		TL_inputPeerSelf=_InputPeerSelf,
 		TL_inputUser=InputUser,

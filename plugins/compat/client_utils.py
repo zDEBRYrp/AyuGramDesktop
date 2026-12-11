@@ -504,6 +504,47 @@ def send_request(request, callback, *, account=None):
 			raise ValueError("channels.getParticipant supports user or self peer")
 		params = {"channel_id": channel_id,
 			"access_hash": str(access_hash), "participant": participant_params}
+	elif request.method == "channels.getParticipants":
+		channel = request.channel
+		channel_id = getattr(channel, "channel_id", None)
+		access_hash = getattr(channel, "access_hash", None)
+		if (isinstance(channel_id, bool) or not isinstance(channel_id, int)
+				or channel_id <= 0 or isinstance(access_hash, bool)
+				or not isinstance(access_hash, int)):
+			raise ValueError("channels.getParticipants requires a valid InputChannel")
+		participant_filter = getattr(request, "filter", None)
+		filter_kind = getattr(participant_filter, "kind", None)
+		query_kinds = {"search", "banned", "kicked", "contacts"}
+		if filter_kind not in {"recent", "admins", "bots", "mentions", *query_kinds}:
+			raise ValueError("channels.getParticipants requires a supported participant filter")
+		filter_params = {"kind": filter_kind}
+		if filter_kind in query_kinds:
+			query = getattr(participant_filter, "q", "")
+			if not isinstance(query, str):
+				raise ValueError("channels.getParticipants filter query must be a string")
+			filter_params["q"] = query
+		elif filter_kind == "mentions":
+			query = getattr(participant_filter, "q", None)
+			if query is not None:
+				if not isinstance(query, str):
+					raise ValueError("channels.getParticipants mentions query must be a string")
+				filter_params["q"] = query
+			top_msg_id = getattr(participant_filter, "top_msg_id", None)
+			if top_msg_id is not None:
+				if (isinstance(top_msg_id, bool) or not isinstance(top_msg_id, int)
+						or not 0 <= top_msg_id <= 2147483647):
+					raise ValueError("channels.getParticipants mentions top_msg_id is invalid")
+				filter_params["top_msg_id"] = top_msg_id
+		params = {"channel_id": channel_id, "access_hash": str(access_hash),
+			"filter": filter_params}
+		for field in ("offset", "limit", "hash"):
+			value = getattr(request, field, 0)
+			if (isinstance(value, bool) or not isinstance(value, int)
+					or (field == "offset" and value < 0)
+					or (field == "limit" and not 1 <= value <= 200)
+					or (field == "hash" and not -9223372036854775808 <= value <= 9223372036854775807)):
+				raise ValueError(f"channels.getParticipants {field} is invalid")
+			params[field] = str(value) if field == "hash" else value
 	else:
 		raise NotImplementedError(f"MTProto request {request.method!r} is not supported yet")
 	if isinstance(callback, RequestCallback):

@@ -456,6 +456,66 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime._plugins["channel_participant"][0]
             .get_setting("result"), ["channelParticipant", "channelParticipantAdmin", None])
 
+    def test_channel_participants_request_filters_round_trip(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("channel_participants", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        filters = [
+            TLRPC.TL_channelParticipantsRecent(),
+            TLRPC.TL_channelParticipantsAdmins(),
+            TLRPC.TL_channelParticipantsBots(),
+            TLRPC.TL_channelParticipantsSearch("alice"),
+            TLRPC.TL_channelParticipantsBanned("spam"),
+            TLRPC.TL_channelParticipantsKicked("troll"),
+            TLRPC.TL_channelParticipantsContacts("bob"),
+            TLRPC.TL_channelParticipantsMentions("reply", 42),
+            TLRPC.TL_channelParticipantsMentions(None, 77),
+        ]
+        for participant_filter in filters:
+            request = TLRPC.TL_channels_getParticipants()
+            request.channel = TLRPC.TL_inputChannel(77, 456)
+            request.filter = participant_filter
+            request.offset = 3
+            request.limit = 17
+            request.hash = -9
+            send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", [getattr(response, "__tl_type__", None),
+            getattr(response, "count", None), getattr(error, "text", None)])
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "trigger")
+        expected_filters = [
+            {"kind": "recent"}, {"kind": "admins"}, {"kind": "bots"},
+            {"kind": "search", "q": "alice"},
+            {"kind": "banned", "q": "spam"},
+            {"kind": "kicked", "q": "troll"},
+            {"kind": "contacts", "q": "bob"},
+            {"kind": "mentions", "q": "reply", "top_msg_id": 42},
+            {"kind": "mentions", "top_msg_id": 77},
+        ]
+        self.assertEqual(len(effects), 9)
+        for effect, expected_filter in zip(effects, expected_filters):
+            self.assertEqual({key: value for key, value in effect.items()
+                if key != "request_id"}, {"type": "rpc_request", "account": 5,
+                "method": "channels.getParticipants", "params": {
+                    "channel_id": 77, "access_hash": "456",
+                    "filter": expected_filter, "offset": 3, "limit": 17,
+                    "hash": "-9"}})
+        dispatch(self.runtime, {"op": "request_result",
+            "request_id": effects[0]["request_id"],
+            "response": {"__tl_dump__": "{ channels_channelParticipants count: 2 [INT] }"}})
+        self.assertEqual(self.runtime._plugins["channel_participants"][0]
+            .get_setting("result"), ["channels_channelParticipants", 2, None])
+
     def test_contacts_get_contacts_request_round_trip(self):
         from desktop_effects import collect_effects
         from worker import dispatch
