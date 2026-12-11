@@ -1109,6 +1109,14 @@ class _GetDialogFilters(TLRequest):
 	method = "messages.getDialogFilters"
 
 
+class _GetContactIDs(TLRequest):
+	method = "contacts.getContactIDs"
+
+	def __init__(self):
+		super().__init__()
+		self.hash = 0
+
+
 class _ReadMessageContents(TLRequest):
 	method = "messages.readMessageContents"
 
@@ -2123,6 +2131,7 @@ def install_modules():
 		TL_contacts_resolvePhone=_ResolvePhone,
 		TL_contacts_getBlocked=_GetBlocked,
 		TL_messages_getDialogFilters=_GetDialogFilters,
+		TL_contacts_getContactIDs=_GetContactIDs,
 		TL_messages_getHistory=_GetHistory,
 		TL_messages_search=_SearchMessages,
 		TL_messages_getReplies=_GetReplies,
