@@ -3548,6 +3548,9 @@ class _JavaReentrantLock:
 		with self._state_lock:
 			return self._hold_count if self._owner == threading.get_ident() else 0
 
+	def newCondition(self):
+		return _JavaCondition(self)
+
 	def __enter__(self):
 		self.lock()
 		return self
@@ -3555,6 +3558,62 @@ class _JavaReentrantLock:
 	def __exit__(self, *_error):
 		self.unlock()
 		return False
+
+
+class _JavaCondition:
+	def __init__(self, lock):
+		self._java_lock = lock
+		self._condition = threading.Condition(lock._lock)
+
+	def await_(self, timeout=None, unit=None):
+		lock = self._java_lock
+		owner = threading.get_ident()
+		seconds = None
+		if timeout is not None:
+			if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+				raise TypeError("condition timeout must be numeric")
+			if unit is not None and not isinstance(unit, _JavaTimeUnit):
+				raise TypeError("condition timeout unit must be a TimeUnit")
+			seconds = (timeout / 1000 if unit is None else
+				timeout * unit._nanos_per_unit / 1_000_000_000)
+		with lock._state_lock:
+			if lock._owner != owner or lock._hold_count == 0:
+				raise RuntimeError("current thread does not hold the associated lock")
+			hold_count = lock._hold_count
+			lock._owner = None
+			lock._hold_count = 0
+		try:
+			signaled = self._condition.wait(seconds)
+		finally:
+			with lock._state_lock:
+				lock._owner = owner
+				lock._hold_count = hold_count
+		return signaled if timeout is not None else None
+
+	def awaitUninterruptibly(self):
+		return self.await_()
+
+	def awaitNanos(self, nanos_timeout):
+		if isinstance(nanos_timeout, bool) or not isinstance(nanos_timeout, int):
+			raise TypeError("awaitNanos timeout must be an integer")
+		deadline = time.monotonic() + max(nanos_timeout, 0) / 1_000_000_000
+		self.await_(nanos_timeout, _JavaTimeUnit.NANOSECONDS)
+		return max(0, int((deadline - time.monotonic()) * 1_000_000_000))
+
+	def signal(self):
+		self._require_lock()
+		self._condition.notify(1)
+
+	def signalAll(self):
+		self._require_lock()
+		self._condition.notify_all()
+
+	def _require_lock(self):
+		if not self._java_lock.isHeldByCurrentThread():
+			raise RuntimeError("current thread does not hold the associated lock")
+
+
+setattr(_JavaCondition, "await", _JavaCondition.await_)
 
 
 class _JavaConcurrentHashMap(_JavaMap):

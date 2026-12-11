@@ -454,6 +454,44 @@ class AndroidUtilsTests(unittest.TestCase):
         self.assertEqual(shared.compute("other", lambda key, old: old + 1), 6)
         self.assertEqual(shared.size(), 2)
 
+    def test_java_condition_wait_releases_and_restores_reentrant_lock(self):
+        import threading
+        from android_telegram import install_modules
+        install_modules()
+        from java.util.concurrent import Executors, TimeUnit
+        from java.util.concurrent.locks import ReentrantLock
+
+        lock = ReentrantLock()
+        condition = lock.newCondition()
+        ready = threading.Event()
+        executor = Executors.newSingleThreadExecutor()
+
+        def waiter():
+            lock.lock()
+            lock.lock()
+            ready.set()
+            signaled = condition.await_(2, TimeUnit.SECONDS)
+            hold_count = lock.getHoldCount()
+            lock.unlock()
+            lock.unlock()
+            return signaled, hold_count
+
+        try:
+            future = executor.submit(waiter)
+            self.assertTrue(ready.wait(1))
+            lock.lock()
+            try:
+                condition.signalAll()
+            finally:
+                lock.unlock()
+            self.assertEqual(future.get(3, TimeUnit.SECONDS), (True, 2))
+        finally:
+            executor.shutdown()
+        self.assertTrue(executor.awaitTermination(2, TimeUnit.SECONDS))
+        self.assertFalse(lock.isLocked())
+        with self.assertRaises(RuntimeError):
+            condition.signal()
+
     def test_java_http_stream_read_fills_mutable_buffer(self):
         from android_telegram import _DesktopHttpInputStream
         from io import BytesIO
