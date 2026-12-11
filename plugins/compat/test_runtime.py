@@ -398,16 +398,59 @@ from base_plugin import BasePlugin, HookResult
 class Plugin(BasePlugin):
     def on_plugin_load(self): self.add_hook("TL_updateNewMessage")
     def on_update_hook(self, name, account, update):
-        self.set_setting("seen", (name, account, update.__tl_dump__))
+        self.set_setting("seen", (name, account, update.__tl_dump__,
+            update.message.id, update.message.message))
         return HookResult()
 ''')
         self.runtime.load(path)
+        dump = '''{ updateNewMessage
+  message: { message
+    id: 42 [INT],
+    message: "hello" [STRING]
+  }
+}'''
         result = self.runtime.dispatch_event_hook("update", "TL_updateNewMessage", 2,
-            {"__tl_dump__": "{ updateNewMessage\\n  message: { message }\\n}"})
+            {"__tl_dump__": dump})
         self.assertEqual(result["plugins"], ["update_dump"])
         self.assertEqual(self.runtime._plugins["update_dump"][0].get_setting("seen"),
             ("TL_updateNewMessage", 2,
-                "{ updateNewMessage\\n  message: { message }\\n}"))
+                dump,
+                42, "hello"))
+
+    def test_updates_hook_decodes_nested_tl_vectors(self):
+        path = self.plugin("updates_dump", '''
+from base_plugin import BasePlugin, HookResult
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_hook("TL_updates")
+    def on_updates_hook(self, name, account, updates):
+        self.set_setting("first", (updates.__tl_type__,
+            updates.updates[0].__tl_type__,
+            updates.updates[0].message.id,
+            updates.updates[0].message.message))
+        return HookResult()
+''')
+        self.runtime.load(path)
+        dump = '''{ updates
+  updates: [ vector<0x00000000> (1)
+    { updateNewMessage
+      message: { message
+        id: 17 [INT],
+        message: "from update container" [STRING]
+      },
+      pts: 18 [INT],
+      pts_count: 1 [INT]
+    },
+  ],
+  users: [ vector<0x00000000> (0) ],
+  chats: [ vector<0x00000000> (0) ],
+  date: 19 [INT],
+  seq: 20 [INT]
+}'''
+        result = self.runtime.dispatch_event_hook("updates", "TL_updates", 4,
+            {"__tl_dump__": dump})
+        self.assertEqual(result["plugins"], ["updates_dump"])
+        self.assertEqual(self.runtime._plugins["updates_dump"][0].get_setting("first"),
+            ("updates", "updateNewMessage", 17, "from update container"))
 
     def test_event_hook_cancel_and_modify_final_stop_chain(self):
         first = self.plugin("first", '''

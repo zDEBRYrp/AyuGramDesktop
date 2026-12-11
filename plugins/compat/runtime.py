@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import hashlib
 import io
+import json
 import re
 import shutil
 import stat
@@ -60,6 +61,146 @@ def _hook_json(value):
     if isinstance(value, (tuple, list)):
         return [_hook_json(item) for item in value]
     return value
+
+
+class _TlDumpParser:
+    """Decode the named, human-readable TL dump emitted by Desktop's schema writer."""
+
+    def __init__(self, source):
+        self.source = source
+        self.position = 0
+
+    def _skip(self):
+        while self.position < len(self.source) and (
+            self.source[self.position].isspace()
+            or self.source[self.position] == ","
+        ):
+            self.position += 1
+
+    def _until(self, chars):
+        start = self.position
+        while self.position < len(self.source) and self.source[self.position] not in chars:
+            self.position += 1
+        return self.source[start:self.position]
+
+    def _object(self):
+        if self.source[self.position] != "{":
+            raise ValueError("Expected a TL object")
+        self.position += 1
+        self._skip()
+        name = self._until(" \t\r\n}").strip()
+        if not name:
+            raise ValueError("Missing TL constructor name")
+        result = {"__tl_type__": name}
+        while True:
+            self._skip()
+            if self.position >= len(self.source):
+                raise ValueError("Unclosed TL object")
+            if self.source[self.position] == "}":
+                self.position += 1
+                return result
+            key = self._until(":\r\n}").strip()
+            if not key or self.position >= len(self.source) or self.source[self.position] != ":":
+                raise ValueError("Malformed TL field")
+            self.position += 1
+            self._skip()
+            result[key] = self._value()
+
+    def _vector(self):
+        self.position += 1
+        header = self._until("\r\n]").strip()
+        if not header.lower().startswith("vector<"):
+            raise ValueError("Unsupported TL bracket value")
+        if self.position < len(self.source) and self.source[self.position] in "\r\n":
+            while self.position < len(self.source) and self.source[self.position].isspace():
+                self.position += 1
+        values = []
+        while True:
+            self._skip()
+            if self.position >= len(self.source):
+                raise ValueError("Unclosed TL vector")
+            if self.source[self.position] == "]":
+                self.position += 1
+                return values
+            values.append(self._value())
+
+    def _atom(self):
+        start = self.position
+        quoted = False
+        escaped = False
+        while self.position < len(self.source):
+            char = self.source[self.position]
+            if quoted:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    quoted = False
+            elif char == '"':
+                quoted = True
+            elif char in ",\r\n}":
+                break
+            self.position += 1
+        raw = self.source[start:self.position].strip()
+        if not raw:
+            raise ValueError("Empty TL value")
+        match = re.fullmatch(r'(.*) \[([A-Z0-9 ]+)\]', raw, re.DOTALL)
+        value = match.group(1).strip() if match else raw
+        kind = match.group(2) if match else ""
+        if value.startswith('"'):
+            try:
+                return json.loads(value)
+            except json.JSONDecodeError:
+                return value[1:-1]
+        if kind in ("INT", "LONG", "FLAGS", "FLAGS64"):
+            try:
+                return int(value)
+            except ValueError:
+                return value
+        if kind == "DOUBLE":
+            try:
+                return float(value)
+            except ValueError:
+                return value
+        if value in ("true", "false"):
+            return value == "true"
+        return value
+
+    def _value(self):
+        if self.position >= len(self.source):
+            raise ValueError("Missing TL value")
+        char = self.source[self.position]
+        if char == "{":
+            value = self._object()
+            if value.get("__tl_type__") == "boolTrue":
+                return True
+            if value.get("__tl_type__") == "boolFalse":
+                return False
+            return value
+        if char == "[":
+            return self._vector()
+        return self._atom()
+
+    def parse(self):
+        self._skip()
+        value = self._object()
+        self._skip()
+        if self.position != len(self.source):
+            raise ValueError("Trailing data after TL object")
+        return value
+
+
+def _decode_tl_dump(payload):
+    dump = payload.get("__tl_dump__")
+    if not isinstance(dump, str):
+        return payload
+    try:
+        result = _TlDumpParser(dump).parse()
+    except (ValueError, RecursionError):
+        return payload
+    result["__tl_dump__"] = dump
+    return result
 
 
 @dataclass
@@ -602,7 +743,7 @@ class PluginRuntime:
         elif mtp_response:
             current = _hook_object(payload["__mtp_response__"])
         elif kind in ("update", "updates") and isinstance(payload, dict):
-            current = _hook_object(payload)
+            current = _hook_object(_decode_tl_dump(payload))
         else:
             current = payload
         if kind == "post_request" and isinstance(error, str) and error:
