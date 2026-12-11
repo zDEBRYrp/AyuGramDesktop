@@ -152,6 +152,23 @@ class Hello(BasePlugin):
             admin_rights=SimpleNamespace(flags=1))))
         self.assertEqual(ChatObject.ACTION_MANAGE_WELCOME, 28)
 
+        restrictions = SimpleNamespace(is_channel=True, megagroup=True,
+            can_send_messages=True, can_send_photos=False,
+            can_send_videos=True, can_send_round_video=False,
+            can_send_voice=True, can_send_music=False,
+            can_send_documents=True, can_send_stickers=False,
+            can_send_gifs=False, can_send_polls=True,
+            can_send_embed_links=True, can_send_media=True)
+        self.assertTrue(ChatObject.canSendMessages(restrictions))
+        self.assertTrue(ChatObject.canSendPlain(restrictions))
+        self.assertFalse(ChatObject.canSendPhoto(restrictions))
+        self.assertTrue(ChatObject.canSendVideo(restrictions))
+        self.assertTrue(ChatObject.canSendVoice(restrictions))
+        self.assertTrue(ChatObject.canSendDocument(restrictions))
+        self.assertTrue(ChatObject.canSendPolls(restrictions))
+        self.assertTrue(ChatObject.canSendEmbed(restrictions))
+        self.assertTrue(ChatObject.canSendAnyMedia(restrictions))
+
     def test_order_and_final(self):
         first = self.plugin("first", '''
 class First(BasePlugin):

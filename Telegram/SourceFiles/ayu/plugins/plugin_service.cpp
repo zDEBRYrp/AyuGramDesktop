@@ -6,6 +6,7 @@
 #include "data/data_channel.h"
 #include "data/data_peer_id.h"
 #include "data/data_chat.h"
+#include "data/data_chat_participant_status.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
 #include "dialogs/dialogs_row.h"
@@ -169,6 +170,8 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 				{"title", peer->name()},
 				{"is_channel", false},
 				{"participants_count", chat->count},
+				{"creator", chat->amCreator()},
+				{"left", !chat->amIn()},
 			});
 		} else if (const auto channel = peer->asChannel()) {
 			dialogId = -qint64(peerToChannel(peer->id).bare);
@@ -180,7 +183,46 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 				{"access_hash", QString::number(channel->accessHash())},
 				{"megagroup", channel->isMegagroup()},
 				{"gigagroup", channel->isGigagroup()},
+				{"forum", channel->isForum()},
+				{"monoforum", channel->isMonoforum()},
+				{"creator", channel->amCreator()},
+				{"left", !channel->amIn()},
 			});
+		}
+		if (result.contains(QStringLiteral("chat"))) {
+			auto chatContext = result.value(QStringLiteral("chat")).toObject();
+			const auto canSend = [peer](ChatRestriction restriction) {
+				return Data::CanSend(peer, restriction);
+			};
+			const auto canSendPhotos = canSend(ChatRestriction::SendPhotos);
+			const auto canSendVideos = canSend(ChatRestriction::SendVideos);
+			const auto canSendRound = canSend(ChatRestriction::SendVideoMessages);
+			const auto canSendVoice = canSend(ChatRestriction::SendVoiceMessages);
+			const auto canSendMusic = canSend(ChatRestriction::SendMusic);
+			const auto canSendFiles = canSend(ChatRestriction::SendFiles);
+			const auto canSendStickers = canSend(ChatRestriction::SendStickers);
+			const auto canSendGifs = canSend(ChatRestriction::SendGifs);
+			const auto canSendPolls = canSend(ChatRestriction::SendPolls);
+			const auto permissions = QJsonObject{
+				{"can_send_messages", canSend(ChatRestriction::SendOther)},
+				{"can_send_photos", canSendPhotos},
+				{"can_send_videos", canSendVideos},
+				{"can_send_round_video", canSendRound},
+				{"can_send_voice", canSendVoice},
+				{"can_send_music", canSendMusic},
+				{"can_send_documents", canSendFiles},
+				{"can_send_stickers", canSendStickers},
+				{"can_send_gifs", canSendGifs},
+				{"can_send_polls", canSendPolls},
+				{"can_send_embed_links", canSend(ChatRestriction::EmbedLinks)},
+				{"can_send_media", canSendPhotos || canSendVideos
+					|| canSendRound || canSendVoice || canSendMusic
+					|| canSendFiles || canSendStickers || canSendGifs},
+			};
+			for (auto i = permissions.begin(); i != permissions.end(); ++i) {
+				chatContext.insert(i.key(), i.value());
+			}
+			result.insert(QStringLiteral("chat"), chatContext);
 		}
 		result.insert(QStringLiteral("dialog_id"), double(dialogId));
 	}

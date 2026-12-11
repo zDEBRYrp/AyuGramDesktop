@@ -787,6 +787,62 @@ class ChatObject:
 			return bool(rights.get("flags", 0))
 		return bool(getattr(rights, "flags", 0))
 
+	@staticmethod
+	def _can_send(chat, permission):
+		return chat is not None and bool(getattr(chat, permission, False))
+
+	@classmethod
+	def canSendMessages(cls, chat):
+		return cls._can_send(chat, "can_send_messages")
+
+	@classmethod
+	def canSendPlain(cls, chat):
+		return cls.canSendMessages(chat)
+
+	@classmethod
+	def canSendPhoto(cls, chat):
+		return cls._can_send(chat, "can_send_photos")
+
+	@classmethod
+	def canSendVideo(cls, chat):
+		return cls._can_send(chat, "can_send_videos")
+
+	@classmethod
+	def canSendRoundVideo(cls, chat):
+		return cls._can_send(chat, "can_send_round_video")
+
+	@classmethod
+	def canSendVoice(cls, chat):
+		return cls._can_send(chat, "can_send_voice")
+
+	@classmethod
+	def canSendMusic(cls, chat):
+		return cls._can_send(chat, "can_send_music")
+
+	@classmethod
+	def canSendDocument(cls, chat):
+		return cls._can_send(chat, "can_send_documents")
+
+	@classmethod
+	def canSendStickers(cls, chat):
+		return cls._can_send(chat, "can_send_stickers")
+
+	@classmethod
+	def canSendGifs(cls, chat):
+		return cls._can_send(chat, "can_send_gifs")
+
+	@classmethod
+	def canSendPolls(cls, chat):
+		return cls._can_send(chat, "can_send_polls")
+
+	@classmethod
+	def canSendEmbed(cls, chat):
+		return cls._can_send(chat, "can_send_embed_links")
+
+	@classmethod
+	def canSendAnyMedia(cls, chat):
+		return cls._can_send(chat, "can_send_media")
+
 
 class UserObject:
 	REPLY_BOT = 1271266957
