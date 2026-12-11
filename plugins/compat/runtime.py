@@ -39,6 +39,17 @@ def _plugin_scope(plugin, account=None):
         yield
 
 
+def _materialize_custom_rows(plugin, rows):
+    rows = list(rows)
+    for row in rows:
+        if not isinstance(row, Custom) or row.factory is None:
+            continue
+        build = getattr(row.factory, "_desktop_build", None)
+        if callable(build):
+            row.view, row.item = build(plugin, row)
+    return rows
+
+
 def _hook_object(value):
     if isinstance(value, dict):
         fields = {}
@@ -693,7 +704,8 @@ class PluginRuntime:
         plugin = self._plugins[plugin_id][0]
         with _plugin_scope(plugin):
             result = []
-            for row in plugin.create_settings():
+            rows = _materialize_custom_rows(plugin, plugin.create_settings())
+            for row in rows:
                 item = describe(row)
                 key = getattr(row, "key", None)
                 if key is not None:
@@ -751,14 +763,24 @@ class PluginRuntime:
         if any(isinstance(index, bool) or not isinstance(index, int) or index < 0
                 for index in view_path):
             raise ValueError("Custom setting view path must contain non-negative integers")
-        if action not in {"click", "text", "checked"}:
+        if action not in {"click", "text", "checked", "factory_click",
+                "factory_long_click"}:
             raise ValueError(f"Unknown custom setting view action: {action}")
         plugin = self._plugins[plugin_id][0]
         with _plugin_scope(plugin):
-            rows = plugin.create_settings()
+            rows = _materialize_custom_rows(plugin, plugin.create_settings())
         if row_index >= len(rows) or not isinstance(rows[row_index], Custom):
             raise IndexError("Plugin settings row is not a custom row")
         view = rows[row_index].view
+        row = rows[row_index]
+        if action in {"factory_click", "factory_long_click"}:
+            callback_name = "on_click" if action == "factory_click" else "on_long_click"
+            callback = getattr(row.factory, callback_name, None)
+            if not callable(callback):
+                return {"invoked": False}
+            with _plugin_scope(plugin):
+                result = callback(plugin, row.item, view)
+            return {"invoked": bool(result) if action == "factory_long_click" else True}
         if view is None:
             raise ValueError("Custom setting does not contain an Android View")
         from android_views import ViewGroup

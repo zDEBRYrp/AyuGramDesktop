@@ -96,6 +96,74 @@ class Custom:
     type: str = field(default="custom", init=False)
 
 
+class _FactoryInstance:
+    def __init__(self, factory):
+        self.java = factory
+
+
+class SimpleSettingFactory:
+    """Python implementation of exteraGram's high-level custom row factory."""
+
+    def __init__(self, create_view, bind_view, *, is_clickable=False,
+            is_shadow=False, create_item=None, on_click=None, on_long_click=None,
+            attached_view=None, equals=None, content_equals=None):
+        if not callable(create_view) or not callable(bind_view):
+            raise TypeError("create_view and bind_view must be callable")
+        for name, value in (("is_clickable", is_clickable), ("is_shadow", is_shadow)):
+            if type(value) is not bool:
+                raise TypeError(f"{name} must be a boolean")
+        for name, callback in (("create_item", create_item), ("on_click", on_click),
+                ("on_long_click", on_long_click), ("attached_view", attached_view),
+                ("equals", equals), ("content_equals", content_equals)):
+            if callback is not None and not callable(callback):
+                raise TypeError(f"{name} must be callable")
+        self.create_view = create_view
+        self.bind_view = bind_view
+        self.is_clickable = is_clickable
+        self.is_shadow = is_shadow
+        self.create_item = create_item
+        self.on_click = on_click
+        self.on_long_click = on_long_click
+        self.attached_view = attached_view
+        self.equals = equals
+        self.content_equals = content_equals
+        self.instance = _FactoryInstance(self)
+        self._released = False
+
+    def __call__(self, *factory_args, **row_options):
+        if self._released:
+            raise RuntimeError("SimpleSettingFactory has been released")
+        return Custom(factory=self.instance.java, factory_args=factory_args,
+            **row_options)
+
+    def release(self):
+        self._released = True
+
+    def _desktop_build(self, plugin, setting):
+        if self._released:
+            raise RuntimeError("SimpleSettingFactory has been released")
+        from client_utils import get_selected_account
+        try:
+            account = get_selected_account()
+        except RuntimeError:
+            account = 0
+        from android_telegram import DesktopFragment
+        fragment = DesktopFragment.getInstance(account)
+        context = fragment.getParentActivity() if fragment is not None else None
+        item = (self.create_item(plugin, setting, setting.factory_args)
+            if self.create_item else None)
+        if item is None:
+            from android_telegram import _DesktopUItem
+            item = _DesktopUItem("custom")
+        view = self.create_view(context, None, account, 0, None)
+        if not callable(getattr(view, "serialize", None)):
+            raise TypeError("SimpleSettingFactory.create_view must return an Android View")
+        self.bind_view(view, item, False, None, None)
+        if self.attached_view:
+            self.attached_view(None, view, item)
+        return view, item
+
+
 def describe(row: Any) -> dict:
     if not isinstance(row, (Header, Divider, Text, Input, Switch, Selector, EditText, Custom)):
         raise TypeError(f"Unsupported plugin settings row: {type(row).__name__}")
@@ -109,9 +177,16 @@ def describe(row: Any) -> dict:
             if not callable(serialize):
                 raise TypeError("Custom setting view must be an Android View")
             result["view"] = serialize()
-            result["custom_kind"] = "view"
-        elif row.factory is not None:
+        if row.factory is not None:
             result["custom_kind"] = "factory"
+            result["factory_clickable"] = bool(
+                getattr(row.factory, "is_clickable", False))
+            result["factory_shadow"] = bool(
+                getattr(row.factory, "is_shadow", False))
+            result["factory_has_on_click"] = callable(
+                getattr(row.factory, "on_click", None))
+        elif row.view is not None:
+            result["custom_kind"] = "view"
         elif row.item is not None:
             result["custom_kind"] = "item"
             to_dict = getattr(row.item, "to_dict", None)

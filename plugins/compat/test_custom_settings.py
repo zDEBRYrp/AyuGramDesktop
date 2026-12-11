@@ -17,7 +17,22 @@ from android.view import Gravity, View
 from android.widget import CheckBox, CompoundButton, LinearLayout, TextView
 from base_plugin import BasePlugin
 from org.telegram.ui.Components import LayoutHelper, UItem
-from ui.settings import Custom
+from ui.settings import Custom, SimpleSettingFactory
+
+def create_factory_view(context, list_view, current_account, class_guid, resources_provider):
+    layout = LinearLayout(context)
+    layout.addView(TextView(context))
+    return layout
+
+def bind_factory_view(view, item, divider, adapter, list_view):
+    view.getChildAt(0).setText(item.text)
+
+def factory_clicked(plugin, item, view):
+    plugin.set_setting("factory_clicked", item.text)
+
+factory = SimpleSettingFactory(create_factory_view, bind_factory_view,
+    is_clickable=True, create_item=lambda plugin, setting, args: UItem("custom", args[0]),
+    on_click=factory_clicked)
 __id__ = "custom_view"
 __name__ = "Custom View"
 class CustomViewPlugin(BasePlugin):
@@ -38,7 +53,8 @@ class CustomViewPlugin(BasePlugin):
                 plugin.set_setting("enabled", checked)
         toggle.setOnCheckedChangeListener(Toggle())
         layout.addView(toggle)
-        return [Custom(view=layout), Custom(item=UItem.asShadow("Example shadow"))]
+        return [Custom(view=layout), Custom(item=UItem.asShadow("Example shadow")),
+            factory("Factory argument")]
 ''', encoding="utf-8")
 		self.runtime = PluginRuntime()
 		self.runtime.load(self.path)
@@ -58,6 +74,9 @@ class CustomViewPlugin(BasePlugin):
 		self.assertEqual(rows[0]["view"]["children"][1]["type"], "check_box")
 		self.assertEqual(rows[1]["custom_kind"], "item")
 		self.assertEqual(rows[1]["item"], {"kind": "shadow", "text": "Example shadow"})
+		self.assertEqual(rows[2]["custom_kind"], "factory")
+		self.assertTrue(rows[2]["factory_clickable"])
+		self.assertEqual(rows[2]["view"]["children"][0]["text"], "Factory argument")
 		json.dumps(rows)
 		result = dispatch(self.runtime, {"op": "custom_setting_view_action",
 			"id": "custom_view", "row_index": 0, "view_path": [0],
@@ -69,6 +88,12 @@ class CustomViewPlugin(BasePlugin):
 			"action": "checked", "value": True})
 		self.assertEqual(result, {"invoked": True})
 		self.assertTrue(self.runtime._plugins["custom_view"][0].get_setting("enabled"))
+		result = dispatch(self.runtime, {"op": "custom_setting_view_action",
+			"id": "custom_view", "row_index": 2, "view_path": [],
+			"action": "factory_click"})
+		self.assertEqual(result, {"invoked": True})
+		self.assertEqual(self.runtime._plugins["custom_view"][0].get_setting(
+			"factory_clicked"), "Factory argument")
 
 	def test_custom_view_action_rejects_bad_path_and_target(self):
 		with self.assertRaisesRegex(IndexError, "out of range"):

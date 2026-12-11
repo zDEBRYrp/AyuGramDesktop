@@ -852,7 +852,29 @@ private:
 					if (!customView.isEmpty()) {
 						auto count = 0;
 						if (auto customWidget = buildCustomView(customView, {}, count, 0, int(i))) {
-							layout->addWidget(customWidget);
+							if (customKind == QStringLiteral("factory")
+								&& row.value(QStringLiteral("factory_shadow")).toBool()) {
+								auto shadow = new QFrame(content);
+								shadow->setFrameShape(QFrame::StyledPanel);
+								auto shadowLayout = new QVBoxLayout(shadow);
+								shadowLayout->setContentsMargins(8, 8, 8, 8);
+								shadowLayout->addWidget(customWidget);
+								customWidget = shadow;
+							}
+							if (customKind == QStringLiteral("factory")
+								&& row.value(QStringLiteral("factory_clickable")).toBool()) {
+								auto button = new QPushButton(content);
+								button->setFlat(true);
+								auto buttonLayout = new QVBoxLayout(button);
+								buttonLayout->setContentsMargins(0, 0, 0, 0);
+								buttonLayout->addWidget(customWidget);
+								connect(button, &QPushButton::clicked, button, [invokeCustomView, i] {
+									invokeCustomView(int(i), {}, QStringLiteral("factory_click"));
+								});
+								layout->addWidget(button);
+							} else {
+								layout->addWidget(customWidget);
+							}
 						} else {
 							layout->addWidget(new QLabel(
 								QStringLiteral("Custom view содержит неподдерживаемые Android-виджеты."),
