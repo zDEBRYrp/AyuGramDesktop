@@ -692,9 +692,100 @@ NotificationCenter.ObserversGroup = _NotificationObserversGroup
 
 
 class ChatObject:
+	CHAT_TYPE_CHAT = 0
+	CHAT_TYPE_CHANNEL = 2
+	CHAT_TYPE_USER = 3
+	CHAT_TYPE_MEGAGROUP = 4
+	CHAT_TYPE_FORUM = 5
+	ACTION_PIN = 0
+	ACTION_CHANGE_INFO = 1
+	ACTION_BLOCK_USERS = 2
+	ACTION_INVITE = 3
+	ACTION_ADD_ADMINS = 4
+	ACTION_POST = 5
+	ACTION_SEND = 6
+	ACTION_SEND_MEDIA = 7
+	ACTION_SEND_STICKERS = 8
+	ACTION_EMBED_LINKS = 9
+	ACTION_SEND_POLLS = 10
+	ACTION_VIEW = 11
+	ACTION_EDIT_MESSAGES = 12
+	ACTION_DELETE_MESSAGES = 13
+	ACTION_MANAGE_CALLS = 14
+	ACTION_MANAGE_TOPICS = 15
+	ACTION_SEND_PHOTO = 16
+	ACTION_SEND_VIDEO = 17
+	ACTION_SEND_MUSIC = 18
+	ACTION_SEND_DOCUMENTS = 19
+	ACTION_SEND_VOICE = 20
+	ACTION_SEND_ROUND = 21
+	ACTION_SEND_TEXT = 22
+	ACTION_SEND_PLAIN = 22
+	ACTION_SEND_GIFS = 23
+	ACTION_MANAGE_DIRECT = 24
+	ACTION_MANAGE_TAGS = 25
+	ACTION_SEND_REACTIONS = 26
+	ACTION_MANAGE_LINKED_CHATS = 27
+	ACTION_MANAGE_WELCOME = 28
+	VIDEO_FRAME_NO_FRAME = 0
+	VIDEO_FRAME_REQUESTING = 1
+	VIDEO_FRAME_HAS_FRAME = 2
+
 	@staticmethod
 	def isChannel(chat):
-		return bool(getattr(chat, "is_channel", False))
+		return chat is not None and bool(getattr(chat, "is_channel", False))
+
+	@staticmethod
+	def isChannelOrGiga(chat):
+		return ChatObject.isChannel(chat) and (
+			not getattr(chat, "megagroup", False)
+			or getattr(chat, "gigagroup", False))
+
+	@staticmethod
+	def isMegagroup(chat):
+		return ChatObject.isChannel(chat) and bool(
+			getattr(chat, "megagroup", False))
+
+	@staticmethod
+	def isChannelAndNotMegaGroup(chat):
+		return ChatObject.isChannel(chat) and not ChatObject.isMegagroup(chat)
+
+	@staticmethod
+	def isForum(chat):
+		return chat is not None and bool(getattr(chat, "forum", False))
+
+	@staticmethod
+	def isMonoForum(chat):
+		return chat is not None and bool(getattr(chat, "monoforum", False))
+
+	@staticmethod
+	def isNotInChat(chat):
+		return chat is None or any(bool(getattr(chat, field, False))
+			for field in ("empty", "forbidden", "left", "kicked", "deactivated"))
+
+	@staticmethod
+	def isInChat(chat):
+		return not ChatObject.isNotInChat(chat)
+
+	@staticmethod
+	def isKickedFromChat(chat):
+		return chat is None or any(bool(getattr(chat, field, False))
+			for field in ("empty", "forbidden", "kicked"))
+
+	@staticmethod
+	def isCreator(chat):
+		return chat is not None and bool(getattr(chat, "creator", False))
+
+	@staticmethod
+	def hasAdminRights(chat):
+		if chat is None:
+			return False
+		if ChatObject.isCreator(chat):
+			return True
+		rights = getattr(chat, "admin_rights", None)
+		if isinstance(rights, dict):
+			return bool(rights.get("flags", 0))
+		return bool(getattr(rights, "flags", 0))
 
 
 class UserObject:

@@ -130,6 +130,28 @@ class Hello(BasePlugin):
         self.assertEqual(DialogObject.getLastMessageOrDraftDate(
             SimpleNamespace(last_message_date=10), SimpleNamespace(date=12)), 12)
 
+    def test_chat_object_classifies_channel_types_and_membership(self):
+        from types import SimpleNamespace
+        from org.telegram.messenger import ChatObject
+
+        broadcast = SimpleNamespace(is_channel=True)
+        megagroup = SimpleNamespace(is_channel=True, megagroup=True)
+        giga = SimpleNamespace(is_channel=True, megagroup=True, gigagroup=True)
+        forum = SimpleNamespace(is_channel=True, megagroup=True, forum=True)
+        self.assertTrue(ChatObject.isChannel(broadcast))
+        self.assertTrue(ChatObject.isChannelAndNotMegaGroup(broadcast))
+        self.assertTrue(ChatObject.isMegagroup(megagroup))
+        self.assertFalse(ChatObject.isChannelOrGiga(megagroup))
+        self.assertTrue(ChatObject.isChannelOrGiga(giga))
+        self.assertTrue(ChatObject.isForum(forum))
+        self.assertFalse(ChatObject.isMonoForum(forum))
+        self.assertTrue(ChatObject.isInChat(megagroup))
+        self.assertTrue(ChatObject.isNotInChat(SimpleNamespace(left=True)))
+        self.assertTrue(ChatObject.isKickedFromChat(SimpleNamespace(kicked=True)))
+        self.assertTrue(ChatObject.hasAdminRights(SimpleNamespace(
+            admin_rights=SimpleNamespace(flags=1))))
+        self.assertEqual(ChatObject.ACTION_MANAGE_WELCOME, 28)
+
     def test_order_and_final(self):
         first = self.plugin("first", '''
 class First(BasePlugin):
