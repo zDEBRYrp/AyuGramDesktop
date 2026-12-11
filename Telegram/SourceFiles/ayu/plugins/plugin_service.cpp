@@ -161,6 +161,8 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 				{"last_name", user->lastName},
 				{"username", user->username()},
 				{"bot", user->isBot()},
+				{"about", user->about()},
+				{"full_loaded", user->wasFullUpdated()},
 				{"access_hash", QString::number(user->accessHash())},
 			});
 		} else if (const auto chat = peer->asChat()) {
@@ -170,6 +172,8 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 				{"title", peer->name()},
 				{"is_channel", false},
 				{"participants_count", chat->count},
+				{"about", chat->about()},
+				{"full_loaded", chat->wasFullUpdated()},
 				{"creator", chat->amCreator()},
 				{"left", !chat->amIn()},
 				{"has_admin_rights", chat->hasAdminRights()},
@@ -187,6 +191,8 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 				{"title", peer->name()},
 				{"is_channel", true},
 				{"participants_count", channel->membersCount()},
+				{"about", channel->about()},
+				{"full_loaded", channel->wasFullUpdated()},
 				{"access_hash", QString::number(channel->accessHash())},
 				{"megagroup", channel->isMegagroup()},
 				{"gigagroup", channel->isGigagroup()},
@@ -249,6 +255,8 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 		{"last_name", self->lastName},
 		{"username", self->username()},
 		{"bot", self->isBot()},
+		{"about", self->about()},
+		{"full_loaded", self->wasFullUpdated()},
 		{"self", true},
 		{"access_hash", QString::number(self->accessHash())},
 	});
@@ -276,6 +284,8 @@ QJsonObject BuildAccountContext(Main::Session &session) {
 			{"last_name", user->lastName},
 			{"username", user->username()},
 			{"bot", user->isBot()},
+			{"about", user->about()},
+			{"full_loaded", user->wasFullUpdated()},
 			{"contact", true},
 			{"access_hash", QString::number(user->accessHash())},
 		});

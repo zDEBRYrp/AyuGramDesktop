@@ -179,6 +179,28 @@ class Hello(BasePlugin):
         self.assertTrue(ChatObject.canDeleteMessages(restrictions))
         self.assertFalse(ChatObject.canPost(restrictions))
 
+    def test_messages_controller_exposes_only_loaded_full_peer_snapshots(self):
+        from client_utils import peer_scope
+        from android_telegram import MessagesController
+
+        self.runtime.set_account_context(5, {"contact_users": [
+            {"id": 88, "first_name": "Full", "about": "loaded bio",
+                "full_loaded": True},
+            {"id": 89, "first_name": "Basic", "about": "",
+                "full_loaded": False},
+        ]})
+        controller = MessagesController.getInstance(5)
+        with peer_scope({"chat": {"id": 77, "title": "Full group",
+                "about": "group bio", "participants_count": 14,
+                "full_loaded": True}}, 5):
+            full_chat = controller.getChatFull(77)
+            self.assertEqual((full_chat.id, full_chat.about,
+                full_chat.participants_count), (77, "group bio", 14))
+            self.assertIsNone(controller.getChatFull(78))
+        full_user = controller.getUserFull(88)
+        self.assertEqual((full_user.id, full_user.about), (88, "loaded bio"))
+        self.assertIsNone(controller.getUserFull(89))
+
     def test_order_and_final(self):
         first = self.plugin("first", '''
 class First(BasePlugin):

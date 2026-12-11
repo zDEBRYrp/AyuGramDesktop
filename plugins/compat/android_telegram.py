@@ -29,7 +29,7 @@ def _peer_context_for_account(account):
 		try:
 			context_account = get_selected_account()
 		except RuntimeError:
-			return {}
+			return base
 	return {**base, **context} if context_account == account else base
 
 # Generated from exteraGram NotificationCenter.java at b4d852f.
@@ -1281,6 +1281,14 @@ class MessagesController:
 			return None
 		return SimpleNamespace(**chat)
 
+	def getChatFull(self, chat_id):
+		chat = self.getChat(chat_id)
+		if chat is None or not getattr(chat, "full_loaded", False):
+			return None
+		return SimpleNamespace(id=chat.id, about=getattr(chat, "about", ""),
+			participants_count=getattr(chat, "participants_count", 0),
+			full_loaded=True)
+
 	def getUser(self, user_id):
 		if isinstance(user_id, bool) or not isinstance(user_id, int):
 			return None
@@ -1292,6 +1300,13 @@ class MessagesController:
 			if isinstance(user, dict) and user.get("id") == user_id:
 				return SimpleNamespace(**user)
 		return None
+
+	def getUserFull(self, user_id):
+		user = self.getUser(user_id)
+		if user is None or not getattr(user, "full_loaded", False):
+			return None
+		return SimpleNamespace(id=user_id, user_id=user_id,
+			about=getattr(user, "about", ""), full_loaded=True)
 
 	def getUserOrChat(self, dialog_id):
 		"""Resolve Telegram's signed dialog ID to its cached user or chat."""
