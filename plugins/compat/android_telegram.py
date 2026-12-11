@@ -780,6 +780,8 @@ class ChatObject:
 	def hasAdminRights(chat):
 		if chat is None:
 			return False
+		if hasattr(chat, "has_admin_rights"):
+			return bool(chat.has_admin_rights)
 		if ChatObject.isCreator(chat):
 			return True
 		rights = getattr(chat, "admin_rights", None)
@@ -842,6 +844,30 @@ class ChatObject:
 	@classmethod
 	def canSendAnyMedia(cls, chat):
 		return cls._can_send(chat, "can_send_media")
+
+	@classmethod
+	def canChangeChatInfo(cls, chat):
+		return cls._can_send(chat, "can_change_info")
+
+	@classmethod
+	def canAddUsers(cls, chat):
+		return cls._can_send(chat, "can_add_users")
+
+	@classmethod
+	def canAddAdmins(cls, chat):
+		return cls._can_send(chat, "can_add_admins")
+
+	@classmethod
+	def canBlockUsers(cls, chat):
+		return cls._can_send(chat, "can_block_users")
+
+	@classmethod
+	def canDeleteMessages(cls, chat):
+		return cls._can_send(chat, "can_delete_messages")
+
+	@classmethod
+	def canPost(cls, chat):
+		return cls._can_send(chat, "can_post_messages")
 
 
 class UserObject:

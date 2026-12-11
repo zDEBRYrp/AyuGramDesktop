@@ -165,14 +165,21 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 			});
 		} else if (const auto chat = peer->asChat()) {
 			dialogId = -qint64(peerToChat(peer->id).bare);
-			result.insert(QStringLiteral("chat"), QJsonObject{
+			const auto chatContext = QJsonObject{
 				{"id", double(peerToChat(peer->id).bare)},
 				{"title", peer->name()},
 				{"is_channel", false},
 				{"participants_count", chat->count},
 				{"creator", chat->amCreator()},
 				{"left", !chat->amIn()},
-			});
+				{"has_admin_rights", chat->hasAdminRights()},
+				{"can_change_info", chat->canEditInformation()},
+				{"can_add_users", chat->canAddMembers()},
+				{"can_add_admins", chat->canAddAdmins()},
+				{"can_block_users", chat->canBanMembers()},
+				{"can_delete_messages", chat->canDeleteMessages()},
+			};
+			result.insert(QStringLiteral("chat"), chatContext);
 		} else if (const auto channel = peer->asChannel()) {
 			dialogId = -qint64(peerToChannel(peer->id).bare);
 			result.insert(QStringLiteral("chat"), QJsonObject{
@@ -187,6 +194,13 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 				{"monoforum", channel->isMonoforum()},
 				{"creator", channel->amCreator()},
 				{"left", !channel->amIn()},
+				{"has_admin_rights", channel->hasAdminRights()},
+				{"can_change_info", channel->canEditInformation()},
+				{"can_add_users", channel->canAddMembers()},
+				{"can_add_admins", channel->canAddAdmins()},
+				{"can_block_users", channel->canBanMembers()},
+				{"can_delete_messages", channel->canDeleteMessages()},
+				{"can_post_messages", channel->canPostMessages()},
 			});
 		}
 		if (result.contains(QStringLiteral("chat"))) {
