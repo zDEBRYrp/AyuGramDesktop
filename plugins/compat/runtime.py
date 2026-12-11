@@ -460,6 +460,8 @@ class PluginRuntime:
                     plugin.unhook_all()
                 except Exception:
                     plugin.logger.exception("Failed to remove method hooks after plugin load failure")
+                from android_telegram import NotificationCenter
+                NotificationCenter.removePluginObservers(plugin)
                 from file_utils import remove_plugin_file_handlers
                 remove_plugin_file_handlers(plugin)
             sys.modules.pop(module_name, None)
@@ -494,6 +496,8 @@ class PluginRuntime:
                 plugin.unhook_all()
             except Exception:
                 plugin.logger.exception("Failed to remove method hooks during plugin unload")
+            from android_telegram import NotificationCenter
+            NotificationCenter.removePluginObservers(plugin)
             from file_utils import remove_plugin_file_handlers
             remove_plugin_file_handlers(plugin)
             sys.modules.pop(module_name, None)

@@ -88,6 +88,32 @@ class Plugin(BasePlugin):
             self.runtime.load(path)
         self.assertFalse(ChatObject.isChannel(SimpleNamespace(is_channel=False)))
 
+    def test_notification_center_observers_are_account_scoped_and_unloaded(self):
+        from android_telegram import NotificationCenter
+
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from client_utils import NotificationCenterDelegate, get_notification_center
+from org.telegram.messenger import NotificationCenter
+class Delegate(NotificationCenterDelegate):
+    def didReceivedNotification(self, notification_id, account, *args):
+        self.plugin.set_setting("last", [notification_id, account, list(args)])
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.delegate = Delegate()
+        self.delegate.plugin = self
+        self.center = NotificationCenter.getInstance(4)
+        self.center.addObserver(self.delegate, NotificationCenter.didUpdateConnectionState)
+''')
+        center = NotificationCenter.getInstance(4)
+        center.postNotificationName(NotificationCenter.didUpdateConnectionState, "connected")
+        self.assertEqual(plugin.get_setting("last"), [
+            NotificationCenter.didUpdateConnectionState, 4, ["connected"]])
+        self.runtime.unload("xposed_test")
+        center.postNotificationName(NotificationCenter.didUpdateConnectionState, "disconnected")
+        self.assertEqual(plugin.get_setting("last"), [
+            NotificationCenter.didUpdateConnectionState, 4, ["connected"]])
+
 
 if __name__ == "__main__":
     unittest.main()

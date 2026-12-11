@@ -28,6 +28,13 @@ _request_lock = Lock()
 _request_callbacks = {}
 
 
+class NotificationCenterDelegate:
+	"""Python base matching Telegram's NotificationCenter callback interface."""
+
+	def didReceivedNotification(self, notification_id, account, *args):
+		pass
+
+
 @contextmanager
 def account_scope(account):
 	token = _account.set(account)
@@ -580,6 +587,15 @@ def get_messages_controller(account=None):
 	return MessagesController()
 
 
+def get_notification_center(account=None):
+	if account is None:
+		account = get_hook_account()
+		if account is None:
+			account = get_selected_account()
+	from android_telegram import NotificationCenter
+	return NotificationCenter.getInstance(account)
+
+
 def send_text(peer, text, *, account=None, parse_mode=None, **kwargs):
 	"""Send text using the same parameter contract as exteraGram's helper."""
 	params = {"peer": peer, "message": text}
@@ -852,7 +868,7 @@ def __getattr__(name):
 		"get_messages_controller", "get_contacts_controller", "get_media_data_controller",
 		"get_connections_manager", "get_location_controller", "get_notifications_controller",
 		"get_messages_storage", "get_send_messages_helper", "get_file_loader", "get_secret_chat_helper",
-		"get_download_controller", "get_notifications_settings", "get_notification_center", "get_media_controller",
+		"get_download_controller", "get_notifications_settings", "get_media_controller",
 		"get_user_config"}:
 		return _unsupported(name)
 	raise AttributeError(f"module 'client_utils' has no attribute {name!r}")

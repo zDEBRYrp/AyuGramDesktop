@@ -7,6 +7,86 @@ from types import SimpleNamespace
 from client_utils import get_peer_context, get_selected_account
 
 
+class NotificationCenterDelegate:
+	"""Python callback base matching Telegram's notification delegate."""
+
+	def didReceivedNotification(self, notification_id, account, *args):
+		pass
+
+
+class NotificationCenter:
+	"""Account-scoped observer center for desktop plugin callbacks."""
+
+	didUpdateConnectionState = 1
+	messagesDidLoad = 2
+	messagesDidLoaded = 2
+	updateInterfaces = 3
+	userInfoDidLoad = 4
+	closeChats = 5
+	_notification_ids = {
+		"didUpdateConnectionState": didUpdateConnectionState,
+		"messagesDidLoad": messagesDidLoad,
+		"messagesDidLoaded": messagesDidLoaded,
+		"updateInterfaces": updateInterfaces,
+		"userInfoDidLoad": userInfoDidLoad,
+		"closeChats": closeChats,
+	}
+	_instances = {}
+
+	def __init__(self, account):
+		self.account = account
+		self._observers = {}
+
+	@classmethod
+	def getInstance(cls, account=None):
+		if account is None:
+			account = get_selected_account()
+		if isinstance(account, bool) or not isinstance(account, int) or account < 0:
+			raise ValueError("NotificationCenter account must be a non-negative integer")
+		return cls._instances.setdefault(account, cls(account))
+
+	@classmethod
+	def _id(cls, name):
+		return cls._notification_ids.setdefault(name, len(cls._notification_ids) + 1)
+
+	def addObserver(self, observer, notification_id):
+		if not callable(getattr(observer, "didReceivedNotification", None)):
+			raise TypeError("observer must implement didReceivedNotification")
+		if isinstance(notification_id, bool) or not isinstance(notification_id, int):
+			raise TypeError("notification_id must be an integer")
+		observers = self._observers.setdefault(notification_id, [])
+		if observer not in observers:
+			observers.append(observer)
+			try:
+				from plugin_settings import _plugin
+				owner = _plugin()
+			except RuntimeError:
+				owner = None
+			if owner is not None:
+				setattr(observer, "__plugin_owner__", owner)
+
+	def removeObserver(self, observer, notification_id=None):
+		ids = (tuple(self._observers) if notification_id is None
+			else (notification_id,))
+		for current_id in ids:
+			observers = self._observers.get(current_id, [])
+			self._observers[current_id] = [item for item in observers if item is not observer]
+			if not self._observers[current_id]:
+				self._observers.pop(current_id, None)
+
+	def postNotificationName(self, notification_id, *args):
+		for observer in tuple(self._observers.get(notification_id, ())):
+			observer.didReceivedNotification(notification_id, self.account, *args)
+
+	@classmethod
+	def removePluginObservers(cls, plugin):
+		for center in tuple(cls._instances.values()):
+			for notification_id, observers in tuple(center._observers.items()):
+				for observer in tuple(observers):
+					if getattr(observer, "__plugin_owner__", None) is plugin:
+						center.removeObserver(observer, notification_id)
+
+
 class ChatObject:
 	@staticmethod
 	def isChannel(chat):
@@ -335,6 +415,7 @@ def install_modules():
 	messenger.ChatObject = ChatObject
 	messenger.DialogObject = DialogObject
 	messenger.UserConfig = UserConfig
+	messenger.NotificationCenter = NotificationCenter
 	tgnet.TLRPC = SimpleNamespace(
 		TL_channels_getFullChannel=_GetFullChannel,
 		TL_messages_getFullChat=_GetFullChat,
