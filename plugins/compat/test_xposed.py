@@ -1,0 +1,93 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+import sys
+
+from runtime import PluginRuntime
+
+
+class XposedCompatibilityTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.runtime = PluginRuntime(Path(self.temp.name) / "plugins")
+
+    def tearDown(self):
+        for plugin_id in tuple(self.runtime._plugins):
+            self.runtime.unload(plugin_id)
+        self.runtime.close()
+        self.temp.cleanup()
+
+    def _plugin(self, source):
+        path = Path(self.temp.name) / "xposed_plugin.py"
+        path.write_text('''__id__ = "xposed_test"
+__name__ = "Xposed Test"
+__version__ = "1"
+''' + source, encoding="utf-8")
+        self.runtime.load(path)
+        return self.runtime._plugins["xposed_test"][0]
+
+    def test_xposed_method_hook_filters_arguments_and_unloads_cleanly(self):
+        self.runtime  # Install the Android namespace before importing its class.
+        ChatObject = sys.modules["org.telegram.messenger"].ChatObject
+
+        self.assertFalse(ChatObject.isChannel(SimpleNamespace(is_channel=False)))
+        plugin = self._plugin('''
+from base_plugin import BasePlugin, MethodReplacement
+from hook_utils import get_method
+from org.telegram.messenger import ChatObject
+class ForceChannel(MethodReplacement):
+    def replace_hooked_method(self, param): return not param.args[0].is_channel
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        method = get_method(ChatObject, "isChannel")
+        self.handle = self.hook_method(method, ForceChannel(), priority=5)
+''')
+        self.assertTrue(ChatObject.isChannel(SimpleNamespace(is_channel=False)))
+        self.assertFalse(ChatObject.isChannel(SimpleNamespace(is_channel=True)))
+        self.assertEqual(len(plugin._method_hook_handles), 1)
+        self.runtime.unload("xposed_test")
+        self.assertFalse(ChatObject.isChannel(SimpleNamespace(is_channel=False)))
+
+    def test_replacement_and_manual_unhook(self):
+        from org.telegram.messenger import ChatObject
+
+        plugin = self._plugin('''
+from base_plugin import BasePlugin, MethodReplacement
+from hook_utils import get_method
+from org.telegram.messenger import ChatObject
+class AlwaysChannel(MethodReplacement):
+    def replace_hooked_method(self, param): return True
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.handle = self.hook_method(get_method(ChatObject, "isChannel"), AlwaysChannel())
+''')
+        chat = SimpleNamespace(is_channel=False)
+        self.assertTrue(ChatObject.isChannel(chat))
+        self.assertTrue(plugin.unhook_method(plugin.handle))
+        self.assertFalse(ChatObject.isChannel(chat))
+
+    def test_hook_load_failure_restores_patched_method(self):
+        from org.telegram.messenger import ChatObject
+
+        path = Path(self.temp.name) / "broken_hook.py"
+        path.write_text('''
+__id__ = "broken_hook"
+__name__ = "Broken Hook"
+from base_plugin import BasePlugin, MethodReplacement
+from hook_utils import get_method
+from org.telegram.messenger import ChatObject
+class AlwaysChannel(MethodReplacement):
+    def replace_hooked_method(self, param): return True
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.hook_method(get_method(ChatObject, "isChannel"), AlwaysChannel())
+        raise RuntimeError("fail after registering hook")
+''', encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "fail after registering hook"):
+            self.runtime.load(path)
+        self.assertFalse(ChatObject.isChannel(SimpleNamespace(is_channel=False)))
+
+
+if __name__ == "__main__":
+    unittest.main()

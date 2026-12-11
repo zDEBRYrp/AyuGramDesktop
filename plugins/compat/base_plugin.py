@@ -176,6 +176,7 @@ class BasePlugin:
         self._send_hook_priority = None
         self._event_hooks = {}
         self._menu_items = {}
+        self._method_hook_handles = []
 
     def on_plugin_load(self):
         pass
@@ -275,8 +276,8 @@ class BasePlugin:
         self.logger.info("%s", message)
 
     # Android method/bytecode hooks do not have a Windows desktop equivalent.
-    # Fail clearly if a plugin attempts to install one rather than silently
-    # claiming that the hook is active.
+    # Native app methods are not exposed as reflection targets. Python-backed
+    # desktop shim methods can still use the Xposed-compatible dispatcher.
     def _unsupported_android_hook(self, *args, **kwargs):
         raise NotImplementedError(
             "This plugin uses an Android/Xposed hook that AyuGram Desktop cannot run"
@@ -286,9 +287,42 @@ class BasePlugin:
     remove_file_hook = _unsupported_android_hook
     add_intent_hook = _unsupported_android_hook
     remove_intent_hook = _unsupported_android_hook
-    hook_method = _unsupported_android_hook
-    hook_all_methods = _unsupported_android_hook
-    hook_all_constructors = _unsupported_android_hook
+    def hook_method(self, method_or_constructor, xposed_hook=None, priority=None, *,
+            before=None, after=None, before_filters=None, after_filters=None):
+        from xposed import hook_method
+        return hook_method(self, method_or_constructor, xposed_hook, priority,
+            before=before, after=after, before_filters=before_filters,
+            after_filters=after_filters)
+
+    def hook_all_methods(self, hook_class, method_name, xposed_hook=None,
+            priority=None, *, before=None, after=None, before_filters=None,
+            after_filters=None):
+        from xposed import hook_all_methods
+        return hook_all_methods(self, hook_class, method_name, xposed_hook,
+            priority, before=before, after=after, before_filters=before_filters,
+            after_filters=after_filters)
+
+    def hook_all_constructors(self, hook_class, xposed_hook=None, priority=None,
+            *, before=None, after=None, before_filters=None, after_filters=None):
+        from xposed import hook_all_constructors
+        return hook_all_constructors(self, hook_class, xposed_hook, priority,
+            before=before, after=after, before_filters=before_filters,
+            after_filters=after_filters)
+
+    def unhook_method(self, handle):
+        from xposed import unhook_method
+        return unhook_method(self, handle)
+
+    def unhook_all(self):
+        from xposed import unhook_all
+        return unhook_all(self)
+
+    @property
+    def hooking_available(self):
+        # This is intentionally false: only methods on Python desktop shims
+        # can be hooked; Android app/JVM methods are not present on Desktop.
+        return False
+
     hook_call_site = _unsupported_android_hook
     hook_field_read = _unsupported_android_hook
     hook_field_write = _unsupported_android_hook

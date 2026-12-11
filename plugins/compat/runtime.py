@@ -456,6 +456,10 @@ class PluginRuntime:
             return inspection
         except BaseException:
             if "plugin" in locals():
+                try:
+                    plugin.unhook_all()
+                except Exception:
+                    plugin.logger.exception("Failed to remove method hooks after plugin load failure")
                 from file_utils import remove_plugin_file_handlers
                 remove_plugin_file_handlers(plugin)
             sys.modules.pop(module_name, None)
@@ -486,6 +490,10 @@ class PluginRuntime:
             with _plugin_scope(plugin):
                 plugin.on_plugin_unload()
         finally:
+            try:
+                plugin.unhook_all()
+            except Exception:
+                plugin.logger.exception("Failed to remove method hooks during plugin unload")
             from file_utils import remove_plugin_file_handlers
             remove_plugin_file_handlers(plugin)
             sys.modules.pop(module_name, None)

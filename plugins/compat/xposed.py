@@ -1,0 +1,406 @@
+"""Xposed-style hooks for Python-backed desktop shim methods."""
+
+from __future__ import annotations
+
+import inspect
+import itertools
+import logging
+from dataclasses import dataclass
+from functools import wraps
+
+
+_logger = logging.getLogger("ayugram.plugin.hooks")
+_targets = {}
+_tokens = itertools.count(1)
+
+
+@dataclass(frozen=True)
+class MethodReference:
+    owner: type
+    name: str
+    parameter_types: tuple = ()
+
+    def invoke(self, receiver, *args):
+        target = getattr(self.owner if receiver is None else receiver, self.name)
+        return target(*args)
+
+    def getName(self):
+        return self.name
+
+    def getDeclaringClass(self):
+        return self.owner
+
+
+@dataclass(frozen=True)
+class FieldReference:
+    owner: type
+    name: str
+
+    def get(self, receiver=None):
+        return getattr(self.owner if receiver is None else receiver, self.name)
+
+    def set(self, receiver, value):
+        setattr(self.owner if receiver is None else receiver, self.name, value)
+
+    def getName(self):
+        return self.name
+
+
+@dataclass(frozen=True)
+class HookHandle:
+    owner: type
+    name: str
+    token: int
+
+
+class MethodHookParam:
+    """The useful, mutable part of Xposed's MethodHookParam contract."""
+
+    def __init__(self, method, this_object, args):
+        self.method = method
+        self.thisObject = this_object
+        self.args = list(args)
+        self._result = None
+        self._throwable = None
+        self._return_early = False
+
+    def getResult(self):
+        return self._result
+
+    def setResult(self, value):
+        self._result = value
+        self._throwable = None
+        self._return_early = True
+
+    def getThrowable(self):
+        return self._throwable
+
+    def setThrowable(self, error):
+        if not isinstance(error, BaseException):
+            raise TypeError("setThrowable expects an exception")
+        self._throwable = error
+        self._return_early = True
+
+    def hasThrowable(self):
+        return self._throwable is not None
+
+
+@dataclass
+class _Record:
+    handle: HookHandle
+    plugin: object
+    hook: object
+    priority: int
+    before_filters: tuple
+    after_filters: tuple
+    replacement: bool = False
+
+
+def _log_callback_error(record, phase):
+    logger = getattr(record.plugin, "logger", _logger)
+    logger.exception("Xposed-compatible %s hook failed", phase)
+
+
+def _safe_compare(left, op, right):
+    if op == "eq": return left == right
+    if op == "ne": return left != right
+    if op == "is": return left is right
+    if op == "is_not": return left is not right
+    if op == "lt": return left < right
+    if op == "le": return left <= right
+    if op == "gt": return left > right
+    if op == "ge": return left >= right
+    if op == "in": return left in right
+    if op == "not_in": return left not in right
+    raise ValueError("Unsupported hook filter comparison")
+
+
+def _condition(expression, param, object_value):
+    """Evaluate the expression subset commonly used by SDK hook filters."""
+    import ast
+    import re
+
+    source = re.sub(r"\btrue\b", "True", expression, flags=re.IGNORECASE)
+    source = re.sub(r"\bfalse\b", "False", source, flags=re.IGNORECASE)
+    source = source.replace("&&", " and ").replace("||", " or ")
+    source = re.sub(r"!(?!=)", " not ", source)
+    tree = ast.parse(source.strip(), mode="eval")
+
+    def attribute(value, name):
+        if name.startswith("_"):
+            raise ValueError("Private attribute access is not allowed in hook filters")
+        if isinstance(value, dict):
+            return value.get(name)
+        return getattr(value, name)
+
+    def evaluate(node):
+        if isinstance(node, ast.Constant): return node.value
+        if isinstance(node, ast.Name):
+            if node.id == "this": return param.thisObject
+            if node.id == "object": return object_value
+            if node.id == "result": return param.getResult()
+            if node.id == "param": return param
+            if node.id in {"True", "False", "None"}: return node.id == "True"
+            raise ValueError("Unknown hook filter name")
+        if isinstance(node, ast.Attribute): return attribute(evaluate(node.value), node.attr)
+        if isinstance(node, ast.Subscript): return evaluate(node.value)[evaluate(node.slice)]
+        if isinstance(node, (ast.List, ast.Tuple)):
+            values = [evaluate(item) for item in node.elts]
+            return values if isinstance(node, ast.List) else tuple(values)
+        if isinstance(node, ast.BoolOp):
+            if isinstance(node.op, ast.And):
+                for item in node.values:
+                    result = evaluate(item)
+                    if not result: return result
+                return result
+            if isinstance(node.op, ast.Or):
+                for item in node.values:
+                    result = evaluate(item)
+                    if result: return result
+                return result
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            return not evaluate(node.operand)
+        if isinstance(node, ast.Compare):
+            left = evaluate(node.left)
+            operations = {
+                ast.Eq: "eq", ast.NotEq: "ne", ast.Is: "is", ast.IsNot: "is_not",
+                ast.Lt: "lt", ast.LtE: "le", ast.Gt: "gt", ast.GtE: "ge",
+                ast.In: "in", ast.NotIn: "not_in",
+            }
+            for operation, comparator in zip(node.ops, node.comparators):
+                kind = operations.get(type(operation))
+                if kind is None or not _safe_compare(left, kind, evaluate(comparator)):
+                    return False
+                left = evaluate(comparator)
+            return True
+        raise ValueError("Unsupported hook filter expression")
+
+    return bool(evaluate(tree.body))
+
+
+def _matches(filters, param):
+    if not filters:
+        return True
+    from base_plugin import HookFilterData
+    for item in filters:
+        if not isinstance(item, HookFilterData):
+            continue
+        kind = item.filter_type
+        result = param.getResult()
+        if kind == "or":
+            if not any(_matches([nested], param) for nested in (item.or_filters or [])):
+                return False
+        elif kind == "result_is_null" and result is not None: return False
+        elif kind == "result_not_null" and result is None: return False
+        elif kind == "result_is_true" and result is not True: return False
+        elif kind == "result_is_false" and result is not False: return False
+        elif kind == "result_equal" and result != item.object: return False
+        elif kind == "result_not_equal" and result == item.object: return False
+        elif kind == "result_is_instance_of" and not isinstance(result, item.instance_of): return False
+        elif kind.startswith("argument_"):
+            index = item.arg_index
+            if index is None or index < 0 or index >= len(param.args): return False
+            value = param.args[index]
+            if kind == "argument_is_null" and value is not None: return False
+            if kind == "argument_not_null" and value is None: return False
+            if kind == "argument_is_true" and value is not True: return False
+            if kind == "argument_is_false" and value is not False: return False
+            if kind == "argument_equal" and value != item.object: return False
+            if kind == "argument_not_equal" and value == item.object: return False
+            if kind == "argument_is_instance_of" and not isinstance(value, item.instance_of): return False
+        elif kind == "condition" and not _condition(
+                item.mvel_expression or "", param, item.object):
+            return False
+    return True
+
+
+def _dispatch(key, this_object, args, invoke_original):
+    target = _targets.get(key)
+    if target is None:
+        return invoke_original(args)
+    records = sorted(target["records"], key=lambda record: (-record.priority, record.handle.token))
+    param = MethodHookParam(MethodReference(key[0], key[1]), this_object, args)
+    for record in records:
+        try:
+            if not _matches(record.before_filters, param):
+                continue
+            if record.replacement:
+                param.setResult(record.hook.replace_hooked_method(param))
+            else:
+                record.hook.before_hooked_method(param)
+        except Exception:
+            _log_callback_error(record, "before")
+    if not param._return_early:
+        try:
+            param._result = invoke_original(param.args)
+        except BaseException as error:
+            param._throwable = error
+    for record in reversed(records):
+        if record.replacement:
+            continue
+        try:
+            if _matches(record.after_filters, param):
+                record.hook.after_hooked_method(param)
+        except Exception:
+            _log_callback_error(record, "after")
+    if param._throwable is not None:
+        raise param._throwable
+    return param.getResult()
+
+
+def _install_target(owner, name):
+    key = (owner, name)
+    if key in _targets:
+        return key
+    try:
+        descriptor = inspect.getattr_static(owner, name)
+    except AttributeError as error:
+        raise LookupError(f"Method {owner.__name__}.{name} does not exist") from error
+    if isinstance(descriptor, staticmethod):
+        original = descriptor.__func__
+
+        @wraps(original)
+        def wrapper(*args, **kwargs):
+            if kwargs:
+                return original(*args, **kwargs)
+            return _dispatch(key, None, args, lambda values: original(*values))
+
+        patched = staticmethod(wrapper)
+    elif isinstance(descriptor, classmethod):
+        original = descriptor.__func__
+
+        @wraps(original)
+        def wrapper(cls, *args, **kwargs):
+            if kwargs:
+                return original(cls, *args, **kwargs)
+            return _dispatch(key, cls, args, lambda values: original(cls, *values))
+
+        patched = classmethod(wrapper)
+    elif inspect.isfunction(descriptor):
+        original = descriptor
+
+        @wraps(original)
+        def wrapper(this_object, *args, **kwargs):
+            if kwargs:
+                return original(this_object, *args, **kwargs)
+            return _dispatch(key, this_object, args,
+                lambda values: original(this_object, *values))
+
+        patched = wrapper
+    else:
+        raise TypeError(f"{owner.__name__}.{name} is not a hookable Python method")
+    _targets[key] = {"descriptor": descriptor, "records": []}
+    setattr(owner, name, patched)
+    return key
+
+
+def _normalize_hook(plugin, xposed_hook, before, after, before_filters, after_filters):
+    from base_plugin import BaseHook, HookFilterData, MethodHook, MethodReplacement
+    if xposed_hook is None:
+        if before is None and after is None:
+            raise TypeError("Provide an Xposed hook object or before/after callback")
+        hook = BaseHook(plugin, before=before, after=after,
+            before_filters=before_filters, after_filters=after_filters)
+        replacement = False
+    elif isinstance(xposed_hook, (MethodHook, MethodReplacement)):
+        hook = xposed_hook
+        replacement = isinstance(hook, MethodReplacement)
+        if before is not None or after is not None:
+            raise TypeError("Callback functions cannot be combined with an Xposed hook object")
+        before_filters = before_filters if before_filters is not None else getattr(
+            getattr(hook, "before_hooked_method", None), "__hook_filters__", None)
+        after_filters = after_filters if after_filters is not None else getattr(
+            getattr(hook, "after_hooked_method", None), "__hook_filters__", None)
+        before_filters = before_filters if before_filters is not None else getattr(
+            hook, "before_filters", None)
+        after_filters = after_filters if after_filters is not None else getattr(
+            hook, "after_filters", None)
+    else:
+        raise TypeError("xposed_hook must be MethodHook or MethodReplacement")
+    def normalized(filters):
+        result = []
+        if filters is None:
+            return ()
+        if isinstance(filters, HookFilterData) or hasattr(filters, "filter_data"):
+            filters = (filters,)
+        for item in filters:
+            if isinstance(item, HookFilterData):
+                result.append(item)
+            elif hasattr(item, "filter_data"):
+                result.append(item.filter_data)
+            else:
+                raise TypeError("Hook filters must be HookFilter values")
+        return tuple(result)
+    return hook, replacement, normalized(before_filters), normalized(after_filters)
+
+
+def hook_method(plugin, method, xposed_hook=None, priority=None, *, before=None,
+                after=None, before_filters=None, after_filters=None):
+    from base_plugin import MethodReplacement
+    if not isinstance(method, MethodReference):
+        raise TypeError("hook_method expects a reflection method from hook_utils")
+    if priority is None:
+        priority = 0
+    if isinstance(priority, bool) or not isinstance(priority, int):
+        raise TypeError("Hook priority must be an integer")
+    hook, replacement, before_filters, after_filters = _normalize_hook(
+        plugin, xposed_hook, before, after, before_filters, after_filters)
+    key = _install_target(method.owner, method.name)
+    token = next(_tokens)
+    handle = HookHandle(method.owner, method.name, token)
+    record = _Record(handle, plugin, hook, priority, before_filters, after_filters, replacement)
+    _targets[key]["records"].append(record)
+    plugin._method_hook_handles.append(handle)
+    return handle
+
+
+def hook_all_methods(plugin, owner, method_name, xposed_hook=None, priority=None, **options):
+    if not isinstance(owner, type):
+        raise TypeError("hook_all_methods expects a Python-backed class")
+    result = []
+    for name, descriptor in tuple(vars(owner).items()):
+        if name.startswith("__") or (method_name and name != method_name):
+            continue
+        if isinstance(descriptor, (staticmethod, classmethod)) or inspect.isfunction(descriptor):
+            result.append(hook_method(plugin, MethodReference(owner, name),
+                xposed_hook, priority, **options))
+    return result
+
+
+def hook_all_constructors(plugin, owner, xposed_hook=None, priority=None, **options):
+    if not isinstance(owner, type):
+        raise TypeError("hook_all_constructors expects a Python-backed class")
+    return hook_method(plugin, MethodReference(owner, "__init__"),
+        xposed_hook, priority, **options)
+
+
+def unhook_method(plugin, handle):
+    if isinstance(handle, (list, tuple)):
+        return any(unhook_method(plugin, item) for item in handle)
+    if not isinstance(handle, HookHandle):
+        return False
+    key = (handle.owner, handle.name)
+    target = _targets.get(key)
+    if target is None:
+        return False
+    records = target["records"]
+    match = next((record for record in records
+        if record.handle == handle and record.plugin is plugin), None)
+    if match is None:
+        return False
+    records.remove(match)
+    if handle in plugin._method_hook_handles:
+        plugin._method_hook_handles.remove(handle)
+    if not records:
+        setattr(handle.owner, handle.name, target["descriptor"])
+        _targets.pop(key, None)
+    return True
+
+
+def unhook_all(plugin):
+    handles = tuple(plugin._method_hook_handles)
+    return sum(1 for handle in handles if unhook_method(plugin, handle))
+
+
+def has_hooks(plugin):
+    return bool(plugin._method_hook_handles)
