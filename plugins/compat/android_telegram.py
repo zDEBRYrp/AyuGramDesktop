@@ -17,21 +17,28 @@ class NotificationCenterDelegate:
 
 
 class NotificationCenter:
-	"""Account-scoped observer center for desktop plugin callbacks."""
+	"""Account and global observer centers for desktop plugin callbacks."""
 
-	didUpdateConnectionState = 1
-	messagesDidLoad = 2
-	messagesDidLoaded = 2
+	# IDs follow the order in exteraGram's Telegram NotificationCenter.java.
+	didReceiveNewMessages = 1
 	updateInterfaces = 3
-	userInfoDidLoad = 4
 	closeChats = 5
+	messagesDidLoad = 15
+	messagesDidLoaded = messagesDidLoad
+	userInfoDidLoad = 68
+	didUpdateConnectionState = 137
+	activeAccountChanged = 254
+	pushMessagesUpdated = 255
 	_notification_ids = {
-		"didUpdateConnectionState": didUpdateConnectionState,
+		"didReceiveNewMessages": didReceiveNewMessages,
+		"updateInterfaces": updateInterfaces,
+		"closeChats": closeChats,
 		"messagesDidLoad": messagesDidLoad,
 		"messagesDidLoaded": messagesDidLoaded,
-		"updateInterfaces": updateInterfaces,
 		"userInfoDidLoad": userInfoDidLoad,
-		"closeChats": closeChats,
+		"didUpdateConnectionState": didUpdateConnectionState,
+		"activeAccountChanged": activeAccountChanged,
+		"pushMessagesUpdated": pushMessagesUpdated,
 	}
 	_instances = {}
 
@@ -48,8 +55,15 @@ class NotificationCenter:
 		return cls._instances.setdefault(account, cls(account))
 
 	@classmethod
+	def getGlobalInstance(cls):
+		return cls._instances.setdefault(-1, cls(-1))
+
+	@classmethod
 	def _id(cls, name):
-		return cls._notification_ids.setdefault(name, len(cls._notification_ids) + 1)
+		try:
+			return cls._notification_ids[name]
+		except KeyError as error:
+			raise ValueError(f"Unknown Telegram NotificationCenter event: {name}") from error
 
 	def addObserver(self, observer, notification_id):
 		if not callable(getattr(observer, "didReceivedNotification", None)):

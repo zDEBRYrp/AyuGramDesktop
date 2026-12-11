@@ -247,6 +247,37 @@ class Plugin(BasePlugin):
         self.assertEqual(plugin.get_setting("last"), [
             NotificationCenter.didUpdateConnectionState, 4, ["connected"]])
 
+    def test_notification_center_uses_sdk_ids_and_global_instance(self):
+        from android_telegram import NotificationCenter
+
+        self.assertEqual(NotificationCenter.didReceiveNewMessages, 1)
+        self.assertEqual(NotificationCenter.updateInterfaces, 3)
+        self.assertEqual(NotificationCenter.closeChats, 5)
+        self.assertEqual(NotificationCenter.messagesDidLoad, 15)
+        self.assertEqual(NotificationCenter.userInfoDidLoad, 68)
+        self.assertEqual(NotificationCenter.didUpdateConnectionState, 137)
+        self.assertEqual(NotificationCenter.activeAccountChanged, 254)
+        self.assertEqual(NotificationCenter.pushMessagesUpdated, 255)
+        self.assertIs(NotificationCenter.getGlobalInstance(),
+            NotificationCenter.getGlobalInstance())
+        self.assertEqual(NotificationCenter.getGlobalInstance().account, -1)
+        received = []
+
+        class Delegate:
+            def didReceivedNotification(self, notification_id, account, *args):
+                received.append((notification_id, account, args))
+
+        delegate = Delegate()
+        center = NotificationCenter.getGlobalInstance()
+        center.addObserver(delegate, NotificationCenter.pushMessagesUpdated)
+        center.postNotificationName(NotificationCenter.pushMessagesUpdated, 7)
+        self.assertEqual(received, [(NotificationCenter.pushMessagesUpdated, -1, (7,))])
+        center.removeObserver(delegate)
+        with self.assertRaises(ValueError):
+            NotificationCenter.getInstance(-1)
+        with self.assertRaisesRegex(ValueError, "Unknown Telegram NotificationCenter event"):
+            NotificationCenter._id("notATelegramNotification")
+
     def test_android_messages_controller_and_client_helper_share_account_instance(self):
         from client_utils import (get_account_instance, get_messages_controller,
             get_user_config, peer_scope)
