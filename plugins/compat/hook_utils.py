@@ -3,7 +3,7 @@
 import inspect
 import sys
 
-from xposed import FieldReference, MethodReference
+from xposed import ConstructorReference, FieldReference, MethodReference
 
 
 def find_class(name):
@@ -57,6 +57,39 @@ def get_method(clazz, name, *parameter_types):
         if len(parameters) != len(parameter_types):
             return None
     return MethodReference(owner, name, tuple(parameter_types))
+
+
+def get_constructor(clazz, *parameter_types):
+    owner = _owner(clazz)
+    if not isinstance(owner, type):
+        return None
+    try:
+        descriptor = inspect.getattr_static(owner, "__init__")
+    except (AttributeError, TypeError):
+        return None
+    function = descriptor.__func__ if isinstance(descriptor, (staticmethod, classmethod)) else descriptor
+    if not (inspect.isfunction(function) or inspect.ismethoddescriptor(function)):
+        return None
+    try:
+        parameters = list(inspect.signature(function).parameters.values())
+    except (TypeError, ValueError):
+        return None
+    if parameters:
+        parameters = parameters[1:]
+    positional = [parameter for parameter in parameters
+        if parameter.kind in (inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD)]
+    required = sum(parameter.default is inspect.Parameter.empty
+        for parameter in positional)
+    has_varargs = any(parameter.kind is inspect.Parameter.VAR_POSITIONAL
+        for parameter in parameters)
+    has_required_keywords = any(parameter.kind is inspect.Parameter.KEYWORD_ONLY
+        and parameter.default is inspect.Parameter.empty for parameter in parameters)
+    argument_count = len(parameter_types)
+    if has_required_keywords or (argument_count < required
+            or (not has_varargs and argument_count > len(positional))):
+        return None
+    return ConstructorReference(owner, tuple(parameter_types))
 
 
 def get_field(clazz, name):

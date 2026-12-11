@@ -67,6 +67,38 @@ class Plugin(BasePlugin):
         self.assertTrue(plugin.unhook_method(plugin.handle))
         self.assertFalse(ChatObject.isChannel(chat))
 
+    def test_constructor_reflection_instantiation_and_hook(self):
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from hook_utils import get_constructor
+from java import jclass
+
+class Target:
+    def __init__(self, value=None): self.value = value
+
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        no_arg = jclass("java.lang.StringBuilder").getClass().getDeclaredConstructor()
+        typed = get_constructor(Target, "java.lang.String")
+        self.set_setting("reflection", [no_arg.getParameterCount(),
+            no_arg.getName(), no_arg.newInstance().toString(),
+            typed.getParameterCount(), typed.getDeclaringClass() is Target,
+            typed.newInstance("plain").value])
+        self.handle = self.hook_method(typed,
+            before=lambda param: param.args.__setitem__(0, param.args[0] + "!"))
+        self.set_setting("hooked", typed.newInstance("value").value)
+''')
+        self.assertEqual(plugin.get_setting("reflection"), [
+            0, "<init>", "", 1, True, "plain"])
+        self.assertEqual(plugin.get_setting("hooked"), "value!")
+        self.assertEqual(len(plugin._method_hook_handles), 1)
+        module_name = self.runtime._plugins["xposed_test"][1]
+        target_class = sys.modules[module_name].Target
+        self.runtime.unload("xposed_test")
+        from hook_utils import get_constructor
+        self.assertEqual(get_constructor(target_class, "java.lang.String")
+            .newInstance("plain").value, "plain")
+
     def test_return_value_partial_hook_runs_before_xposed_after_hooks(self):
         from org.telegram.messenger import ChatObject
 

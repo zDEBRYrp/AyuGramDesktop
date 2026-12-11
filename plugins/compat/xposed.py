@@ -44,6 +44,27 @@ class MethodReference:
 
 
 @dataclass(frozen=True)
+class ConstructorReference:
+    owner: type
+    parameter_types: tuple = ()
+
+    def newInstance(self, *args):
+        return self.owner(*args)
+
+    def getName(self):
+        return "<init>"
+
+    def getDeclaringClass(self):
+        return self.owner
+
+    def setAccessible(self, accessible):
+        return None
+
+    def getParameterCount(self):
+        return len(self.parameter_types)
+
+
+@dataclass(frozen=True)
 class FieldReference:
     owner: type
     name: str
@@ -709,8 +730,10 @@ def _normalize_hook(plugin, xposed_hook, before, after, before_filters, after_fi
 def hook_method(plugin, method, xposed_hook=None, priority=None, *, before=None,
                 after=None, before_filters=None, after_filters=None):
     from base_plugin import MethodReplacement
+    if isinstance(method, ConstructorReference):
+        method = MethodReference(method.owner, "__init__", method.parameter_types)
     if not isinstance(method, MethodReference):
-        raise TypeError("hook_method expects a reflection method from hook_utils")
+        raise TypeError("hook_method expects a reflection method or constructor from hook_utils")
     if priority is None:
         priority = 0
     if isinstance(priority, bool) or not isinstance(priority, int):

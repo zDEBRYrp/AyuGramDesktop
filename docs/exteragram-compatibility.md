@@ -50,7 +50,7 @@ Status below is tied to current source evidence, not metadata inspection alone.
 | Portable `client_utils` queues and sending | Partially implemented | Named desktop serial queues support immediate and delayed callbacks, return futures, validate callback/queue/delay inputs, and capture the current Python context across executor dispatch. `send_text(...)` delegates to dictionary-based `send_message(...)`; text effects support HTML/Markdown formatting (including links and UTF-16 entity offsets), reply IDs, notify/silent mode and scheduling through an account-bound native effect. `send_document`, `send_photo`, `send_video`, and `send_audio` use Desktop's native file preparation/upload pipeline, with parsed captions, replies, notify/silent and scheduling options; high-quality photo upload maps to Desktop's large-photo option. `send_message` routes local `path` plus `photo`/`document` selectors through the same pipeline, including caption formatting, spoiler, TTL and high-quality photo options. `edit_message` accepts AyuGram's read-only message-context proxy and edits its text or replaces its media through Desktop's native APIs. `BulletinHelper.show_info/show_success/show_error` and camelCase aliases emit native Desktop toasts; all plugin callback responses apply supported effects, including menu callbacks. On outgoing-message hooks the bridge supplies a read-only snapshot for the current peer and account; `get_messages_controller()` exposes its loaded chat/user and input-channel data. `send_request` performs `channels.getFullChannel` and `messages.getFullChat` through the selected account's native API session and returns asynchronous callback results. Other controller methods, MTProto methods, Android `replyMarkup`/`params`, arbitrary Java `MessageObject` instances and delivery-result callbacks remain unsupported. Python tests cover the callback bridge, and the public Chat Member Count plugin source passed a worker-level simulation; an in-app run remains outstanding. |
 | `MenuItemData` registration and callbacks | Partially implemented | Main/drawer actions can be listed and invoked from the plugin manager dialog. Message-context actions are inserted into both Desktop message menus; plugin priority ordering and subtext are honored. A safe MVEL subset supports boolean literals, context paths, `!`, comparisons, parentheses, `&&`, and `||`; unsupported expressions are hidden. The worker exposes a read-only `message` proxy with `getId()`, `getDialogId()`, `getFromId()`, `messageText`, `messageOwner.message`, `isOutOwner()`, `isService()`, and `isMediaEmpty()`, plus JSON context fields. It is not an Android `MessageObject`; Android icons, other Android members, chat/profile menus, long-click callbacks, and callback return values remain unmapped. |
 | Declarative plugin settings | Partially implemented | Header, divider, switch, input, selector, text, and edit-text rows render in the desktop dialog. Setting changes persist and invoke `on_change`; edit-text multiline mode uses a multiline widget with an explicit save button and enforces `max_length`. `EditText.mask` is applied as a Qt regular-expression validator in single-line fields and rejects invalid edits in multiline fields; invalid patterns are shown in the dialog. Clickable `Text` rows invoke `on_click` through the worker; because Android `View` cannot cross the bridge, the callback receives `None`. Android custom rows, sub-fragments, long-clicks, icons, and complete Android widget semantics remain unsupported. |
-| Java/Xposed reflection and method/constructor hooks | Unsupported | Requires Android Java objects and bytecode interception; the Desktop client exposes neither contract. |
+| Java/Xposed reflection and method/constructor hooks | Partially implemented | `hook_utils.get_method/get_constructor`, Java-like `getDeclaredMethod/getDeclaredConstructor`, and Xposed-style method/constructor hooks operate on Python-backed Desktop shim classes. Native Android classes, Java bytecode interception, overloaded Java signatures, and Android hook targets remain unavailable. |
 | Android UI and Telegram Java controllers | Partially implemented | Basic bulletins map to Desktop toasts and `get_messages_controller()` exposes a read-only snapshot for the current outgoing-message peer. Android dialogs, fragments, controller methods outside that snapshot, and arbitrary Java object behavior remain unavailable. |
 | DEX and Android native libraries | Unsupported | No Android VM or compatible native ABI is loaded by the Desktop client. |
 
@@ -84,11 +84,20 @@ Status below is tied to current source evidence, not metadata inspection alone.
   `Bitmap`, `Matrix`, `ExifInterface`, `FileOutputStream`, and Telegram's
   `ApplicationLoader`, so its pure Python portions cannot yet be exercised
   through the unmodified plugin lifecycle.
+- `ogr42/telegram/chat_member_count.py` (version `1.1.0`, Git blob
+  `bb55fa7e57270fec502409909b14cdaeb7e16588`): loaded the unmodified public
+  source through `PluginRuntime` on Python 3.11. The runtime created all four
+  settings rows, cancelled `.members`, emitted `channels.getFullChannel`,
+  dispatched a simulated response with 17 members, and emitted the expected
+  desktop bulletin text. This validates the Python runtime/worker path only;
+  it does not exercise AyuGram's in-app UI, native MTP transport, or a live
+  Telegram account.
 
 The two `makarworld` probes establish package/metadata compatibility only;
 they were not run. The `Privacy Cleaner` probe exercised the actual runtime
 load boundary and confirms its Android dependency is currently unsupported.
-No public plugin has passed an end-to-end behavioral run in AyuGram Desktop.
+One public Python plugin now passes worker-level behavioral execution, but no
+public plugin has yet passed an in-app behavioral run in AyuGram Desktop.
 
 ## References
 
@@ -97,6 +106,7 @@ No public plugin has passed an end-to-end behavioral run in AyuGram Desktop.
 - Plugin examples: https://plugins.exteragram.app/docs/first-plugin
 - SDK source: https://github.com/exteraSquad/exteraGram/tree/main/plugins-pysdk/src
 - Privacy Cleaner probe: https://github.com/py-sato/Privacy-Cleaner/blob/main/privacy_cleaner.plugin
+- Chat Member Count probe: https://github.com/ogr42/telegram/blob/claude/chat-member-count-plugin-daxob4/chat_member_count.py
 - exteraless compatibility and package formats: https://github.com/exteraless/exteraless
 - exteria compatibility observations: https://github.com/sqmrak/exteria/blob/main/docs/plugins.md
 

@@ -665,6 +665,14 @@ class _JavaClassReflection:
 			raise LookupError(f"No desktop shim method {self.getName()}.{name}")
 		return method
 
+	def getDeclaredConstructor(self, *parameter_types):
+		from hook_utils import get_constructor
+		constructor = get_constructor(self.target, *parameter_types)
+		if constructor is None:
+			types = ", ".join(map(str, parameter_types))
+			raise LookupError(f"No desktop shim constructor {self.getName()}({types})")
+		return constructor
+
 	def getDeclaredField(self, name):
 		from hook_utils import get_field
 		field = get_field(self.target, name)
