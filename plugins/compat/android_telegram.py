@@ -162,6 +162,20 @@ class _InputUserSelf(InputUser):
 
 
 class MessagesController:
+	_instances = {}
+
+	def __init__(self, account=None):
+		self.account = account
+
+	@classmethod
+	def getInstance(cls, account=None):
+		selected = get_selected_account()
+		if account is None:
+			account = selected
+		if isinstance(account, bool) or not isinstance(account, int) or account != selected:
+			raise ValueError("MessagesController account does not match the current plugin callback")
+		return cls._instances.setdefault(account, cls(account))
+
 	def getChat(self, chat_id):
 		chat = get_peer_context().get("chat")
 		if not isinstance(chat, dict) or chat.get("id") != chat_id:
@@ -173,6 +187,12 @@ class MessagesController:
 		if not isinstance(user, dict) or user.get("id") != user_id:
 			return None
 		return SimpleNamespace(**user)
+
+	def getDialog(self, dialog_id):
+		dialog = get_peer_context().get("dialog")
+		if not isinstance(dialog, dict) or dialog.get("id") != dialog_id:
+			return None
+		return SimpleNamespace(**dialog)
 
 	def getEncryptedChat(self, chat_id):
 		encrypted = get_peer_context().get("encrypted_chat")
@@ -563,6 +583,7 @@ def install_modules():
 	messenger.DialogObject = DialogObject
 	messenger.UserConfig = UserConfig
 	messenger.NotificationCenter = NotificationCenter
+	messenger.MessagesController = MessagesController
 	tgnet.TLRPC = SimpleNamespace(
 		TL_channels_getFullChannel=_GetFullChannel,
 		TL_messages_getFullChat=_GetFullChat,

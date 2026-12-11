@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import sys
 
-from runtime import PluginRuntime
+from runtime import PluginRuntime, _plugin_scope
 
 
 class XposedCompatibilityTests(unittest.TestCase):
@@ -113,6 +113,32 @@ class Plugin(BasePlugin):
         center.postNotificationName(NotificationCenter.didUpdateConnectionState, "disconnected")
         self.assertEqual(plugin.get_setting("last"), [
             NotificationCenter.didUpdateConnectionState, 4, ["connected"]])
+
+    def test_android_messages_controller_and_client_helper_share_account_instance(self):
+        from client_utils import get_messages_controller, peer_scope
+        from org.telegram.messenger import MessagesController, UserConfig
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+class Plugin(BasePlugin):
+    pass
+''')
+        context = {
+            "chat": {"id": 12, "title": "sample", "access_hash": 42},
+            "user": {"id": 13, "username": "sample_user"},
+            "dialog": {"id": 12, "title": "sample dialog"},
+            "self_user_id": 13,
+        }
+        with _plugin_scope(plugin, account=4), peer_scope(context):
+            controller = MessagesController.getInstance(4)
+            helper_controller = get_messages_controller(4)
+            self.assertIs(controller, helper_controller)
+            self.assertEqual(controller.account, 4)
+            self.assertEqual(controller.getChat(12).access_hash, 42)
+            self.assertEqual(controller.getUser(13).username, "sample_user")
+            self.assertEqual(controller.getDialog(12).title, "sample dialog")
+            self.assertEqual(UserConfig.getInstance(4).getClientUserId(), 13)
+            with self.assertRaises(ValueError):
+                MessagesController.getInstance(5)
 
     def test_java_boolean_and_arraylist_adapters(self):
         plugin = self._plugin('''

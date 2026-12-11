@@ -592,7 +592,7 @@ def get_messages_controller(account=None):
 	if account is not None and account != get_hook_account():
 		raise ValueError("MessagesController account does not match the current plugin callback")
 	from android_telegram import MessagesController
-	return MessagesController()
+	return MessagesController.getInstance(account)
 
 
 def get_notification_center(account=None):
