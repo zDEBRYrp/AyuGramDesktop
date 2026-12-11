@@ -2497,8 +2497,9 @@ class _JavaStringBuilder(_JavaObject):
 
 
 class _DesktopFile:
-	def __init__(self, path):
-		self.path = os.fspath(path)
+	def __init__(self, path, child=None):
+		self.path = os.path.join(os.fspath(path), os.fspath(child)) \
+			if child is not None else os.fspath(path)
 
 	def getAbsolutePath(self):
 		return os.path.abspath(self.path)
@@ -2815,6 +2816,7 @@ class _JavaScanner:
 		else:
 			self._text = str(self._text)
 		self._delimiter = "\\n"
+		self._whole_input = False
 		self._tokens = None
 		self._index = 0
 
@@ -2916,7 +2918,7 @@ class _DesktopHttpConnection:
 	def getInputStream(self):
 		if self._response is None:
 			self.connect()
-		return self._response
+		return _DesktopHttpInputStream(self._response)
 
 	def getErrorStream(self):
 		return None
@@ -2930,6 +2932,36 @@ class _DesktopHttpConnection:
 		if self._response is not None:
 			self._response.close()
 			self._response = None
+
+
+class _DesktopHttpInputStream:
+	"""Java InputStream-compatible adapter for HTTP response reads."""
+	def __init__(self, response):
+		self._response = response
+
+	def read(self, buffer=None, offset=0, length=None):
+		if buffer is None:
+			return self._response.read()
+		if isinstance(buffer, bool) or not isinstance(buffer, (bytearray, memoryview)):
+			raise TypeError("InputStream.read expects a mutable byte buffer")
+		if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+			raise ValueError("InputStream byte offset must be non-negative")
+		if length is None:
+			length = len(buffer) - offset
+		if isinstance(length, bool) or not isinstance(length, int) or length < 0:
+			raise ValueError("InputStream byte length must be non-negative")
+		if offset + length > len(buffer):
+			raise ValueError("InputStream byte range is out of bounds")
+		if not length:
+			return 0
+		data = self._response.read(length)
+		if not data:
+			return -1
+		buffer[offset:offset + len(data)] = data
+		return len(data)
+
+	def close(self):
+		return self._response.close()
 
 
 class _DesktopUrl:

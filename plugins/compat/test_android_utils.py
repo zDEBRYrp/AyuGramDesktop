@@ -1,4 +1,6 @@
 import unittest
+import tempfile
+from pathlib import Path
 
 from android_utils import (
     OnClickListener, OnLongClickListener, R, copy_to_clipboard,
@@ -107,6 +109,37 @@ class AndroidUtilsTests(unittest.TestCase):
         self.assertEqual(scanner.next(), '{"tag_name":"v1.9.0"}')
         self.assertFalse(scanner.hasNext())
         scanner.close()
+
+    def test_java_http_stream_read_fills_mutable_buffer(self):
+        from android_telegram import _DesktopHttpInputStream
+        from io import BytesIO
+        stream = _DesktopHttpInputStream(BytesIO(b"abcdef"))
+        buffer = bytearray(5)
+        self.assertEqual(stream.read(buffer, 1, 3), 3)
+        self.assertEqual(buffer, b"\x00abc\x00")
+        self.assertEqual(stream.read(buffer), 3)
+        self.assertEqual(buffer, b"defc\x00")
+        self.assertEqual(stream.read(buffer), -1)
+        stream.close()
+
+    def test_java_file_child_and_file_output_stream_buffer_write(self):
+        from android_telegram import install_modules
+        install_modules()
+        from java.io import File, FileOutputStream
+        with tempfile.TemporaryDirectory() as temp_dir:
+            folder = File(temp_dir, "cache")
+            self.assertTrue(folder.mkdirs())
+            self.assertTrue(folder.isDirectory())
+            target = File(folder, "plugin.py")
+            stream = FileOutputStream(target)
+            try:
+                self.assertEqual(stream.write(bytearray(b"_ABCD_"), 1, 4), 4)
+            finally:
+                stream.close()
+            self.assertEqual(Path(target.getAbsolutePath()).read_bytes(), b"ABCD")
+            self.assertTrue(target.exists())
+            self.assertTrue(target.delete())
+            self.assertFalse(target.exists())
 
     def test_listener_adapters_dispatch_expected_arguments_and_results(self):
         clicks = []
