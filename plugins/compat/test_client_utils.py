@@ -1,7 +1,7 @@
 import unittest
 from concurrent.futures import CancelledError
 
-from client_utils import RequestCallback, account_scope, edit_message, get_client, get_hook_account, run_on_queue, send_audio, send_document, send_message, send_photo, send_text, send_video
+from client_utils import RequestCallback, account_scope, edit_message, get_account_instance, get_client, get_hook_account, get_send_messages_helper, run_on_queue, send_audio, send_document, send_message, send_photo, send_text, send_video
 from desktop_effects import collect_effects
 from text_formatting import parse_text
 
@@ -26,6 +26,22 @@ class ClientUtilsTests(unittest.TestCase):
         self.assertEqual(calls, [("response", None, 7)])
         self.assertFalse(callback.cancel())
         self.assertFalse(callback.cancel())
+
+    def test_send_messages_helper_uses_account_bound_desktop_bridge(self):
+        helper = get_send_messages_helper(4)
+        self.assertIs(helper, get_send_messages_helper(4))
+        self.assertIs(helper, get_account_instance(4).getSendMessagesHelper())
+        self.assertEqual(helper.account, 4)
+        with collect_effects() as effects:
+            helper.sendMessage({"peer": -42, "message": "from helper"})
+        self.assertEqual(effects, [{"type": "send_message", "account": 4,
+            "peer": -42, "text": "from helper", "entities": [],
+            "notify": True}])
+
+        with collect_effects() as client_effects:
+            get_client(7).get_send_messages_helper().sendMessage(
+                {"peer": 55, "message": "bound client"})
+        self.assertEqual(client_effects[0]["account"], 7)
 
     def test_request_callback_logs_plugin_exceptions_without_escaping(self):
         from unittest.mock import patch

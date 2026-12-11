@@ -605,6 +605,10 @@ class AccountInstance:
 	def getNotificationCenter(self):
 		return NotificationCenter.getInstance(self.account)
 
+	def getSendMessagesHelper(self):
+		from android_telegram import _SendMessagesHelper
+		return _SendMessagesHelper.getInstance(self.account)
+
 
 class InputChannel:
 	def __init__(self, channel_id, access_hash):
@@ -1102,7 +1106,23 @@ class _MutableVector(list):
 
 
 class _SendMessagesHelper:
-	"""Hook targets used by plugins that intercept Android media preparation."""
+	"""Account-bound send helper plus media-preparation hook targets."""
+	_instances = {}
+
+	def __init__(self, account):
+		self.account = account
+
+	@classmethod
+	def getInstance(cls, account=None):
+		if account is None:
+			account = get_selected_account()
+		_validate_account(account, "SendMessagesHelper")
+		return cls._instances.setdefault(account, cls(account))
+
+	def sendMessage(self, params, parse_mode=None):
+		from client_utils import send_message
+		return send_message(params, parse_mode, account=self.account)
+
 	@staticmethod
 	def prepareSendingMedia(paths, *args, **kwargs):
 		return paths

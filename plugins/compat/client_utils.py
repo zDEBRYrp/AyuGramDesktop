@@ -666,6 +666,9 @@ class AccountClient:
 	def get_messages_controller(self):
 		return get_messages_controller(self.account)
 
+	def get_send_messages_helper(self):
+		return get_send_messages_helper(self.account)
+
 	def get_connections_manager(self):
 		return get_connections_manager(self.account)
 
@@ -758,6 +761,16 @@ def get_user_config(account=None):
 	_validate_account(account)
 	from android_telegram import UserConfig
 	return UserConfig.getInstance(account)
+
+
+def get_send_messages_helper(account=None):
+	if account is None:
+		account = get_hook_account()
+	if account is None:
+		account = get_selected_account()
+	_validate_account(account)
+	from android_telegram import _SendMessagesHelper
+	return _SendMessagesHelper.getInstance(account)
 
 
 def get_notification_center(account=None):
@@ -1038,7 +1051,7 @@ def __getattr__(name):
 	if name in {"send_request",
 		"get_messages_controller", "get_contacts_controller", "get_media_data_controller",
 		"get_location_controller", "get_notifications_controller",
-		"get_messages_storage", "get_send_messages_helper", "get_file_loader", "get_secret_chat_helper",
+		"get_messages_storage", "get_file_loader", "get_secret_chat_helper",
 		"get_download_controller", "get_notifications_settings", "get_media_controller"}:
 		return _unsupported(name)
 	raise AttributeError(f"module 'client_utils' has no attribute {name!r}")
