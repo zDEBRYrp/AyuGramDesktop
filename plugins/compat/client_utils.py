@@ -272,6 +272,8 @@ def send_request(request, callback, *, account=None):
 			raise ValueError("contacts.getBlocked my_stories_from must be a boolean")
 		params = {"offset": offset, "limit": limit,
 			"my_stories_from": my_stories_from}
+	elif request.method == "messages.getDialogFilters":
+		params = {}
 	elif request.method == "users.getFullUser":
 		user = getattr(request, "id", None)
 		kind = getattr(user, "kind", None)

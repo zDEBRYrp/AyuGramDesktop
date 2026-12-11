@@ -1105,6 +1105,10 @@ class _GetBlocked(TLRequest):
 		self.my_stories_from = False
 
 
+class _GetDialogFilters(TLRequest):
+	method = "messages.getDialogFilters"
+
+
 class _ReadMessageContents(TLRequest):
 	method = "messages.readMessageContents"
 
@@ -2118,6 +2122,7 @@ def install_modules():
 		TL_contacts_resolveUsername=_ResolveUsername,
 		TL_contacts_resolvePhone=_ResolvePhone,
 		TL_contacts_getBlocked=_GetBlocked,
+		TL_messages_getDialogFilters=_GetDialogFilters,
 		TL_messages_getHistory=_GetHistory,
 		TL_messages_search=_SearchMessages,
 		TL_messages_getReplies=_GetReplies,
