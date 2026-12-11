@@ -34,6 +34,7 @@ class _LayoutParams:
 		self.width = _dimension(width)
 		self.height = _dimension(height)
 		self.margins = [0, 0, 0, 0]
+		self.gravity = Gravity.NO_GRAVITY
 
 	def setMargins(self, left, top, right, bottom):
 		self.margins = [_dimension(value) for value in (left, top, right, bottom)]
@@ -140,7 +141,8 @@ class View:
 			return None
 		return {"width": params.width, "height": params.height,
 			"margins": list(params.margins),
-			"weight": getattr(params, "weight", 0.0)}
+			"weight": getattr(params, "weight", 0.0),
+			"gravity": params.gravity}
 
 	def _serialize_fields(self):
 		return {}

@@ -609,9 +609,36 @@ private:
 					for (auto i = 0; i != children.size(); ++i) {
 						auto childPath = path;
 						childPath.push_back(i);
-						const auto child = buildCustomView(children.at(i).toObject(),
+						const auto childSpec = children.at(i).toObject();
+						auto child = buildCustomView(childSpec,
 							std::move(childPath), count, depth + 1, rowIndex);
-						if (child) childLayout->addWidget(child);
+						if (child) {
+							const auto layoutSpec = childSpec.value(QStringLiteral("layout")).toObject();
+							const auto margins = layoutSpec.value(QStringLiteral("margins")).toArray();
+							if (margins.size() == 4 && (margins.at(0).toInt()
+								|| margins.at(1).toInt() || margins.at(2).toInt()
+								|| margins.at(3).toInt())) {
+								auto wrapper = new QWidget(widget);
+								auto wrapperLayout = new QVBoxLayout(wrapper);
+								wrapperLayout->setContentsMargins(margins.at(0).toInt(),
+									margins.at(1).toInt(), margins.at(2).toInt(),
+									margins.at(3).toInt());
+								wrapperLayout->setSpacing(0);
+								wrapperLayout->addWidget(child);
+								child = wrapper;
+							}
+							const auto gravity = layoutSpec.value(QStringLiteral("gravity")).toInt();
+							auto alignment = Qt::Alignment();
+							if ((gravity & 0x7) == 1) alignment |= Qt::AlignHCenter;
+							else if ((gravity & 0x7) == 3) alignment |= Qt::AlignLeft;
+							else if ((gravity & 0x7) == 5) alignment |= Qt::AlignRight;
+							if ((gravity & 0x70) == 0x10) alignment |= Qt::AlignVCenter;
+							else if ((gravity & 0x70) == 0x50) alignment |= Qt::AlignBottom;
+							else if ((gravity & 0x70) == 0x30) alignment |= Qt::AlignTop;
+							const auto weight = qMax(0,
+								int(layoutSpec.value(QStringLiteral("weight")).toDouble()));
+							childLayout->addWidget(child, weight, alignment);
+						}
 					}
 				} else if (type == QStringLiteral("scroll_view")) {
 					auto scroll = new QScrollArea(content);
@@ -821,6 +848,7 @@ private:
 					}
 				} else if (type == QStringLiteral("custom")) {
 					const auto customView = row.value(QStringLiteral("view")).toObject();
+					const auto customKind = row.value(QStringLiteral("custom_kind")).toString();
 					if (!customView.isEmpty()) {
 						auto count = 0;
 						if (auto customWidget = buildCustomView(customView, {}, count, 0, int(i))) {
@@ -830,6 +858,14 @@ private:
 								QStringLiteral("Custom view содержит неподдерживаемые Android-виджеты."),
 								content));
 						}
+					} else if (customKind == QStringLiteral("item")
+						&& row.value(QStringLiteral("item")).toObject()
+							.value(QStringLiteral("kind")).toString() == QStringLiteral("shadow")) {
+						auto shadow = new QLabel(row.value(QStringLiteral("item")).toObject()
+							.value(QStringLiteral("text")).toString(), content);
+						shadow->setFrameShape(QFrame::StyledPanel);
+						shadow->setMargin(8);
+						layout->addWidget(shadow);
 					} else {
 						layout->addWidget(new QLabel(
 							QStringLiteral("Этот тип Custom setting пока не поддерживается."),

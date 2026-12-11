@@ -2579,6 +2579,32 @@ class _TypedValue:
 		return float(value) * density
 
 
+class _DesktopLayoutHelper:
+	MATCH_PARENT = -1
+	WRAP_CONTENT = -2
+
+	@staticmethod
+	def createLinear(width=-2, height=-2, gravity=0,
+			left=0, top=0, right=0, bottom=0):
+		params = LinearLayout.LayoutParams(width, height)
+		params.gravity = int(gravity)
+		params.setMargins(left, top, right, bottom)
+		return params
+
+
+class _DesktopUItem:
+	def __init__(self, kind, text=""):
+		self.kind = kind
+		self.text = str(text)
+
+	def to_dict(self):
+		return {"kind": self.kind, "text": self.text}
+
+	@classmethod
+	def asShadow(cls, text):
+		return cls("shadow", text)
+
+
 class AndroidUtilities:
 	_callbacks = {}
 
@@ -3165,6 +3191,7 @@ def install_modules():
 	tgnet = package("org.telegram.tgnet")
 	ui = package("org.telegram.ui")
 	actionbar = package("org.telegram.ui.ActionBar")
+	components = package("org.telegram.ui.Components")
 	org.telegram = telegram
 	telegram.messenger = messenger
 	messenger.browser = browser
@@ -3172,7 +3199,10 @@ def install_modules():
 	telegram.tgnet = tgnet
 	telegram.ui = ui
 	ui.ActionBar = actionbar
+	ui.Components = components
 	actionbar.Theme = _DesktopTheme()
+	components.LayoutHelper = _DesktopLayoutHelper
+	components.UItem = _DesktopUItem
 	messenger.ChatObject = ChatObject
 	messenger.UserObject = UserObject
 	messenger.DialogObject = DialogObject

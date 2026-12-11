@@ -84,7 +84,7 @@ class EditText:
 
 @dataclass
 class Custom:
-    """A platform-specific row placeholder; Android views cannot render on desktop."""
+    """A custom settings row backed by an Android view, factory, or UItem."""
     item: Any = field(default=None, repr=False, compare=False)
     view: Any = field(default=None, repr=False, compare=False)
     factory: Any = field(default=None, repr=False, compare=False)
@@ -114,4 +114,7 @@ def describe(row: Any) -> dict:
             result["custom_kind"] = "factory"
         elif row.item is not None:
             result["custom_kind"] = "item"
+            to_dict = getattr(row.item, "to_dict", None)
+            if callable(to_dict):
+                result["item"] = to_dict()
     return result
