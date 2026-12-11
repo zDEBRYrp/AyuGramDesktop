@@ -41,10 +41,10 @@ Status below is tied to current source evidence, not metadata inspection alone.
 | Surface | Desktop status | Evidence / remaining work |
 | --- | --- | --- |
 | `.plugin` Python metadata and import inventory | Implemented | Static AST inspection; two public sample files parse successfully. |
-| Python 3.11 lifecycle, settings, outgoing text hook | Implemented in worker | `START`/`STOP` callbacks are tied to plugin restore and worker shutdown; Qt application foreground/background changes dispatch `RESUME`/`PAUSE`. Unit tests cover callback semantics and JSON worker transport. The unmodified public Chat Member Count source now passes plugin loading, hook cancellation, RPC request dispatch, callback delivery, and bulletin generation through the Python worker; native Qt UI and an authenticated Telegram session are still unverified. |
+| Python 3.11 lifecycle, settings, outgoing text hook | Implemented in worker | `START`/`STOP` callbacks are tied to plugin restore and worker shutdown; Qt application foreground/background changes dispatch `RESUME`/`PAUSE`. Unit tests cover callback semantics and JSON worker transport. Unmodified public Chat Member Count and Privacy Cleaner sources pass plugin loading and outgoing-message behavior through the Python worker; native Qt UI, authenticated Telegram requests, and native media-send hooks remain unverified. |
 | Elyx Python archive | Implemented for source and matching-runtime bytecode archives | Archive safety, Python 3.11 `.pyc` validation/loading, relative imports, lifecycle and hook tests pass. Java, DEX, native payloads, and encrypted archives remain unsupported. |
 | Request/update callback API | Partially connected | `send_request` performs full-chat and full-channel lookups through Desktop's MTP session and dispatches asynchronous results to `RequestCallback`. For those bridged methods, `pre_request_hook` can cancel or modify request fields and `post_request_hook` receives a modifiable response object. Incoming `TL_update...` and `TL_updates...` hooks are dispatched asynchronously from Desktop's update path. The generated TL dump is decoded into nested Python attribute objects and lists, with `__tl_type__` on constructors and the original text at `__tl_dump__`; these are structural data objects, not Android TLRPC classes. Update-hook MODIFY/CANCEL results do not alter Desktop's already-running update application. Other Telegram-originated MTP requests remain unconnected. |
-| Narrow Telegram Java object shims | Partially implemented | Import shims for `ChatObject`, `DialogObject`, `UserConfig`, `TLRPC.TL_channels_getFullChannel`, and `TLRPC.TL_messages_getFullChat` support the public Chat Member Count plugin's group-count path. They are Python data adapters, not general Java objects or class proxies. |
+| Narrow Telegram Java object shims | Partially implemented | Import shims for `ChatObject`, `DialogObject`, `UserConfig`, `ApplicationLoader`, `TLRPC.TL_channels_getFullChannel`, and `TLRPC.TL_messages_getFullChat` support public plugin paths. Desktop adapters for `BitmapFactory`, `Bitmap`, `Matrix`, `ExifInterface`, `CompressFormat`, and `FileOutputStream` let Privacy Cleaner rotate and re-encode JPEG/PNG images without EXIF when Pillow is installed. These are Python adapters, not general Java objects; Android media-send method hooks and arbitrary Android classes remain unsupported. |
 | Portable `android_utils` helpers | Partially implemented | Logging and runnable adapters are available. `run_on_ui_thread(func, delay=0)` executes synchronously for zero delay and supports cancellable millisecond timers; this is not an Android UI thread. `copy_to_clipboard(text)` sends a validated clipboard effect to the Qt host, which applies it only after matching the worker response to a pending host request. Android click listeners, views, bulletin confirmation, and other Java-backed helpers remain unavailable. |
 | `file_utils` filesystem API | Partially implemented | Standard plugin/cache/media directories, directory listing, and text/binary file read/write/delete helpers use a persistent AyuGram plugin data root. `FilesController` registers unique extension handlers, applies place filters, and intercepts local document opens from chat with a Java-like file path proxy and message context. Android activities, other Android file-open places, and custom icons are unavailable. |
 | Portable `client_utils` queues and sending | Partially implemented | Named desktop serial queues support immediate and delayed callbacks, return futures, validate callback/queue/delay inputs, and capture the current Python context across executor dispatch. The host now supplies the selected Telegram account to the worker before restoring plugins and updates it on account switches, so `get_selected_account()` and account-bound client helpers work during `on_plugin_load()`. `send_text(...)` delegates to dictionary-based `send_message(...)`; text effects support HTML/Markdown formatting (including links and UTF-16 entity offsets), reply IDs, notify/silent mode and scheduling through an account-bound native effect. `send_document`, `send_photo`, `send_video`, and `send_audio` use Desktop's native file preparation/upload pipeline, with parsed captions, replies, notify/silent and scheduling options; high-quality photo upload maps to Desktop's large-photo option. `send_message` routes local `path` plus `photo`/`document` selectors through the same pipeline, including caption formatting, spoiler, TTL and high-quality photo options. `edit_message` accepts AyuGram's read-only message-context proxy and edits its text or replaces its media through Desktop's native APIs. `BulletinHelper.show_info/show_success/show_error` and camelCase aliases emit native Desktop toasts; all plugin callback responses apply supported effects, including menu callbacks. On outgoing-message hooks the bridge supplies a read-only snapshot for the current peer and account; `get_messages_controller()` exposes its loaded chat/user data plus contextual `getInputPeer()` and `getInputUser()` adapters that preserve known IDs and access hashes. `get_connections_manager()` and `AccountInstance.getConnectionsManager()` expose the account-scoped connection-state adapter and route direct `sendRequest(request, delegate)` calls with default flags through the same native request bridge. The account-bound `get_client(account)` facade exposes `send_request` and supported account/user/messages/notification helpers alongside send/edit methods. `send_request` currently bridges full-channel/full-chat/user/contact lookups; message history/search/replies/dialogs, message read/fetch, text send/forward/delete, single-participant lookup and paginated participant listing with all pinned-schema filters (recent/admins/bots/search/banned/kicked/contacts/mentions); and user/chat fetches through the selected account's native API session, returning asynchronous callback results. Other controller methods, unlisted MTProto methods, non-default `sendRequest` flags, Android `replyMarkup`/`params`, arbitrary Java `MessageObject` instances and delivery-result callbacks remain unsupported. Python tests cover the callback bridge, and the public Chat Member Count plugin source passed a worker-level simulation; an in-app run remains outstanding. |
@@ -75,15 +75,17 @@ Status below is tied to current source evidence, not metadata inspection alone.
   `com.exteragram`, `java.util`, Telegram `TLRPC`, plugin UI controllers,
   Android utilities, and client utilities. Runtime was not run because these
   contracts are not available in AyuGram Desktop.
-- `py-sato/Privacy-Cleaner/privacy_cleaner.plugin` (version `0.3.0`, SHA-256
+- `py-sato/Privacy-Cleaner/privacy_cleaner.plugin` (version `0.3.0`, upstream
+  commit `69398b801af3bff1f1e6c9ea089cac9229e354e5`, SHA-256
   `f24b67cf2ec04690256ae08ab9e1b8110b6b855adea176c738240e6d17de55fe`):
-  metadata and import inventory passed; runtime load was attempted on
-  `2026-12-11` using Python 3.11 and failed explicitly with
-  `RuntimeError: Plugin requires Android/JVM API 'java', which AyuGram Desktop
-  does not provide`. The module eagerly resolves Android `BitmapFactory`,
-  `Bitmap`, `Matrix`, `ExifInterface`, `FileOutputStream`, and Telegram's
-  `ApplicationLoader`, so its pure Python portions cannot yet be exercised
-  through the unmodified plugin lifecycle.
+  downloaded and loaded unmodified with Python 3.11. All four menu items
+  registered, outgoing text had `utm_source` removed, and `_process_path`
+  produced a correctly rotated 3x2 JPEG with orientation EXIF removed from a
+  2x3 orientation-6 source. Pillow is required for photo decoding/re-encoding.
+  Desktop still cannot install the plugin's native `SendMessagesHelper` or
+  `Browser.openUrl` hooks, so automatic media-send cleanup and link-open
+  interstitials remain unavailable; the test exercised the file processor
+  directly rather than a real media-send hook.
 - `ogr42/telegram/chat_member_count.py` (version `1.1.0`, upstream commit
   `31a0f262d69d6dcc9cd4ec1236db2abcaac535d8`, SHA-256
   `c818d197e63f7610adb53dc87513d2ca1e298cca803c2d5b5eebc716574b81c6`):
@@ -95,11 +97,9 @@ Status below is tied to current source evidence, not metadata inspection alone.
   AyuGram's in-app UI, native MTProto transport, or a live Telegram account.
 
 The two `makarworld` probes establish package/metadata compatibility only;
-they were not run. The `Privacy Cleaner` probe exercised the actual runtime
-load boundary and confirms its Android dependency is currently unsupported.
-The unmodified public Chat Member Count source now passes worker-level
-behavioral execution; no public plugin has yet passed an in-app behavioral
-run in AyuGram Desktop.
+they were not run. Chat Member Count and Privacy Cleaner both pass selected
+worker-level behavior, while native Qt UI behavior and live Telegram requests
+remain unverified in AyuGram Desktop.
 
 ## References
 
@@ -108,7 +108,7 @@ run in AyuGram Desktop.
 - Plugin examples: https://plugins.exteragram.app/docs/first-plugin
 - SDK source: https://github.com/exteraSquad/exteraGram/tree/main/plugins-pysdk/src
 - Telegram notification IDs: https://github.com/exteraSquad/exteraGram/blob/main/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java
-- Privacy Cleaner probe: https://github.com/py-sato/Privacy-Cleaner/blob/main/privacy_cleaner.plugin
+- Privacy Cleaner probe: https://github.com/py-sato/Privacy-Cleaner/blob/69398b801af3bff1f1e6c9ea089cac9229e354e5/privacy_cleaner.plugin
 - Chat Member Count probe: https://github.com/ogr42/telegram/blob/31a0f262d69d6dcc9cd4ec1236db2abcaac535d8/chat_member_count.py
 - exteraless compatibility and package formats: https://github.com/exteraless/exteraless
 - exteria compatibility observations: https://github.com/sqmrak/exteria/blob/main/docs/plugins.md

@@ -706,7 +706,7 @@ class PluginRuntime:
                 raise ValueError(f"Unknown plugin menu type: {menu_type}") from error
         items = []
         for plugin_id, (plugin, _module_name) in self._plugins.items():
-            for item in plugin._menu_items.values():
+            for item in plugin._registered_menu_items.values():
                 if menu_type is not None and item.menu_type is not menu_type:
                     continue
                 if not _menu_condition_matches(item.condition, context):
@@ -734,7 +734,7 @@ class PluginRuntime:
         except KeyError as error:
             raise KeyError(f"Plugin is not loaded: {plugin_id}") from error
         try:
-            item = plugin._menu_items[item_id]
+            item = plugin._registered_menu_items[item_id]
         except KeyError as error:
             raise KeyError(f"Menu item is not registered: {item_id}") from error
         if not _menu_condition_matches(item.condition, context):

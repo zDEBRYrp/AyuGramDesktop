@@ -1,7 +1,8 @@
-"""Small, data-only Android Telegram API adapters backed by hook context."""
+"""Android Telegram compatibility adapters backed by Python and hook context."""
 
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
 
 from client_utils import get_peer_context, get_selected_account
@@ -1395,6 +1396,164 @@ class _JavaStringBuilder(_JavaObject):
 		return "".join(self._parts)
 
 
+class _DesktopFile:
+	def __init__(self, path):
+		self.path = os.fspath(path)
+
+	def getAbsolutePath(self):
+		return os.path.abspath(self.path)
+
+	def __str__(self):
+		return self.getAbsolutePath()
+
+
+class _DesktopApplicationContext:
+	def getCacheDir(self):
+		return self._cache_path("android-cache")
+
+	def getExternalCacheDir(self):
+		return self._cache_path("android-external-cache")
+
+	@staticmethod
+	def _cache_path(name):
+		from file_utils import get_cache_dir
+		path = os.path.join(get_cache_dir(), name)
+		os.makedirs(path, exist_ok=True)
+		return _DesktopFile(path)
+
+
+class ApplicationLoader:
+	applicationContext = _DesktopApplicationContext()
+
+
+class _DesktopFileOutputStream:
+	def __init__(self, path):
+		self._stream = open(os.fspath(path), "wb")
+
+	def write(self, data):
+		return self._stream.write(data)
+
+	def flush(self):
+		return self._stream.flush()
+
+	def close(self):
+		return self._stream.close()
+
+
+class _DesktopCompressFormat:
+	JPEG = "JPEG"
+	PNG = "PNG"
+
+
+class _DesktopMatrix:
+	def __init__(self):
+		self._operations = []
+
+	def setRotate(self, degrees):
+		self._operations = [("rotate", float(degrees))]
+
+	def setScale(self, x, y):
+		self._operations = [("scale", float(x), float(y))]
+
+	def postScale(self, x, y):
+		self._operations.append(("scale", float(x), float(y)))
+
+	def _apply(self, image, filtering=True):
+		from PIL import Image
+		transpose = Image.Transpose
+		for operation in self._operations:
+			if operation[0] == "rotate":
+				image = image.rotate(-operation[1], expand=True,
+					resample=Image.Resampling.BICUBIC if filtering
+						else Image.Resampling.NEAREST)
+				continue
+			_, x, y = operation
+			if abs(x) != 1.0 or abs(y) != 1.0:
+				raise NotImplementedError(
+					"Desktop Matrix currently supports unit scale and mirroring")
+			if x < 0:
+				image = image.transpose(transpose.FLIP_LEFT_RIGHT)
+			if y < 0:
+				image = image.transpose(transpose.FLIP_TOP_BOTTOM)
+		return image
+
+
+class _DesktopBitmap:
+	CompressFormat = _DesktopCompressFormat
+
+	def __init__(self, image):
+		self._image = image
+
+	def getWidth(self):
+		return self._require_image().width
+
+	def getHeight(self):
+		return self._require_image().height
+
+	def recycle(self):
+		if self._image is not None:
+			self._image.close()
+			self._image = None
+
+	@staticmethod
+	def createBitmap(source, x, y, width, height, matrix=None, filter=True):
+		image = source._require_image().crop((x, y, x + width, y + height))
+		if matrix is not None:
+			image = matrix._apply(image, filter)
+		return _DesktopBitmap(image)
+
+	def compress(self, format, quality, stream):
+		image = self._require_image()
+		format = getattr(format, "value", format)
+		if format not in {_DesktopCompressFormat.JPEG,
+				_DesktopCompressFormat.PNG}:
+			raise ValueError("Unsupported desktop bitmap compression format")
+		output = getattr(stream, "_stream", stream)
+		options = {"format": format}
+		if format == _DesktopCompressFormat.JPEG:
+			options["quality"] = max(0, min(100, int(quality)))
+			if image.mode not in ("RGB", "L"):
+				image = image.convert("RGB")
+		image.save(output, **options)
+		return True
+
+	def _require_image(self):
+		if self._image is None:
+			raise ValueError("Bitmap has been recycled")
+		return self._image
+
+
+class _DesktopBitmapFactory:
+	@staticmethod
+	def decodeFile(path):
+		from PIL import Image
+		with Image.open(os.fspath(path)) as image:
+			image.load()
+			decoded = image.copy()
+			decoded.info.clear()
+			return _DesktopBitmap(decoded)
+
+class _DesktopExifInterface:
+	TAG_ORIENTATION = "Orientation"
+
+	def __init__(self, path):
+		self.path = os.fspath(path)
+
+	def getAttributeInt(self, attribute, default):
+		if attribute not in (self.TAG_ORIENTATION, "274"):
+			return default
+		try:
+			from PIL import Image
+			with Image.open(self.path) as image:
+				return int(image.getexif().get(274, default))
+		except (OSError, ValueError, TypeError):
+			return default
+
+	def getAttribute(self, attribute):
+		value = self.getAttributeInt(attribute, -1)
+		return None if value < 0 else str(value)
+
+
 class _JavaClassAdapter:
 	"""Java class-like access restricted to classes backed by desktop shims."""
 	def __init__(self, target, name=None):
@@ -1613,6 +1772,7 @@ def install_modules():
 	messenger.DialogObject = DialogObject
 	messenger.UserConfig = UserConfig
 	messenger.AccountInstance = AccountInstance
+	messenger.ApplicationLoader = ApplicationLoader
 	messenger.NotificationCenterDelegate = NotificationCenterDelegate
 	messenger.NotificationCenter = NotificationCenter
 	messenger.MessagesController = MessagesController
@@ -1701,5 +1861,18 @@ def install_modules():
 	java.dynamic_proxy = dynamic_proxy
 	java.jarray = jarray
 	java.jbyte = _JavaByte
+	java_io = package("java.io")
+	java.io = java_io
+	java_io.FileOutputStream = _DesktopFileOutputStream
+	android = package("android")
+	android_graphics = package("android.graphics")
+	android_media = package("android.media")
+	android.graphics = android_graphics
+	android.media = android_media
+	android_graphics.BitmapFactory = _DesktopBitmapFactory
+	android_graphics.Bitmap = _DesktopBitmap
+	android_graphics.Matrix = _DesktopMatrix
+	android_media.ExifInterface = _DesktopExifInterface
 	return ("org", "org.telegram", "org.telegram.messenger", "org.telegram.tgnet",
-		"org.telegram.ui", "java", "java.lang", "java.util")
+		"org.telegram.ui", "java", "java.lang", "java.util", "java.io",
+		"android", "android.graphics", "android.media")

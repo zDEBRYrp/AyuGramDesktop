@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 import sys
@@ -26,6 +27,50 @@ __version__ = "1"
 ''' + source, encoding="utf-8")
         self.runtime.load(path)
         return self.runtime._plugins["xposed_test"][0]
+
+    @unittest.skipUnless(importlib.util.find_spec("PIL"),
+        "Pillow is required for the Android Bitmap desktop adapter")
+    def test_android_bitmap_desktop_adapter_rotates_and_strips_exif(self):
+        from PIL import Image
+        from unittest.mock import patch
+        from android_telegram import jclass
+
+        source = Path(self.temp.name) / "source.jpg"
+        output = Path(self.temp.name) / "clean.jpg"
+        image = Image.new("RGB", (2, 3), (30, 90, 180))
+        exif = Image.Exif()
+        exif[274] = 6
+        image.save(source, exif=exif)
+
+        bitmap_factory = jclass("android.graphics.BitmapFactory")
+        bitmap = bitmap_factory.decodeFile(str(source))
+        self.assertEqual(jclass("android.media.ExifInterface")(str(source))
+            .getAttributeInt("Orientation", 1), 6)
+        matrix = jclass("android.graphics.Matrix")()
+        matrix.setRotate(90)
+        bitmap_class = jclass("android.graphics.Bitmap")
+        rotated = bitmap_class.createBitmap(bitmap, 0, 0,
+            bitmap.getWidth(), bitmap.getHeight(), matrix, True)
+        stream_class = jclass("java.io.FileOutputStream")
+        stream = stream_class(str(output))
+        compress_format = jclass("android.graphics.Bitmap$CompressFormat")
+        self.assertEqual(compress_format.JPEG, bitmap_class.CompressFormat.JPEG)
+        try:
+            self.assertTrue(rotated.compress(
+                compress_format.JPEG, 95, stream))
+        finally:
+            stream.close()
+            bitmap.recycle()
+            rotated.recycle()
+
+        with Image.open(output) as cleaned:
+            self.assertEqual(cleaned.size, (3, 2))
+            self.assertEqual(cleaned.getexif().get(274), None)
+
+        with patch("file_utils.get_cache_dir", return_value=self.temp.name):
+            from org.telegram.messenger import ApplicationLoader
+            cache = ApplicationLoader.applicationContext.getExternalCacheDir()
+            self.assertTrue(cache.getAbsolutePath().startswith(self.temp.name))
 
     def test_xposed_method_hook_filters_arguments_and_unloads_cleanly(self):
         self.runtime  # Install the Android namespace before importing its class.

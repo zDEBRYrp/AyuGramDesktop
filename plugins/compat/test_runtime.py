@@ -1481,6 +1481,27 @@ class Plugin(BasePlugin):
         self.assertFalse(plugin.remove_menu_item("export"))
         self.assertEqual(self.runtime.menu_items(), [])
 
+    def test_plugin_can_track_menu_item_ids_in_its_own_list(self):
+        path = self.plugin("menu_id_list", '''
+from base_plugin import BasePlugin, MenuItemData, MenuItemType
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self._menu_items = []
+        self._menu_items.append(self.add_menu_item(MenuItemData(
+            MenuItemType.CHAT_ACTION_MENU, "Tracked", self.on_click)))
+    def on_plugin_unload(self):
+        for item_id in self._menu_items:
+            self.remove_menu_item(item_id)
+    def on_click(self, context): return None
+''')
+        self.runtime.load(path)
+        self.assertEqual([item["text"] for item in
+            self.runtime.menu_items("chat_action_menu")], ["Tracked"])
+        plugin = self.runtime._plugins["menu_id_list"][0]
+        self.assertIsInstance(plugin._menu_items, list)
+        self.runtime.unload("menu_id_list")
+        self.assertEqual(self.runtime.menu_items(), [])
+
     def test_message_menu_receives_desktop_message_proxy(self):
         path = self.plugin("message_menu", '''
 from base_plugin import BasePlugin, MenuItemData, MenuItemType

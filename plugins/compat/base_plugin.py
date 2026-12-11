@@ -175,7 +175,8 @@ class BasePlugin:
         self._settings = {}
         self._send_hook_priority = None
         self._event_hooks = {}
-        self._menu_items = {}
+        self._registered_menu_items = {}
+        self._menu_items = self._registered_menu_items
         self._method_hook_handles = []
         self._partial_hook_handles = []
         self._intent_hook_handles = []
@@ -252,13 +253,13 @@ class BasePlugin:
             priority=menu_item_data.priority,
             on_long_click=menu_item_data.on_long_click,
         )
-        self._menu_items[item_id] = registered
+        self._registered_menu_items[item_id] = registered
         return item_id
 
     def remove_menu_item(self, item_id):
         if not isinstance(item_id, str) or not item_id:
             return False
-        return self._menu_items.pop(item_id, None) is not None
+        return self._registered_menu_items.pop(item_id, None) is not None
 
     def get_setting(self, key, default=None):
         return self._settings.get(key, default)
