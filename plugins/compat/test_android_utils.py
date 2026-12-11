@@ -1,5 +1,8 @@
+import io
 import unittest
 import tempfile
+import urllib.error
+from unittest.mock import patch
 from pathlib import Path
 
 from android_utils import (
@@ -11,6 +14,38 @@ from extera_utils import lifecycle
 
 
 class AndroidUtilsTests(unittest.TestCase):
+    def test_http_connection_posts_body_and_reads_success_response(self):
+        from android_telegram import _DesktopHttpConnection
+        response = io.BytesIO(b"accepted")
+        response.status = 201
+        response.reason = "Created"
+        seen = []
+        def open_request(request, timeout=None):
+            seen.append((request.get_method(), request.data, request.headers, timeout))
+            return response
+        connection = _DesktopHttpConnection("https://example.test/submit")
+        connection.setRequestMethod("POST")
+        connection.setDoOutput(True)
+        connection.setRequestProperty("Content-Type", "application/json")
+        connection.getOutputStream().write(b'{"ok":true}')
+        with patch("android_telegram.urllib.request.urlopen", open_request):
+            self.assertEqual(connection.getResponseCode(), 201)
+            self.assertIsNone(connection.getErrorStream())
+            self.assertEqual(connection.getInputStream().read(), b"accepted")
+        self.assertEqual(seen[0][0:2], ("POST", b'{"ok":true}'))
+        self.assertIn(("Content-type", "application/json"), seen[0][2].items())
+        connection.disconnect()
+
+    def test_http_connection_exposes_error_body_on_error_stream(self):
+        from android_telegram import _DesktopHttpConnection
+        error = urllib.error.HTTPError("https://example.test", 400,
+            "Bad Request", {}, io.BytesIO(b"invalid"))
+        connection = _DesktopHttpConnection("https://example.test")
+        with patch("android_telegram.urllib.request.urlopen", side_effect=error):
+            self.assertEqual(connection.getResponseCode(), 400)
+            self.assertEqual(connection.getErrorStream().read(), b"invalid")
+        connection.disconnect()
+
     def test_ui_thread_zero_delay_runs_asynchronously_on_host_dispatch(self):
         seen = []
         with collect_effects() as effects:

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import os
 import inspect
+import io
 import time
 import urllib.request
 import urllib.parse
+import urllib.error
 import weakref
 from types import SimpleNamespace
 
@@ -2946,12 +2948,17 @@ class _DesktopUri:
 class _DesktopHttpConnection:
 	HTTP_OK = 200
 	HTTP_NOT_FOUND = 404
+	HTTP_BAD_REQUEST = 400
+	HTTP_INTERNAL_ERROR = 500
 
 	def __init__(self, url):
 		self.url = str(url)
 		self.headers = {}
 		self.timeout = None
 		self._response = None
+		self._method = "GET"
+		self._do_output = False
+		self._output = io.BytesIO()
 
 	def setRequestProperty(self, key, value):
 		self.headers[str(key)] = str(value)
@@ -2963,13 +2970,36 @@ class _DesktopHttpConnection:
 		self.timeout = max(0, int(timeout)) / 1000
 
 	def setRequestMethod(self, method):
-		if method != "GET":
-			raise NotImplementedError("Only GET requests are supported by the plugin bridge")
-		self.method = method
+		method = str(method).upper()
+		if method not in {"GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS", "PATCH"}:
+			raise ValueError(f"Unsupported HTTP method: {method}")
+		if self._response is not None:
+			raise RuntimeError("Cannot change HTTP method after connecting")
+		self._method = method
+
+	def setDoOutput(self, enabled):
+		if not isinstance(enabled, bool):
+			raise TypeError("setDoOutput expects a boolean")
+		if self._response is not None:
+			raise RuntimeError("Cannot change output mode after connecting")
+		self._do_output = enabled
+
+	def getOutputStream(self):
+		if not self._do_output:
+			raise RuntimeError("setDoOutput(True) must be called first")
+		if self._response is not None:
+			raise RuntimeError("Cannot write request body after connecting")
+		return self._output
 
 	def connect(self):
-		request = urllib.request.Request(self.url, headers=self.headers)
-		self._response = urllib.request.urlopen(request, timeout=self.timeout)
+		body = self._output.getvalue() if self._do_output else None
+		request = urllib.request.Request(
+			self.url, data=body, headers=self.headers, method=self._method)
+		try:
+			self._response = urllib.request.urlopen(request, timeout=self.timeout)
+		except urllib.error.HTTPError as error:
+			# Java exposes non-2xx bodies through getErrorStream().
+			self._response = error
 
 	def getResponseCode(self):
 		if self._response is None:
@@ -2982,7 +3012,10 @@ class _DesktopHttpConnection:
 		return _DesktopHttpInputStream(self._response)
 
 	def getErrorStream(self):
-		return None
+		if self._response is None:
+			self.connect()
+		return (_DesktopHttpInputStream(self._response)
+			if int(self._response.status) >= 400 else None)
 
 	def getResponseMessage(self):
 		if self._response is None:
@@ -2993,6 +3026,7 @@ class _DesktopHttpConnection:
 		if self._response is not None:
 			self._response.close()
 			self._response = None
+		self._output.close()
 
 
 class _DesktopHttpInputStream:
