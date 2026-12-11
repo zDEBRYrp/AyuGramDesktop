@@ -330,4 +330,6 @@ class BasePlugin:
     hook_return_value = _unsupported_android_hook
 
     def client(self, account=None):
-        return self._unsupported_android_hook("client", account=account)
+        """Return the SDK's account-bound client helper facade."""
+        from client_utils import get_client
+        return get_client(account)

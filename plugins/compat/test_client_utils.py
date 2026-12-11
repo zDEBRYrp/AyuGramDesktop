@@ -91,6 +91,34 @@ class ClientUtilsTests(unittest.TestCase):
             get_client(3).send_text(12, "hello")
         self.assertEqual(effects[0]["account"], 3)
 
+    def test_base_plugin_client_binds_account_for_sdk_helpers(self):
+        import tempfile
+        from pathlib import Path
+        from runtime import PluginRuntime
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bound_client.plugin"
+            path.write_text('''
+__id__ = "bound_client"
+__name__ = "Bound Client"
+from base_plugin import BasePlugin, HookResult
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        self.client(account).send_text(params.peer, "from bound client")
+        return HookResult()
+''', encoding="utf-8")
+            runtime = PluginRuntime()
+            try:
+                runtime.load(path)
+                with collect_effects() as effects:
+                    runtime.send_message(7, "trigger", {"dialog_id": 123})
+                self.assertEqual(effects, [{"type": "send_message",
+                    "account": 7, "peer": 123, "text": "from bound client",
+                    "entities": [], "notify": True}])
+            finally:
+                runtime.close()
+
     def test_send_message_dictionary_maps_text_and_options(self):
         with collect_effects() as effects:
             send_message({"peer": -42, "message": "hello", "replyToMsg": 9,
