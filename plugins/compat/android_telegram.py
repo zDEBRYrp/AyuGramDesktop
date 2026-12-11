@@ -789,6 +789,74 @@ class _JavaClassObject:
 		return jclass(name)
 
 
+class _JavaReflectionArray:
+	"""Common java.lang.reflect.Array operations over desktop arrays."""
+	@staticmethod
+	def newInstance(component_type, *dimensions):
+		from hook_utils import java_class
+		component = java_class(component_type)
+		if component is None or component.isPrimitive() and component.getName() == "void":
+			raise TypeError("Array component type must resolve to a non-void Java class")
+		if len(dimensions) == 1 and isinstance(dimensions[0], (list, tuple)):
+			dimensions = tuple(dimensions[0])
+		if not dimensions:
+			raise TypeError("Array.newInstance requires at least one dimension")
+		for dimension in dimensions:
+			if isinstance(dimension, bool) or not isinstance(dimension, int):
+				raise TypeError("Array dimensions must be integers")
+			if dimension < 0:
+				raise ValueError("Array dimensions must be non-negative")
+
+		def create(level):
+			length = dimensions[level]
+			if level + 1 < len(dimensions):
+				result = _JavaArray(create(level + 1) for _ in range(length))
+				result._component_type = _JavaArray
+				return result
+			default = {bool: False, int: 0, float: 0.0, str: "\0"}.get(component.target)
+			result = _JavaArray([default] * length)
+			result._component_type = component.target
+			return result
+
+		return create(0)
+
+	@staticmethod
+	def getLength(array):
+		if not isinstance(array, _JavaArray):
+			raise TypeError("Array.getLength requires a Java array")
+		return array.length
+
+	@staticmethod
+	def get(array, index):
+		return _JavaReflectionArray._at(array, index)
+
+	@staticmethod
+	def set(array, index, value):
+		array, index = _JavaReflectionArray._at(array, index, return_index=True)
+		component = getattr(array, "_component_type", None)
+		if component is bool and type(value) is not bool:
+			raise TypeError("Array.set requires a boolean value for boolean[]")
+		if component is str and (not isinstance(value, str) or len(value) != 1):
+			raise TypeError("Array.set requires a one-character string for char[]")
+		if component is int and (isinstance(value, bool) or not isinstance(value, int)):
+			raise TypeError("Array.set requires an integer value for an integer array")
+		if component is float and (isinstance(value, bool) or not isinstance(value, (int, float))):
+			raise TypeError("Array.set requires a number for a floating-point array")
+		if component not in {None, bool, str, int, float} and not isinstance(value, component):
+			raise TypeError("Array.set value is not assignable to the component type")
+		array[index] = value
+
+	@staticmethod
+	def _at(array, index, return_index=False):
+		if not isinstance(array, _JavaArray):
+			raise TypeError("Array access requires a Java array")
+		if isinstance(index, bool) or not isinstance(index, int):
+			raise TypeError("Array index must be an integer")
+		if index < 0 or index >= len(array):
+			raise IndexError("Java array index out of bounds")
+		return (array, index) if return_index else array[index]
+
+
 class _JavaBoolean:
 	"""Value wrapper for the common java.lang.Boolean constructor contract."""
 	TYPE = bool
@@ -899,6 +967,9 @@ def install_modules():
 	java_lang.Object = _JavaObject
 	java_lang.StringBuilder = _JavaStringBuilder
 	java_lang.Class = _JavaClassObject
+	java_reflect = package("java.lang.reflect")
+	java_lang.reflect = java_reflect
+	java_reflect.Array = _JavaReflectionArray
 	java_util = package("java.util")
 	java.util = java_util
 	java_util.ArrayList = _MutableVector

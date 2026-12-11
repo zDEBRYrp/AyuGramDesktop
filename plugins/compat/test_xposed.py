@@ -364,6 +364,7 @@ from base_plugin import BasePlugin
 from hook_utils import java_class, jarray
 from java import jclass
 from java.lang import StringBuilder
+from java.lang.reflect import Array
 class Parent: pass
 class Child(Parent): pass
 class Plugin(BasePlugin):
@@ -376,6 +377,15 @@ class Plugin(BasePlugin):
         primitive_array_descriptor = java_class("[I")
         nested_array = java_class("int[][]")
         object_array = java_class("java.lang.String[]")
+        reflected_array = Array.newInstance(int, 3)
+        Array.set(reflected_array, 1, 42)
+        invalid_primitive_store = False
+        try:
+            Array.set(reflected_array, 0, False)
+        except TypeError:
+            invalid_primitive_store = True
+        reflected_matrix = Array.newInstance(int, 2, 2)
+        Array.set(Array.get(reflected_matrix, 0), 1, 7)
         builder = StringBuilder()
         self.set_setting("class_lookup", [
             string_builder.getName(), string_builder.isInstance(builder),
@@ -390,6 +400,9 @@ class Plugin(BasePlugin):
             nested_array.getComponentType().getName(),
             object_array.getName(), object_array.getComponentType().getName(),
             java_class("android.missing.Type") is None,
+            Array.getLength(reflected_array), Array.get(reflected_array, 1),
+            Array.get(reflected_array, 0), Array.get(Array.get(reflected_matrix, 0), 1),
+            invalid_primitive_store,
         ])
 ''')
         self.assertEqual(plugin.get_setting("class_lookup"), [
@@ -397,7 +410,8 @@ class Plugin(BasePlugin):
             "java.lang.StringBuilder", "java.lang.StringBuilder", "int", True,
             True, "Xposed Test.Parent", "[I", True, "int", True,
             "[I", "[[I", "[I",
-            "[Ljava.lang.String;", "java.lang.String", True])
+            "[Ljava.lang.String;", "java.lang.String", True,
+            3, 42, 0, 7, True])
 
 
 if __name__ == "__main__":
