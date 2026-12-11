@@ -167,6 +167,7 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 			});
 		} else if (const auto chat = peer->asChat()) {
 			dialogId = -qint64(peerToChat(peer->id).bare);
+			const auto rights = chat->adminRights();
 			const auto chatContext = QJsonObject{
 				{"id", double(peerToChat(peer->id).bare)},
 				{"title", peer->name()},
@@ -185,10 +186,15 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 				{"can_pin_messages", chat->canPinMessages()},
 				{"can_create_topics", chat->canCreateTopics()},
 				{"can_manage_topics", chat->canManageTopics()},
+				{"can_manage_calls", (rights & ChatAdminRight::ManageCall) != 0},
+				{"can_manage_tags", (rights & ChatAdminRight::ManageRanks) != 0},
+				{"can_manage_linked_chats", (rights & ChatAdminRight::ManageLinkedPeers) != 0},
+				{"should_send_anonymously", (rights & ChatAdminRight::Anonymous) != 0},
 			};
 			result.insert(QStringLiteral("chat"), chatContext);
 		} else if (const auto channel = peer->asChannel()) {
 			dialogId = -qint64(peerToChannel(peer->id).bare);
+			const auto rights = channel->adminRights();
 			result.insert(QStringLiteral("chat"), QJsonObject{
 				{"id", double(peerToChannel(peer->id).bare)},
 				{"title", peer->name()},
@@ -213,6 +219,10 @@ QJsonObject BuildPeerContext(Main::Session &session, PeerData *peer) {
 				{"can_pin_messages", channel->canPinMessages()},
 				{"can_create_topics", channel->canCreateTopics()},
 				{"can_manage_topics", channel->canManageTopics()},
+				{"can_manage_calls", (rights & ChatAdminRight::ManageCall) != 0},
+				{"can_manage_tags", (rights & ChatAdminRight::ManageRanks) != 0},
+				{"can_manage_linked_chats", (rights & ChatAdminRight::ManageLinkedPeers) != 0},
+				{"should_send_anonymously", (rights & ChatAdminRight::Anonymous) != 0},
 			});
 		}
 		if (result.contains(QStringLiteral("chat"))) {

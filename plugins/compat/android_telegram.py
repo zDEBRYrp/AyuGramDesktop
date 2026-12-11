@@ -881,6 +881,22 @@ class ChatObject:
 	def canManageTopics(cls, chat):
 		return cls._can_send(chat, "can_manage_topics")
 
+	@classmethod
+	def canManageCalls(cls, chat):
+		return cls._can_send(chat, "can_manage_calls")
+
+	@classmethod
+	def canManageTags(cls, chat):
+		return cls._can_send(chat, "can_manage_tags")
+
+	@classmethod
+	def canManageLinkedChats(cls, chat):
+		return cls._can_send(chat, "can_manage_linked_chats")
+
+	@classmethod
+	def shouldSendAnonymously(cls, chat):
+		return cls._can_send(chat, "should_send_anonymously")
+
 
 class UserObject:
 	REPLY_BOT = 1271266957

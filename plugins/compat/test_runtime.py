@@ -158,6 +158,8 @@ class Hello(BasePlugin):
             can_delete_messages=True, can_post_messages=False,
             can_pin_messages=True, can_create_topics=False,
             can_manage_topics=True,
+            can_manage_calls=True, can_manage_tags=False,
+            can_manage_linked_chats=True, should_send_anonymously=False,
             can_send_messages=True, can_send_photos=False,
             can_send_videos=True, can_send_round_video=False,
             can_send_voice=True, can_send_music=False,
@@ -183,6 +185,10 @@ class Hello(BasePlugin):
         self.assertTrue(ChatObject.canPinMessages(restrictions))
         self.assertFalse(ChatObject.canCreateTopic(restrictions))
         self.assertTrue(ChatObject.canManageTopics(restrictions))
+        self.assertTrue(ChatObject.canManageCalls(restrictions))
+        self.assertFalse(ChatObject.canManageTags(restrictions))
+        self.assertTrue(ChatObject.canManageLinkedChats(restrictions))
+        self.assertFalse(ChatObject.shouldSendAnonymously(restrictions))
 
     def test_messages_controller_exposes_only_loaded_full_peer_snapshots(self):
         from client_utils import peer_scope
