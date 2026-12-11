@@ -144,6 +144,16 @@ class Dialog(BasePlugin):
 			builder.set_view(object())
 		with self.assertRaisesRegex(NotImplementedError, "drawable resource IDs"):
 			builder.set_items(["One"], icons=[123])
+		for operation in (
+			lambda: builder.set_top_image(1, 0),
+			lambda: builder.set_top_drawable(object(), 0),
+			lambda: builder.set_top_animation(1, 32, True, 0),
+			lambda: builder.set_dim_enabled(False),
+			lambda: builder.set_dialog_button_color_key(1),
+			lambda: builder.set_blurred_background(True),
+		):
+			with self.subTest(operation=operation), self.assertRaises(NotImplementedError):
+				operation()
 
 
 if __name__ == "__main__":
