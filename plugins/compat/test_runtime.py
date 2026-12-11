@@ -186,6 +186,21 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime.app_event("stop"), {})
         self.assertFalse(self.runtime._app_started)
 
+    def test_selected_account_is_available_during_plugin_load(self):
+        path = self.plugin("selected_account_load", '''
+from base_plugin import BasePlugin
+from client_utils import get_client, get_selected_account
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.set_setting("selected", get_selected_account())
+        self.set_setting("client_account", get_client().account)
+''')
+        self.runtime.set_selected_account(6)
+        self.runtime.load(path)
+        plugin = self.runtime._plugins["selected_account_load"][0]
+        self.assertEqual(plugin.get_setting("selected"), 6)
+        self.assertEqual(plugin.get_setting("client_account"), 6)
+
     def test_upstream_sdk_import_surface_and_account_queue(self):
         path = self.plugin("portable_sdk", '''
 from base_plugin import (BasePlugin, HookResult, HookStrategy, MenuItemData,

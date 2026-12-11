@@ -13,6 +13,8 @@ from registry import PluginRegistry
 
 def dispatch(runtime, request, registry=None):
     operation = request["op"]
+    if operation == "set_selected_account":
+        return runtime.set_selected_account(request.get("account"))
     if operation in {"register", "enable", "disable", "list", "restore", "save_setting"}:
         if registry is None:
             raise RuntimeError("Plugin registry was not configured")

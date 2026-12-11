@@ -204,6 +204,11 @@ bool Manager::appEvent(const QString &event, Callback callback) {
 		}, 5000);
 }
 
+bool Manager::setSelectedAccount(int account, Callback callback) {
+	return _worker.request({{"op", "set_selected_account"}, {"account", account}},
+		std::move(callback), 5000);
+}
+
 void Manager::stop() {
 	invalidateHookCache();
 	_hasIntentHandlers = false;

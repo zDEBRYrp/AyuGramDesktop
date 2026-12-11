@@ -418,6 +418,12 @@ void Application::run() {
 
 	_domain->activeChanges(
 	) | rpl::on_next([=](not_null<Main::Account*> account) {
+		for (const auto &entry : _domain->accounts()) {
+			if (entry.account.get() == account.get()) {
+				Ayu::Plugins::SetSelectedAccount(entry.index);
+				break;
+			}
+		}
 		showAccount(account);
 	}, _lifetime);
 
@@ -579,6 +585,15 @@ void Application::startDomain() {
 }
 
 void Application::startSettingsAndBackground() {
+	if (_domain->started()) {
+		for (const auto &entry : _domain->accounts()) {
+			if (entry.account.get() == &_domain->active()) {
+				Ayu::Plugins::SetSelectedAccount(entry.index);
+				break;
+			}
+		}
+		Ayu::Plugins::RestoreAtStartup(cWorkingDir());
+	}
 	Local::rewriteSettingsIfNeeded();
 	Window::Theme::Background()->start();
 	checkSystemDarkMode();

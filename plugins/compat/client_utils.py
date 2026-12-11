@@ -22,6 +22,7 @@ PLUGINS_QUEUE = "pluginsQueue"
 
 _account = ContextVar("ayugram_plugin_account", default=None)
 _peer_context = ContextVar("ayugram_plugin_peer_context", default=None)
+_selected_account = None
 _queues: dict[str, ThreadPoolExecutor] = {}
 _request_ids = count(1)
 _request_lock = Lock()
@@ -48,11 +49,30 @@ def get_hook_account():
 	return _account.get()
 
 
+def set_default_account(account):
+	"""Update the active AyuGram account visible outside scoped callbacks."""
+	global _selected_account
+	if account is not None and (isinstance(account, bool)
+			or not isinstance(account, int) or account < 0):
+		raise ValueError("selected account must be a non-negative integer or None")
+	_selected_account = account
+	return account
+
+
 def get_selected_account():
 	account = get_hook_account()
 	if account is None:
+		account = _selected_account
+	if account is None:
 		raise RuntimeError("No Telegram account is available in this plugin callback")
 	return account
+
+
+def _resolve_account(account):
+	if account is not None:
+		return account
+	account = get_hook_account()
+	return _selected_account if account is None else account
 
 
 @contextmanager
@@ -169,8 +189,7 @@ def send_request(request, callback, *, account=None):
 		raise TypeError("send_request expects a supported Telegram request object")
 	if not isinstance(callback, RequestCallback) and not callable(callback):
 		raise TypeError("callback must be callable or RequestCallback")
-	if account is None:
-		account = get_hook_account()
+	account = _resolve_account(account)
 	if isinstance(account, bool) or not isinstance(account, int) or account < 0:
 		raise ValueError("send_request requires a non-negative Telegram account index")
 	if request.method == "channels.getFullChannel":
@@ -639,12 +658,15 @@ class AccountClient:
 
 def get_client(account=None):
 	if account is None:
-		account = get_hook_account()
+		account = get_selected_account()
 	return AccountClient(account)
 
 
 def get_messages_controller(account=None):
-	if account is not None and account != get_hook_account():
+	selected = get_selected_account()
+	if account is None:
+		account = selected
+	elif account != selected:
 		raise ValueError("MessagesController account does not match the current plugin callback")
 	from android_telegram import MessagesController
 	return MessagesController.getInstance(account)
@@ -690,8 +712,7 @@ def send_text(peer, text, *, account=None, parse_mode=None, **kwargs):
 
 def send_message(params, parse_mode=None, *, account=None):
 	"""Queue a supported text SendMessageParams dictionary in the Qt host."""
-	if account is None:
-		account = get_hook_account()
+	account = _resolve_account(account)
 	if not isinstance(params, dict):
 		raise TypeError("params must be a dictionary")
 	allowed = {"peer", "message", "caption", "entities", "replyToMsg",
@@ -794,8 +815,7 @@ def send_message(params, parse_mode=None, *, account=None):
 
 def _send_file(media_type, peer, path, *, caption="", account=None,
 		parse_mode=None, high_quality=False, entities=None, **kwargs):
-	if account is None:
-		account = get_hook_account()
+	account = _resolve_account(account)
 	if (isinstance(peer, bool) or not isinstance(peer, int) or peer == 0
 		or abs(peer) > 9007199254740991):
 		raise TypeError("peer must be a non-zero integer dialog id")

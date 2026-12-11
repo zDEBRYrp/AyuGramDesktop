@@ -39,6 +39,7 @@ public:
 	bool pluginHook(const QString &kind, const QString &eventName, int account,
 		QJsonValue payload, QJsonValue error, Callback callback);
 	bool appEvent(const QString &event, Callback callback);
+	bool setSelectedAccount(int account, Callback callback);
 	void stop();
 
 private:

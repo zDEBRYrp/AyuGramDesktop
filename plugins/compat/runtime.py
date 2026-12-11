@@ -350,6 +350,7 @@ def _menu_condition_matches(expression, context):
 class PluginRuntime:
     def __init__(self, dependency_dir=None):
         self._plugins = {}
+        self._selected_account = None
         self._managed_import_paths = set()
         self._app_started = False
         self._extracts = {}
@@ -358,6 +359,11 @@ class PluginRuntime:
         self._dependency_dir = Path(dependency_dir) if dependency_dir is not None else None
         from android_telegram import install_modules
         self._android_telegram_modules = install_modules()
+
+    def set_selected_account(self, account):
+        from client_utils import set_default_account
+        self._selected_account = set_default_account(account)
+        return self._selected_account
 
     def ensure_dependencies(self, requirements):
         requirements = requirements or []
@@ -876,4 +882,6 @@ class PluginRuntime:
                 errors.append((plugin_id, error))
         from client_utils import shutdown_queues
         shutdown_queues()
+        from client_utils import set_default_account
+        set_default_account(None)
         return errors

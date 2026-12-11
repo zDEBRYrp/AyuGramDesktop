@@ -13,6 +13,8 @@ class Manager;
 Manager *Instance();
 // Starts the process if needed. `started` tells the caller to request restore.
 bool EnsureStarted(const QString &workingDirectory, bool *started = nullptr);
+// Set the active Telegram account index exposed to compatibility plugins.
+void SetSelectedAccount(int account);
 // Restores existing enabled plugins at app startup without creating a registry.
 void RestoreAtStartup(const QString &workingDirectory);
 // Notify the worker that AyuGram has finished restoring plugins at startup.

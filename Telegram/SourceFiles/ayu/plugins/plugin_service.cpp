@@ -36,6 +36,11 @@ bool &LifecycleTracked() {
 	return tracked;
 }
 
+int &SelectedAccount() {
+	static auto account = -1;
+	return account;
+}
+
 void LogAppEventResult(const QString &event, const QJsonObject &response) {
 	if (!response.value(QStringLiteral("ok")).toBool()) {
 		qWarning() << "Plugin" << event << "event failed:"
@@ -122,7 +127,31 @@ bool EnsureStarted(const QString &workingDirectory, bool *started) {
 		return false;
 	}
 	if (started) *started = true;
+	if (SelectedAccount() >= 0
+		&& !manager->setSelectedAccount(SelectedAccount(), [](QJsonObject response) {
+			if (!response.value(QStringLiteral("ok")).toBool()) {
+				qWarning() << "Could not set plugin account:"
+					<< response.value(QStringLiteral("error")).toString();
+			}
+		})) {
+		qWarning() << "Could not queue selected plugin account";
+	}
 	return true;
+}
+
+void SetSelectedAccount(int account) {
+	if (account < 0) return;
+	SelectedAccount() = account;
+	const auto manager = Instance();
+	if (!manager->active()) return;
+	if (!manager->setSelectedAccount(account, [](QJsonObject response) {
+		if (!response.value(QStringLiteral("ok")).toBool()) {
+			qWarning() << "Could not update plugin account:"
+				<< response.value(QStringLiteral("error")).toString();
+		}
+	})) {
+		qWarning() << "Could not queue selected plugin account update";
+	}
 }
 
 void RestoreAtStartup(const QString &workingDirectory) {
