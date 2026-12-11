@@ -21,7 +21,7 @@ class ExteraClassesTests(unittest.TestCase):
 				self.added += 1
 				return super().add_item(value)
 
-		peer = CountingList.new_instance()
+		peer = CountingList.new_instance(4)
 		self.assertTrue(peer.add("one"))
 		self.assertTrue(peer.java.add("two"))
 		self.assertEqual(peer.added, 2)
@@ -31,6 +31,8 @@ class ExteraClassesTests(unittest.TestCase):
 		raw_instance = peer.java
 		self.assertTrue(peer.jrelease())
 		self.assertIsNot(CountingList.from_java(raw_instance), peer)
+		with self.assertRaises(ValueError):
+			CountingList.new_instance(-1)
 
 	def test_desktop_proxy_generates_extra_methods_and_constructor_hooks(self):
 		from extera_utils.classes import jconstructor, jpreconstructor

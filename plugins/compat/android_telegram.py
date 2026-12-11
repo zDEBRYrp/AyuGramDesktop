@@ -408,6 +408,16 @@ class _GetChannelParticipant(TLRequest):
 
 
 class _MutableVector(list):
+	def __init__(self, initial_capacity=0):
+		if isinstance(initial_capacity, bool):
+			raise TypeError("ArrayList capacity must be an integer")
+		if isinstance(initial_capacity, int):
+			if initial_capacity < 0:
+				raise ValueError("ArrayList capacity must not be negative")
+			super().__init__()
+		else:
+			super().__init__(initial_capacity)
+
 	def size(self):
 		return len(self)
 
