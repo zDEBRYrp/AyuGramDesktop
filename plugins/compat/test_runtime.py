@@ -67,6 +67,23 @@ class Hello(BasePlugin):
             self.assertEqual(ConnectionsManager.getInstance(6).getCurrentTime(),
                 1_700_000_123)
 
+    def test_user_config_account_state_and_selected_account(self):
+        from android_telegram import UserConfig
+
+        self.runtime.set_account_context(0, {"self_user_id": 100})
+        self.runtime.set_account_context(1, {"self_user_id": 200})
+        self.runtime.set_account_context(2, {"self_user_id": 0})
+        self.runtime.set_selected_account(1)
+
+        self.assertEqual(UserConfig.selectedAccount, 1)
+        self.assertEqual(UserConfig.getActivatedAccountsCount(), 2)
+        self.assertTrue(UserConfig.getInstance(0).isClientActivated())
+        self.assertTrue(UserConfig.getInstance(1).isClientActivated())
+        self.assertFalse(UserConfig.getInstance(2).isClientActivated())
+
+        self.runtime.set_account_context(0, {})
+        self.assertEqual(UserConfig.getActivatedAccountsCount(), 1)
+
     def test_order_and_final(self):
         first = self.plugin("first", '''
 class First(BasePlugin):

@@ -8,6 +8,7 @@ from contextvars import ContextVar, copy_context
 from functools import partial
 from itertools import count
 import math
+import sys
 from threading import Lock, Timer
 from time import monotonic, time as wall_time
 from types import SimpleNamespace
@@ -58,6 +59,10 @@ def set_default_account(account):
 			or not isinstance(account, int) or account < 0):
 		raise ValueError("selected account must be a non-negative integer or None")
 	_selected_account = account
+	android_telegram = sys.modules.get("android_telegram")
+	if android_telegram is not None:
+		android_telegram.UserConfig.selectedAccount = (
+			-1 if account is None else account)
 	return account
 
 

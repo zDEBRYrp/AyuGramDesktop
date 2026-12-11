@@ -709,6 +709,9 @@ class DialogObject:
 
 class UserConfig:
 	_instances = {}
+	MAX_ACCOUNT_DEFAULT_COUNT = 3
+	MAX_ACCOUNT_COUNT = 4
+	selectedAccount = -1
 
 	@staticmethod
 	def getInstance(account):
@@ -729,10 +732,25 @@ class UserConfig:
 			return int(value)
 		return 0
 
+	def isClientActivated(self):
+		return self.getClientUserId() > 0
+
 	def getCurrentUser(self):
 		context = _peer_context_for_account(self.account)
 		user = context.get("self_user")
 		return SimpleNamespace(**user) if isinstance(user, dict) else None
+
+	@staticmethod
+	def getActivatedAccountsCount():
+		from client_utils import _account_contexts
+		return sum(1 for context in _account_contexts.values()
+			if isinstance(context, dict) and _valid_self_user_id(
+				context.get("self_user_id")))
+
+
+def _valid_self_user_id(value):
+	return (isinstance(value, int) and not isinstance(value, bool) and value > 0
+		or isinstance(value, float) and value.is_integer() and value > 0)
 
 
 class TLContact:
