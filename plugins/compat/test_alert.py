@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from android_views import CheckBox, EditText, LinearLayout, ScrollView, TextView
 from desktop_effects import collect_effects
 from runtime import PluginRuntime
 from worker import dispatch
@@ -15,6 +16,26 @@ class AlertDialogTests(unittest.TestCase):
 from base_plugin import BasePlugin
 from ui.alert import AlertDialogBuilder
 from ui.settings import Text
+from java.chaquopy import dynamic_proxy
+from java.util import ArrayList, HashSet, Scanner
+from java.lang import Runnable, String as JavaString, Integer
+from java.net import URL, HttpURLConnection
+from java.io import File, FileOutputStream
+from android.text import InputType, Html
+from android.text.method import LinkMovementMethod
+from android.content import ClipData, ClipboardManager, Context, Intent
+from android.net import Uri
+from android.graphics import Typeface
+from android.content.res import ColorStateList
+from android.util import TypedValue
+from android.view import View, ViewGroup
+from android.widget import (CheckBox, CompoundButton, EditText, LinearLayout,
+    ScrollView, TextView)
+from org.telegram.ui.ActionBar import Theme
+from org.telegram.messenger import MessageObject, R, Utilities
+from com.exteragram.messenger.plugins.ui import PluginSettingsActivity
+from com.exteragram.messenger.plugins import PluginsController
+from client_utils import get_last_fragment
 __id__ = "dialog"
 __name__ = "Dialog"
 class Dialog(BasePlugin):
@@ -22,7 +43,8 @@ class Dialog(BasePlugin):
         return [Text(text="Show", on_click=self.show_dialog),
             Text(text="Progress", on_click=self.show_progress),
             Text(text="Update", on_click=self.update_progress),
-            Text(text="Button", on_click=self.update_button)]
+            Text(text="Button", on_click=self.update_button),
+            Text(text="Custom View", on_click=self.show_custom_view)]
     def show_dialog(self, view):
         self.builder = AlertDialogBuilder(None)
         self.builder.set_title("Title").set_message("Message")
@@ -47,6 +69,42 @@ class Dialog(BasePlugin):
         button.setText("Continue")
         button.setEnabled(False)
         button.setTextColor(-65536)
+    def show_custom_view(self, view):
+        activity = get_last_fragment().getParentActivity()
+        margin = int(TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP, 8, activity.getResources().getDisplayMetrics()))
+        self.form = ScrollView(activity)
+        self.form_layout = LinearLayout(activity)
+        self.form_layout.setOrientation(LinearLayout.VERTICAL)
+        self.form_layout.setPadding(margin, margin, margin, margin)
+        self.link = TextView(activity)
+        self.link.setText("Set by replying")
+        self.link.setTextColor(Theme.getColor(Theme.key_dialogTextLink))
+        class Click(dynamic_proxy(View.OnClickListener)):
+            def onClick(inner, clicked): self.set_setting("link_clicked", True)
+        self.link.setOnClickListener(Click())
+        self.form_layout.addView(self.link)
+        self.input = EditText(activity)
+        self.input.setHint("Destination")
+        params = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        params.setMargins(margin, 2, margin, 4)
+        self.input.setLayoutParams(params)
+        self.form_layout.addView(self.input)
+        self.checkbox = CheckBox(activity)
+        self.checkbox.setText("Enable topic")
+        self.topic = EditText(activity)
+        self.topic.setVisibility(View.GONE)
+        class Toggle(dynamic_proxy(CompoundButton.OnCheckedChangeListener)):
+            def onCheckedChanged(inner, button, checked):
+                self.topic.setVisibility(View.VISIBLE if checked else View.GONE)
+        self.checkbox.setOnCheckedChangeListener(Toggle())
+        self.form_layout.addView(self.checkbox)
+        self.form_layout.addView(self.topic)
+        self.form.addView(self.form_layout)
+        self.builder = AlertDialogBuilder(activity)
+        self.builder.set_title("Custom form").set_view(self.form)
+        self.builder.set_positive_button("Save", self.accepted).show()
     def accepted(self, builder, which): self.set_setting("choice", which)
     def cancelled(self, builder, which): self.set_setting("choice", which)
 ''', encoding="utf-8")
@@ -137,10 +195,42 @@ class Dialog(BasePlugin):
 		plugin = self.runtime._plugins["dialog"][0]
 		self.assertIsNone(plugin.builder.get_button(-1))
 
+	def test_android_custom_view_serializes_and_routes_native_actions(self):
+		self.runtime.set_selected_account(0)
+		effect = self._show(row=4)
+		self.assertEqual(effect["view"]["type"], "scroll_view")
+		layout = effect["view"]["children"][0]
+		self.assertEqual(layout["type"], "linear_layout")
+		link, edit, checkbox, topic = layout["children"]
+		self.assertEqual((link["type"], link["text"]),
+			("text_view", "Set by replying"))
+		self.assertEqual(edit["hint"], "Destination")
+		self.assertEqual(topic["visibility"], 8)
+		plugin = self.runtime._plugins["dialog"][0]
+		with collect_effects() as effects:
+			dispatch(self.runtime, {"op": "alert_dialog_view_action",
+				"dialog_id": effect["dialog_id"], "view_id": edit["id"],
+				"value": "@destination"})
+		self.assertEqual(plugin.input.getText(), "@destination")
+		self.assertEqual(effects, [])
+		with collect_effects() as effects:
+			dispatch(self.runtime, {"op": "alert_dialog_view_action",
+				"dialog_id": effect["dialog_id"], "view_id": checkbox["id"],
+				"value": True})
+		self.assertTrue(plugin.checkbox.isChecked())
+		self.assertEqual(plugin.topic.getVisibility(), 0)
+		self.assertTrue(any(item["type"] == "update_alert_view"
+			and item["view_id"] == topic["id"]
+			and item["visibility"] == 0 for item in effects))
+		dispatch(self.runtime, {"op": "alert_dialog_view_action",
+			"dialog_id": effect["dialog_id"], "view_id": link["id"]})
+		self.assertTrue(plugin.get_setting("link_clicked"))
+
 	def test_android_view_features_fail_with_explicit_compatibility_errors(self):
 		from ui.alert import AlertDialogBuilder
 		builder = AlertDialogBuilder(None)
-		with self.assertRaisesRegex(NotImplementedError, "Android View"):
+		self.assertIs(builder.set_view(TextView(None)), builder)
+		with self.assertRaises(TypeError):
 			builder.set_view(object())
 		with self.assertRaisesRegex(NotImplementedError, "drawable resource IDs"):
 			builder.set_items(["One"], icons=[123])

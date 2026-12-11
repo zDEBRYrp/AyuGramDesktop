@@ -1,0 +1,405 @@
+"""Serializable Android view subset used by plugin dialogs on Desktop."""
+
+from __future__ import annotations
+
+from itertools import count
+
+
+_ids = count(1)
+
+
+class _LayoutParams:
+	MATCH_PARENT = -1
+	WRAP_CONTENT = -2
+
+	def __init__(self, width=WRAP_CONTENT, height=WRAP_CONTENT):
+		self.width = _dimension(width)
+		self.height = _dimension(height)
+		self.margins = [0, 0, 0, 0]
+
+	def setMargins(self, left, top, right, bottom):
+		self.margins = [_dimension(value) for value in (left, top, right, bottom)]
+
+
+def _dimension(value):
+	if isinstance(value, bool) or not isinstance(value, int):
+		raise TypeError("Android layout dimensions must be integers")
+	return value
+
+
+def _listener(listener, method):
+	if listener is None:
+		return None
+	callback = getattr(listener, method, None)
+	if not callable(callback):
+		raise TypeError(f"listener must implement {method}")
+	return callback
+
+
+class View:
+	VISIBLE = 0
+	INVISIBLE = 4
+	GONE = 8
+
+	class OnClickListener:
+		def onClick(self, view):
+			raise NotImplementedError
+
+	class OnLongClickListener:
+		def onLongClick(self, view):
+			raise NotImplementedError
+
+	def __init__(self, context=None):
+		self.context = context
+		self.view_id = next(_ids)
+		self.visibility = self.VISIBLE
+		self.enabled = True
+		self.padding = [0, 0, 0, 0]
+		self.layout_params = None
+		self.click_listener = None
+		self.long_click_listener = None
+		self._dialog_builder = None
+
+	def setVisibility(self, visibility):
+		if visibility not in (self.VISIBLE, self.INVISIBLE, self.GONE):
+			raise ValueError("Unknown Android view visibility")
+		self.visibility = visibility
+		self._changed(visibility=visibility)
+
+	def getVisibility(self):
+		return self.visibility
+
+	def setEnabled(self, enabled):
+		if type(enabled) is not bool:
+			raise TypeError("enabled must be a boolean")
+		self.enabled = enabled
+		self._changed(enabled=enabled)
+
+	def isEnabled(self):
+		return self.enabled
+
+	def setPadding(self, left, top, right, bottom):
+		self.padding = [_dimension(value) for value in (left, top, right, bottom)]
+		self._changed(padding=self.padding)
+
+	def setLayoutParams(self, params):
+		if not isinstance(params, _LayoutParams):
+			raise TypeError("layout params must be ViewGroup.LayoutParams")
+		self.layout_params = params
+		self._changed(layout=self._layout())
+
+	def getLayoutParams(self):
+		return self.layout_params
+
+	def setOnClickListener(self, listener):
+		self.click_listener = _listener(listener, "onClick") if listener else None
+		self.clickable = self.click_listener is not None
+		self._changed(clickable=self.clickable)
+
+	def setOnLongClickListener(self, listener):
+		self.long_click_listener = (_listener(listener, "onLongClick")
+			if listener else None)
+
+	def setClickable(self, clickable):
+		if type(clickable) is not bool:
+			raise TypeError("clickable must be a boolean")
+		self.clickable = clickable
+
+	def performClick(self):
+		if self.enabled and self.click_listener:
+			self.click_listener(self)
+			return True
+		return False
+
+	def performLongClick(self):
+		if self.enabled and self.long_click_listener:
+			return bool(self.long_click_listener(self))
+		return False
+
+	def _layout(self):
+		params = self.layout_params
+		if params is None:
+			return None
+		return {"width": params.width, "height": params.height,
+			"margins": list(params.margins),
+			"weight": getattr(params, "weight", 0.0)}
+
+	def _serialize_fields(self):
+		return {}
+
+	def serialize(self, builder=None, depth=0):
+		if depth > 32:
+			raise ValueError("Android dialog view nesting exceeds 32 levels")
+		self._dialog_builder = builder
+		result = {"id": self.view_id, "type": self._view_type,
+			"visibility": self.visibility, "enabled": self.enabled,
+			"padding": list(self.padding), "layout": self._layout()}
+		result.update(self._serialize_fields())
+		return result
+
+	def _changed(self, **values):
+		if self._dialog_builder is not None:
+			self._dialog_builder._view_changed(self, values)
+
+
+class ViewGroup(View):
+	_view_type = "frame_layout"
+	LayoutParams = _LayoutParams
+
+	def __init__(self, context=None):
+		super().__init__(context)
+		self.children = []
+
+	def addView(self, child, params=None):
+		if not isinstance(child, View):
+			raise TypeError("addView expects an Android View")
+		if len(self.children) >= 512:
+			raise ValueError("Android dialog view has too many children")
+		if params is not None:
+			child.setLayoutParams(params)
+		self.children.append(child)
+		if self._dialog_builder is not None:
+			child.serialize(self._dialog_builder, 1)
+			self._changed(children=self._serialize_children())
+
+	def removeView(self, child):
+		self.children.remove(child)
+		self._changed(children=self._serialize_children())
+
+	def removeAllViews(self):
+		self.children.clear()
+		self._changed(children=[])
+
+	def _serialize_children(self):
+		return [child.serialize(self._dialog_builder, 1)
+			for child in self.children]
+
+	def serialize(self, builder=None, depth=0):
+		result = super().serialize(builder, depth)
+		result["children"] = [child.serialize(builder, depth + 1)
+			for child in self.children]
+		return result
+
+
+class LinearLayout(ViewGroup):
+	_view_type = "linear_layout"
+	HORIZONTAL = 0
+	VERTICAL = 1
+
+	class LayoutParams(_LayoutParams):
+		def __init__(self, width=_LayoutParams.WRAP_CONTENT,
+				height=_LayoutParams.WRAP_CONTENT, weight=0):
+			super().__init__(width, height)
+			self.weight = float(weight)
+
+	def __init__(self, context=None):
+		super().__init__(context)
+		self.orientation = self.VERTICAL
+
+	def setOrientation(self, orientation):
+		if orientation not in (self.HORIZONTAL, self.VERTICAL):
+			raise ValueError("Unknown LinearLayout orientation")
+		self.orientation = orientation
+		self._changed(orientation=orientation)
+
+	def getOrientation(self):
+		return self.orientation
+
+	def _serialize_fields(self):
+		return {"orientation": self.orientation}
+
+
+class FrameLayout(ViewGroup):
+	pass
+
+
+class ScrollView(FrameLayout):
+	_view_type = "scroll_view"
+
+	def __init__(self, context=None):
+		super().__init__(context)
+		self.fill_viewport = False
+
+	def setFillViewport(self, fill):
+		self.fill_viewport = bool(fill)
+
+	def setVerticalScrollBarEnabled(self, enabled):
+		self.vertical_scrollbar_enabled = bool(enabled)
+
+	def addView(self, child, params=None):
+		if self.children:
+			raise ValueError("ScrollView can contain only one direct child")
+		super().addView(child, params)
+
+
+class TextView(View):
+	_view_type = "text_view"
+
+	def __init__(self, context=None):
+		super().__init__(context)
+		self.text = ""
+		self.hint = ""
+		self.text_color = None
+		self.hint_color = None
+		self.text_size = 14.0
+		self.gravity = 0
+		self.movement_method = None
+		self.clickable = False
+
+	def setText(self, text):
+		self.text = str(text)
+		self._changed(text=self.text)
+
+	def getText(self):
+		return self.text
+
+	def append(self, text):
+		self.setText(self.text + str(text))
+
+	def setHint(self, hint):
+		self.hint = str(hint)
+		self._changed(hint=self.hint)
+
+	def getHint(self):
+		return self.hint
+
+	def setTextColor(self, color):
+		self.text_color = _color(color)
+		self._changed(text_color=self.text_color)
+
+	def setHintTextColor(self, color):
+		self.hint_color = _color(color)
+		self._changed(hint_color=self.hint_color)
+
+	def setTextSize(self, *args):
+		value = args[-1]
+		if isinstance(value, bool) or not isinstance(value, (int, float)):
+			raise TypeError("text size must be numeric")
+		self.text_size = float(value)
+		self._changed(text_size=self.text_size)
+
+	def setGravity(self, gravity):
+		self.gravity = int(gravity)
+		self._changed(gravity=self.gravity)
+
+	def setMovementMethod(self, method):
+		self.movement_method = method
+
+	def setTextIsSelectable(self, selectable):
+		self.setClickable(bool(selectable))
+
+	def _serialize_fields(self):
+		return {"text": self.text, "hint": self.hint,
+			"text_color": self.text_color, "hint_color": self.hint_color,
+			"text_size": self.text_size, "gravity": self.gravity,
+			"clickable": self.clickable}
+
+
+class EditText(TextView):
+	_view_type = "edit_text"
+
+	def __init__(self, context=None):
+		super().__init__(context)
+		self.input_type = 0
+		self.single_line = False
+
+	def setInputType(self, input_type):
+		self.input_type = int(input_type)
+		self._changed(input_type=self.input_type)
+
+	def getInputType(self):
+		return self.input_type
+
+	def setSingleLine(self, single_line=True):
+		self.single_line = bool(single_line)
+		self._changed(single_line=self.single_line)
+
+	def _serialize_fields(self):
+		return {**super()._serialize_fields(), "input_type": self.input_type,
+			"single_line": self.single_line}
+
+
+class CompoundButton(TextView):
+	_view_type = "check_box"
+
+	class OnCheckedChangeListener:
+		def onCheckedChanged(self, button, checked):
+			raise NotImplementedError
+
+	def __init__(self, context=None):
+		super().__init__(context)
+		self.checked = False
+		self.checked_listener = None
+		self.button_tint = None
+
+	def setChecked(self, checked):
+		if type(checked) is not bool:
+			raise TypeError("checked must be a boolean")
+		changed = checked != self.checked
+		self.checked = checked
+		self._changed(checked=checked)
+		if changed and self.checked_listener:
+			self.checked_listener(self, checked)
+
+	def isChecked(self):
+		return self.checked
+
+	def toggle(self):
+		self.setChecked(not self.checked)
+
+	def setOnCheckedChangeListener(self, listener):
+		self.checked_listener = (_listener(listener, "onCheckedChanged")
+			if listener else None)
+
+	def setButtonTintList(self, tint):
+		self.button_tint = tint
+
+	def _serialize_fields(self):
+		return {**super()._serialize_fields(), "checked": self.checked}
+
+
+class CheckBox(CompoundButton):
+	pass
+
+
+class Button(TextView):
+	_view_type = "button"
+
+	def __init__(self, context=None):
+		super().__init__(context)
+		self.clickable = True
+
+
+class ColorStateList:
+	def __init__(self, states, colors):
+		if len(states) != len(colors):
+			raise ValueError("states and colors must have the same length")
+		self.states = tuple(tuple(state) for state in states)
+		self.colors = tuple(_color(color) for color in colors)
+
+
+class Toast:
+	LENGTH_SHORT = 0
+	LENGTH_LONG = 1
+
+	def __init__(self, text, duration=LENGTH_SHORT):
+		self.text = str(text)
+		self.duration = duration
+
+	@classmethod
+	def makeText(cls, context, text, duration):
+		if duration not in (cls.LENGTH_SHORT, cls.LENGTH_LONG):
+			raise ValueError("Unknown Toast duration")
+		return cls(text, duration)
+
+	def show(self):
+		from desktop_effects import emit_effect
+		duration = 3500 if self.duration == self.LENGTH_LONG else 2000
+		emit_effect({"type": "bulletin", "text": self.text,
+			"duration": duration})
+
+
+def _color(value):
+	if isinstance(value, bool) or not isinstance(value, int):
+		raise TypeError("Android color must be an integer")
+	return value & 0xFFFFFFFF

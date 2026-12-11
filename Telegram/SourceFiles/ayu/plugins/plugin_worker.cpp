@@ -40,12 +40,22 @@
 #include <QtGui/QColor>
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QIntValidator>
 #include <QtGui/QPalette>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QAbstractButton>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QProgressDialog>
+#include <QtWidgets/QVBoxLayout>
+#include <QtWidgets/QHBoxLayout>
+#include <QtWidgets/QLabel>
+#include <QtWidgets/QLineEdit>
+#include <QtWidgets/QCheckBox>
+#include <QtWidgets/QScrollArea>
+#include <QtWidgets/QWidget>
+#include <QtWidgets/QBoxLayout>
+#include <QtCore/QSignalBlocker>
 
 #include <climits>
 #include <algorithm>
@@ -140,6 +150,7 @@ void ApplyAlertDialogEffect(Worker *worker, const QJsonObject &effect);
 void DismissAlertDialogEffect(const QJsonObject &effect);
 void UpdateAlertProgressEffect(const QJsonObject &effect);
 void UpdateAlertButtonEffect(const QJsonObject &effect);
+void UpdateAlertViewEffect(const QJsonObject &effect);
 void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect);
 void ApplySendMessageEffect(const QJsonObject &effect);
 void ApplySendMediaEffect(const QJsonObject &effect);
@@ -181,6 +192,8 @@ void ApplyEffects(Worker *worker, const QJsonObject &response) {
 			UpdateAlertProgressEffect(effect);
 		} else if (type == QStringLiteral("update_alert_button")) {
 			UpdateAlertButtonEffect(effect);
+		} else if (type == QStringLiteral("update_alert_view")) {
+			UpdateAlertViewEffect(effect);
 		} else if (type == QStringLiteral("rpc_request")) {
 			ApplyRpcRequestEffect(worker, effect);
 		} else if (type == QStringLiteral("send_text")
@@ -204,6 +217,13 @@ namespace {
 QHash<qint64, QPointer<QDialog>> &AlertDialogs() {
 	static auto dialogs = QHash<qint64, QPointer<QDialog>>();
 	return dialogs;
+}
+
+using AlertViewMap = QHash<qint64, QPointer<QWidget>>;
+
+QHash<qint64, AlertViewMap> &AlertDialogViews() {
+	static auto views = QHash<qint64, AlertViewMap>();
+	return views;
 }
 
 void RequestAlertDialogCallback(
@@ -232,6 +252,158 @@ void RequestAlertDialogCallback(
 	}, 30000);
 }
 
+void RequestAlertDialogViewAction(
+		QPointer<Worker> worker,
+		qint64 dialogId,
+		qint64 viewId,
+		QJsonValue value = {}) {
+	if (!worker) return;
+	auto request = QJsonObject{
+		{QStringLiteral("op"), QStringLiteral("alert_dialog_view_action")},
+		{QStringLiteral("dialog_id"), double(dialogId)},
+		{QStringLiteral("view_id"), double(viewId)},
+	};
+	if (!value.isUndefined()) {
+		request.insert(QStringLiteral("value"), std::move(value));
+	}
+	worker->request(std::move(request), [](QJsonObject response) {
+		if (!response.value(QStringLiteral("ok")).toBool()) {
+			qWarning() << "Plugin alert view callback failed:"
+				<< response.value(QStringLiteral("error")).toString();
+		}
+	}, 30000);
+}
+
+QWidget *BuildAlertView(
+		const QJsonObject &spec,
+		qint64 dialogId,
+		QPointer<Worker> worker,
+		AlertViewMap &views,
+		int depth,
+		int &count) {
+	if (depth > 32 || ++count > 512) return nullptr;
+	const auto type = spec.value(QStringLiteral("type")).toString();
+	const auto id = SafeJsonInteger(spec.value(QStringLiteral("id")));
+	if (!id || *id <= 0) return nullptr;
+	auto widget = static_cast<QWidget*>(nullptr);
+	auto childLayout = static_cast<QBoxLayout*>(nullptr);
+	if (type == QStringLiteral("linear_layout")
+		|| type == QStringLiteral("frame_layout")) {
+		widget = new QWidget();
+		if (type == QStringLiteral("linear_layout")
+			&& spec.value(QStringLiteral("orientation")).toInt() == 0) {
+			childLayout = new QHBoxLayout(widget);
+		} else {
+			childLayout = new QVBoxLayout(widget);
+		}
+		const auto padding = spec.value(QStringLiteral("padding")).toArray();
+		if (padding.size() == 4) {
+			childLayout->setContentsMargins(padding.at(0).toInt(),
+				padding.at(1).toInt(), padding.at(2).toInt(),
+				padding.at(3).toInt());
+		}
+		childLayout->setSpacing(0);
+		const auto children = spec.value(QStringLiteral("children")).toArray();
+		for (const auto &value : children) {
+			const auto childSpec = value.toObject();
+			auto child = BuildAlertView(childSpec, dialogId, worker,
+				views, depth + 1, count);
+			if (!child) continue;
+			const auto layoutSpec = childSpec.value(QStringLiteral("layout")).toObject();
+			const auto margins = layoutSpec.value(QStringLiteral("margins")).toArray();
+			if (margins.size() == 4) {
+				const auto left = margins.at(0).toInt();
+				const auto top = margins.at(1).toInt();
+				const auto right = margins.at(2).toInt();
+				const auto bottom = margins.at(3).toInt();
+				if (left || top || right || bottom) {
+					auto wrapper = new QWidget(widget);
+					auto wrapperLayout = new QVBoxLayout(wrapper);
+					wrapperLayout->setContentsMargins(left, top, right, bottom);
+					wrapperLayout->setSpacing(0);
+					wrapperLayout->addWidget(child);
+					child = wrapper;
+				}
+			}
+			childLayout->addWidget(child,
+				qMax(0, int(layoutSpec.value(QStringLiteral("weight")).toDouble())));
+		}
+	} else if (type == QStringLiteral("scroll_view")) {
+		auto scroll = new QScrollArea();
+		scroll->setWidgetResizable(true);
+		const auto children = spec.value(QStringLiteral("children")).toArray();
+		if (!children.isEmpty()) {
+			const auto child = BuildAlertView(children.at(0).toObject(),
+				dialogId, worker, views, depth + 1, count);
+			if (child) scroll->setWidget(child);
+		}
+		widget = scroll;
+	} else if (type == QStringLiteral("check_box")) {
+		auto checkbox = new QCheckBox(spec.value(QStringLiteral("text")).toString());
+		checkbox->setChecked(spec.value(QStringLiteral("checked")).toBool());
+		const auto workerGuard = worker;
+		QObject::connect(checkbox, &QCheckBox::toggled, checkbox,
+			[workerGuard, dialogId, viewId = *id](bool checked) {
+			RequestAlertDialogViewAction(workerGuard, dialogId, viewId, checked);
+		});
+		widget = checkbox;
+	} else if (type == QStringLiteral("edit_text")) {
+		auto edit = new QLineEdit(spec.value(QStringLiteral("text")).toString());
+		edit->setPlaceholderText(spec.value(QStringLiteral("hint")).toString());
+		if (spec.value(QStringLiteral("input_type")).toInt() == 2) {
+			edit->setValidator(new QIntValidator(edit));
+		}
+		const auto workerGuard = worker;
+		QObject::connect(edit, &QLineEdit::textEdited, edit,
+			[workerGuard, dialogId, viewId = *id](const QString &text) {
+			RequestAlertDialogViewAction(workerGuard, dialogId, viewId, text);
+		});
+		widget = edit;
+	} else if (type == QStringLiteral("text_view")
+		|| type == QStringLiteral("button")) {
+		const auto text = spec.value(QStringLiteral("text")).toString();
+		if (spec.value(QStringLiteral("clickable")).toBool()
+			|| type == QStringLiteral("button")) {
+			auto button = new QPushButton(text);
+			button->setFlat(type == QStringLiteral("text_view"));
+			const auto workerGuard = worker;
+			QObject::connect(button, &QPushButton::clicked, button,
+				[workerGuard, dialogId, viewId = *id] {
+				RequestAlertDialogViewAction(workerGuard, dialogId, viewId);
+			});
+			widget = button;
+		} else {
+			widget = new QLabel(text);
+			static_cast<QLabel*>(widget)->setWordWrap(true);
+		}
+	} else {
+		return nullptr;
+	}
+	widget->setProperty("ayugramViewType", type);
+	views.insert(*id, widget);
+	const auto enabled = spec.value(QStringLiteral("enabled"));
+	if (enabled.isBool()) widget->setEnabled(enabled.toBool());
+	const auto visibility = spec.value(QStringLiteral("visibility")).toInt(0);
+	widget->setVisible(visibility == 0);
+	const auto layout = spec.value(QStringLiteral("layout")).toObject();
+	const auto height = layout.value(QStringLiteral("height")).toInt(-2);
+	if (height > 0) widget->setFixedHeight(height);
+	const auto width = layout.value(QStringLiteral("width")).toInt(-2);
+	if (width > 0) widget->setFixedWidth(width);
+	const auto color = SafeJsonInteger(spec.value(QStringLiteral("text_color")));
+	if (color && *color >= 0 && *color <= 0xFFFFFFFFLL) {
+		widget->setStyleSheet(QStringLiteral("color: %1;").arg(
+			QColor::fromRgba(static_cast<QRgb>(*color)).name(QColor::HexArgb)));
+	}
+	const auto size = spec.value(QStringLiteral("text_size"));
+	if (size.isDouble() && size.toDouble() > 0) {
+		auto font = widget->font();
+		font.setPointSizeF(size.toDouble());
+		widget->setFont(font);
+	}
+	return widget;
+}
+
 } // namespace
 
 void ApplyAlertDialogEffect(Worker *worker, const QJsonObject &effect) {
@@ -240,6 +412,7 @@ void ApplyAlertDialogEffect(Worker *worker, const QJsonObject &effect) {
 	const auto title = effect.value(QStringLiteral("title"));
 	const auto message = effect.value(QStringLiteral("message"));
 	const auto buttons = effect.value(QStringLiteral("buttons")).toArray();
+	const auto view = effect.value(QStringLiteral("view"));
 	const auto progressStyle = SafeJsonInteger(
 		effect.value(QStringLiteral("progress_style")));
 	const auto progress = SafeJsonInteger(
@@ -258,7 +431,61 @@ void ApplyAlertDialogEffect(Worker *worker, const QJsonObject &effect) {
 	auto parentWidget = parent ? parent->widget().get() : nullptr;
 	auto dialog = static_cast<QDialog*>(nullptr);
 	auto messageDialog = static_cast<QMessageBox*>(nullptr);
-	if (*progressStyle == 0) {
+	if (*progressStyle == 0 && view.isObject()) {
+		auto customDialog = new QDialog(parentWidget);
+		customDialog->setWindowTitle(title.toString());
+		customDialog->setWindowModality(Qt::WindowModal);
+		auto layout = new QVBoxLayout(customDialog);
+		if (!message.toString().isEmpty()) {
+			auto label = new QLabel(message.toString(), customDialog);
+			label->setWordWrap(true);
+			layout->addWidget(label);
+		}
+		AlertDialogViews().insert(dialogId, AlertViewMap());
+		auto count = 0;
+		const auto root = BuildAlertView(view.toObject(), dialogId,
+			QPointer<Worker>(worker), AlertDialogViews()[dialogId], 0, count);
+		if (root) {
+			const auto requestedHeight = SafeJsonInteger(
+				effect.value(QStringLiteral("view_height")));
+			const auto maxHeight = requestedHeight && *requestedHeight > 0
+				? qMin<qint64>(*requestedHeight, 100000)
+				: 600;
+			root->setMaximumHeight(int(maxHeight));
+			layout->addWidget(root);
+		}
+		for (const auto &value : buttons) {
+			if (!value.isObject()) continue;
+			const auto button = value.toObject();
+			const auto text = button.value(QStringLiteral("text"));
+			const auto which = SafeJsonInteger(button.value(QStringLiteral("which")));
+			if (!text.isString() || !which || *which < INT_MIN || *which > INT_MAX) {
+				continue;
+			}
+			auto nativeButton = new QPushButton(text.toString(), customDialog);
+			const auto enabled = button.value(QStringLiteral("enabled"));
+			if (enabled.isBool()) nativeButton->setEnabled(enabled.toBool());
+			layout->addWidget(nativeButton);
+			const auto workerGuard = QPointer<Worker>(worker);
+			const auto clickedWhich = int(*which);
+			QObject::connect(nativeButton, &QPushButton::clicked,
+				customDialog, [workerGuard, dialogId, customDialog, clickedWhich] {
+				customDialog->setProperty("ayugramButtonClicked", true);
+				customDialog->setProperty("ayugramCancelled", clickedWhich == -2);
+				RequestAlertDialogCallback(workerGuard, dialogId,
+					QStringLiteral("alert_dialog_action"), clickedWhich);
+				if (clickedWhich == -2) customDialog->reject();
+				else customDialog->accept();
+			});
+		}
+		if (buttons.isEmpty()) {
+			auto ok = new QPushButton(QStringLiteral("OK"), customDialog);
+			layout->addWidget(ok);
+			QObject::connect(ok, &QPushButton::clicked, customDialog,
+				[customDialog] { customDialog->accept(); });
+		}
+		dialog = customDialog;
+	} else if (*progressStyle == 0) {
 		messageDialog = new QMessageBox(QMessageBox::Information,
 			title.toString(), message.toString(), QMessageBox::NoButton,
 			parentWidget);
@@ -341,6 +568,7 @@ void ApplyAlertDialogEffect(Worker *worker, const QJsonObject &effect) {
 	QObject::connect(dialog, &QDialog::finished, dialog,
 		[workerGuard, dialogId, dialog](int) {
 			AlertDialogs().remove(dialogId);
+			AlertDialogViews().remove(dialogId);
 			RequestAlertDialogCallback(workerGuard, dialogId,
 				QStringLiteral("alert_dialog_closed"), 0,
 				!dialog->property("ayugramButtonClicked").toBool()
@@ -395,6 +623,63 @@ void UpdateAlertButtonEffect(const QJsonObject &effect) {
 		palette.setColor(QPalette::ButtonText,
 			QColor::fromRgba(static_cast<QRgb>(*color)));
 		button->setPalette(palette);
+	}
+}
+
+void UpdateAlertViewEffect(const QJsonObject &effect) {
+	const auto dialogId = SafeJsonInteger(
+		effect.value(QStringLiteral("dialog_id")));
+	const auto viewId = SafeJsonInteger(
+		effect.value(QStringLiteral("view_id")));
+	if (!dialogId || !viewId) return;
+	const auto view = AlertDialogViews().value(*dialogId).value(*viewId);
+	if (!view) return;
+	const auto text = effect.value(QStringLiteral("text"));
+	if (text.isString()) {
+		if (auto edit = qobject_cast<QLineEdit*>(view.data())) {
+			const auto blocker = QSignalBlocker(edit);
+			edit->setText(text.toString());
+		} else if (auto checkbox = qobject_cast<QCheckBox*>(view.data())) {
+			checkbox->setText(text.toString());
+		} else if (auto label = qobject_cast<QLabel*>(view.data())) {
+			label->setText(text.toString());
+		} else if (auto button = qobject_cast<QPushButton*>(view.data())) {
+			button->setText(text.toString());
+		}
+	}
+	const auto enabled = effect.value(QStringLiteral("enabled"));
+	if (enabled.isBool()) view->setEnabled(enabled.toBool());
+	const auto visibility = SafeJsonInteger(
+		effect.value(QStringLiteral("visibility")));
+	if (visibility) view->setVisible(*visibility == 0);
+	const auto checked = effect.value(QStringLiteral("checked"));
+	if (checked.isBool()) {
+		if (auto checkbox = qobject_cast<QCheckBox*>(view.data())) {
+			const auto blocker = QSignalBlocker(checkbox);
+			checkbox->setChecked(checked.toBool());
+		}
+	}
+	const auto hint = effect.value(QStringLiteral("hint"));
+	if (hint.isString()) {
+		if (auto edit = qobject_cast<QLineEdit*>(view.data())) {
+			edit->setPlaceholderText(hint.toString());
+		}
+	}
+	const auto inputType = SafeJsonInteger(
+		effect.value(QStringLiteral("input_type")));
+	if (inputType) {
+		if (auto edit = qobject_cast<QLineEdit*>(view.data())) {
+			if (*inputType == 2) {
+				edit->setValidator(new QIntValidator(edit));
+			} else {
+				edit->setValidator(nullptr);
+			}
+		}
+	}
+	const auto color = SafeJsonInteger(effect.value(QStringLiteral("text_color")));
+	if (color && *color >= 0 && *color <= 0xFFFFFFFFLL) {
+		view->setStyleSheet(QStringLiteral("color: %1;").arg(
+			QColor::fromRgba(static_cast<QRgb>(*color)).name(QColor::HexArgb)));
 	}
 }
 

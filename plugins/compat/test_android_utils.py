@@ -52,8 +52,7 @@ class AndroidUtilsTests(unittest.TestCase):
         from android_utils import R
         self.assertEqual(AndroidUtilities.dp(12), 12)
         self.assertIsInstance(Theme.key_dialogBackground, str)
-        with self.assertRaises(NotImplementedError):
-            Theme.getColor(Theme.key_dialogBackground)
+        self.assertEqual(Theme.getColor(Theme.key_dialogBackground), 0xFFFFFFFF)
         seen = []
         runnable = R(lambda: seen.append("ran"))
         with collect_effects() as effects:

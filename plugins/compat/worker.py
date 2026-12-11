@@ -65,6 +65,10 @@ def dispatch(runtime, request, registry=None):
     if operation == "alert_dialog_action":
         from ui.alert import dispatch_action
         return dispatch_action(request["dialog_id"], request["which"])
+    if operation == "alert_dialog_view_action":
+        from ui.alert import dispatch_view_action
+        return dispatch_view_action(request["dialog_id"], request["view_id"],
+            request.get("value"))
     if operation == "alert_dialog_closed":
         from ui.alert import dispatch_closed
         return dispatch_closed(request["dialog_id"], request.get("cancelled", False),

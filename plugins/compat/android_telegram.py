@@ -5,11 +5,16 @@ from __future__ import annotations
 import os
 import inspect
 import time
+import urllib.request
+import urllib.parse
 import weakref
 from types import SimpleNamespace
 
 from client_utils import (get_account_context, get_hook_account,
 	get_peer_context, get_selected_account)
+from android_views import (Button, CheckBox, ColorStateList, CompoundButton,
+	EditText, FrameLayout, LinearLayout, ScrollView, TextView, Toast, View,
+	ViewGroup)
 
 _java_class_names = {}
 
@@ -1707,9 +1712,18 @@ class LaunchActivity:
 
 
 class _DesktopTheme:
+	_colors = {
+		"key_dialogBackground": 0xFFFFFFFF,
+		"key_dialogTextBlack": 0xFF202124,
+		"key_dialogTextHint": 0xFF777777,
+		"key_dialogTextLink": 0xFF3390EC,
+		"key_checkbox": 0xFF8A8A8A,
+		"key_checkboxCheck": 0xFF3390EC,
+	}
+
 	@staticmethod
-	def getColor(_key):
-		raise NotImplementedError("Android theme colors are unavailable on Desktop")
+	def getColor(key):
+		return _DesktopTheme._colors.get(key, 0xFF202124)
 
 	def __getattr__(self, name):
 		if name.startswith("key_"):
@@ -2489,6 +2503,9 @@ class _DesktopFile:
 	def getAbsolutePath(self):
 		return os.path.abspath(self.path)
 
+	def __fspath__(self):
+		return self.path
+
 	def __str__(self):
 		return self.getAbsolutePath()
 
@@ -2512,7 +2529,16 @@ class ApplicationLoader:
 	applicationContext = _DesktopApplicationContext()
 
 
-class _DesktopActivityContext:
+class _AndroidContext:
+	CLIPBOARD_SERVICE = "clipboard"
+
+	def getSystemService(self, name):
+		if name == self.CLIPBOARD_SERVICE:
+			return _DesktopClipboard.Manager()
+		return None
+
+
+class _DesktopActivityContext(_AndroidContext):
 	_instance = None
 
 	@classmethod
@@ -2526,6 +2552,31 @@ class _DesktopActivityContext:
 
 	def getCacheDir(self):
 		return ApplicationLoader.applicationContext.getCacheDir()
+
+	def getResources(self):
+		return _DesktopResources()
+
+
+
+class _DesktopDisplayMetrics:
+	density = 1.0
+	scaledDensity = 1.0
+
+
+class _DesktopResources:
+	@staticmethod
+	def getDisplayMetrics():
+		return _DesktopDisplayMetrics()
+
+
+class _TypedValue:
+	COMPLEX_UNIT_DIP = 1
+	COMPLEX_UNIT_SP = 2
+
+	@staticmethod
+	def applyDimension(unit, value, metrics):
+		density = metrics.scaledDensity if unit == _TypedValue.COMPLEX_UNIT_SP else metrics.density
+		return float(value) * density
 
 
 class AndroidUtilities:
@@ -2612,6 +2663,166 @@ class _DesktopHandler:
 	def removeCallbacks(self, runnable):
 		AndroidUtilities.cancelRunOnUIThread(runnable)
 		return None
+
+
+class _JavaScanner:
+	def __init__(self, source, *_args):
+		self._lines = iter(str(source).splitlines())
+		self._next = None
+
+	def hasNextLine(self):
+		if self._next is None:
+			self._next = next(self._lines, None)
+		return self._next is not None
+
+	def nextLine(self):
+		if not self.hasNextLine():
+			raise StopIteration
+		result, self._next = self._next, None
+		return result
+
+	def close(self):
+		return None
+
+
+class _DesktopUri:
+	def __init__(self, value):
+		self._value = str(value)
+		self._parsed = urllib.parse.urlparse(self._value)
+
+	@classmethod
+	def parse(cls, value):
+		return cls(value)
+
+	def getPath(self):
+		return self._parsed.path
+
+	def getLastPathSegment(self):
+		return self._parsed.path.rstrip("/").split("/")[-1]
+
+	def getQueryParameter(self, name):
+		return urllib.parse.parse_qs(self._parsed.query).get(name, [None])[0]
+
+	def __str__(self):
+		return self._value
+
+
+class _DesktopHttpConnection:
+	HTTP_OK = 200
+	HTTP_NOT_FOUND = 404
+
+	def __init__(self, url):
+		self.url = str(url)
+		self.headers = {}
+		self.timeout = None
+		self._response = None
+
+	def setRequestProperty(self, key, value):
+		self.headers[str(key)] = str(value)
+
+	def setConnectTimeout(self, timeout):
+		self.timeout = max(0, int(timeout)) / 1000
+
+	def setReadTimeout(self, timeout):
+		self.timeout = max(0, int(timeout)) / 1000
+
+	def connect(self):
+		request = urllib.request.Request(self.url, headers=self.headers)
+		self._response = urllib.request.urlopen(request, timeout=self.timeout)
+
+	def getResponseCode(self):
+		if self._response is None:
+			self.connect()
+		return int(self._response.status)
+
+	def getInputStream(self):
+		if self._response is None:
+			self.connect()
+		return self._response
+
+	def getErrorStream(self):
+		return None
+
+	def disconnect(self):
+		if self._response is not None:
+			self._response.close()
+			self._response = None
+
+
+class _DesktopUrl:
+	def __init__(self, value):
+		self.value = str(value)
+
+	def openConnection(self):
+		return _DesktopHttpConnection(self.value)
+
+	def __str__(self):
+		return self.value
+
+
+class _DesktopTypeface:
+	DEFAULT = "default"
+	NORMAL = 0
+	BOLD = 1
+	ITALIC = 2
+	BOLD_ITALIC = 3
+
+	@staticmethod
+	def create(_family, style):
+		return int(style)
+
+
+class _DesktopClipboard:
+	_text = ""
+
+	class _Clip:
+		def __init__(self, text):
+			self._text = str(text)
+
+		def getItemAt(self, index):
+			if index != 0:
+				raise IndexError(index)
+			return self
+
+		def getText(self):
+			return self._text
+
+	@classmethod
+	def newPlainText(cls, _label, text):
+		return cls._Clip(text)
+
+	class Manager:
+		def setPrimaryClip(self, clip):
+			_DesktopClipboard._text = str(clip.getItemAt(0).getText())
+
+		def getPrimaryClip(self):
+			return _DesktopClipboard._Clip(_DesktopClipboard._text)
+
+
+class _DesktopIntent:
+	ACTION_VIEW = "android.intent.action.VIEW"
+	ACTION_SEND = "android.intent.action.SEND"
+	ACTION_SENDTO = "android.intent.action.SENDTO"
+
+	def __init__(self, action=None, uri=None):
+		self.action = action
+		self.data = uri
+		self.extras = {}
+
+	def setData(self, uri):
+		self.data = uri
+		return self
+
+	def getData(self):
+		return self.data
+
+	def putExtra(self, key, value):
+		self.extras[key] = value
+		return self
+
+	def getStringExtra(self, key):
+		value = self.extras.get(key)
+		return value if isinstance(value, str) else None
 
 
 class _DesktopFileOutputStream:
@@ -3079,6 +3290,7 @@ def install_modules():
 	java_util.Arrays = _JavaArrays
 	java_util.Collections = _JavaCollections
 	java_util.Locale = _JavaLocale
+	java_util.Scanner = _JavaScanner
 	from hook_utils import dynamic_proxy, jarray
 	java.jclass = jclass
 	java.dynamic_proxy = dynamic_proxy
@@ -3093,7 +3305,12 @@ def install_modules():
 	java.chaquopy = chaquopy
 	java_io = package("java.io")
 	java.io = java_io
+	java_io.File = _DesktopFile
 	java_io.FileOutputStream = _DesktopFileOutputStream
+	java_net = package("java.net")
+	java.net = java_net
+	java_net.URL = _DesktopUrl
+	java_net.HttpURLConnection = _DesktopHttpConnection
 	android = package("android")
 	android_os = package("android.os")
 	android.os = android_os
@@ -3101,14 +3318,78 @@ def install_modules():
 	android_os.Looper = _DesktopLooper
 	android_graphics = package("android.graphics")
 	android_media = package("android.media")
+	android_widget = package("android.widget")
+	android_view = package("android.view")
+	android_util = package("android.util")
+	android_content = package("android.content")
+	android_content_res = package("android.content.res")
+	android_text = package("android.text")
+	android_text_method = package("android.text.method")
+	android_net = package("android.net")
 	android.graphics = android_graphics
 	android.media = android_media
+	android.widget = android_widget
+	android.view = android_view
+	android.util = android_util
+	android.content = android_content
+	android_content.res = android_content_res
+	android.text = android_text
+	android.text.method = android_text_method
+	android.net = android_net
+	android_widget.Button = Button
+	android_widget.CheckBox = CheckBox
+	android_widget.CompoundButton = CompoundButton
+	android_widget.EditText = EditText
+	android_widget.FrameLayout = FrameLayout
+	android_widget.LinearLayout = LinearLayout
+	android_widget.ScrollView = ScrollView
+	android_widget.TextView = TextView
+	android_widget.Toast = Toast
+	android_view.View = View
+	android_view.ViewGroup = ViewGroup
+	android_util.TypedValue = _TypedValue
+	android_content_res.ColorStateList = ColorStateList
+	android_text.InputType = SimpleNamespace(
+		TYPE_CLASS_TEXT=1,
+		TYPE_CLASS_NUMBER=2,
+		TYPE_CLASS_PHONE=3,
+		TYPE_TEXT_VARIATION_PASSWORD=0x81,
+		TYPE_NUMBER_FLAG_DECIMAL=0x2000,
+	)
+	android_text.Html = SimpleNamespace(
+		fromHtml=lambda value, *_args: str(value),
+		FROM_HTML_MODE_LEGACY=0,
+	)
+	android_text_method.LinkMovementMethod = SimpleNamespace(
+		getInstance=lambda: object())
 	android_graphics.BitmapFactory = _DesktopBitmapFactory
 	android_graphics.Bitmap = _DesktopBitmap
 	android_graphics.Matrix = _DesktopMatrix
+	android_graphics.Typeface = _DesktopTypeface
 	android_media.ExifInterface = _DesktopExifInterface
+	android_net.Uri = _DesktopUri
+	android_content.ClipData = _DesktopClipboard
+	android_content.ClipboardManager = _DesktopClipboard.Manager
+	android_content.Context = _AndroidContext
+	android_content.Intent = _DesktopIntent
+	com = package("com")
+	exteragram = package("com.exteragram")
+	exteragram_messenger = package("com.exteragram.messenger")
+	exteragram_plugins = package("com.exteragram.messenger.plugins")
+	exteragram_plugins_ui = package("com.exteragram.messenger.plugins.ui")
+	com.exteragram = exteragram
+	exteragram.messenger = exteragram_messenger
+	exteragram_messenger.plugins = exteragram_plugins
+	exteragram_plugins.ui = exteragram_plugins_ui
+	exteragram_plugins.PluginsController = SimpleNamespace()
+	exteragram_plugins_ui.PluginSettingsActivity = SimpleNamespace()
 	return ("org", "org.telegram", "org.telegram.messenger", "org.telegram.tgnet",
 		"org.telegram.ui", "org.telegram.ui.ActionBar", "java", "java.lang",
-		"java.util", "java.io",
+		"java.util", "java.io", "java.net",
 		"java.chaquopy", "java.chaquopy.dynamic_proxy",
-		"android", "android.graphics", "android.media", "android.os")
+		"android", "android.graphics", "android.media", "android.os",
+		"android.widget", "android.view", "android.util", "android.content",
+		"android.content.res", "android.text", "android.text.method",
+		"android.net", "com", "com.exteragram", "com.exteragram.messenger",
+		"com.exteragram.messenger.plugins",
+		"com.exteragram.messenger.plugins.ui")

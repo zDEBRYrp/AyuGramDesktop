@@ -98,6 +98,8 @@ class AlertDialogBuilder:
 		self._dialog_id = None
 		self._progress = 0
 		self._button_views = {}
+		self._view = None
+		self._view_height = -2
 
 	def set_title(self, title):
 		self.title = str(title)
@@ -114,8 +116,31 @@ class AlertDialogBuilder:
 		return self
 
 	def set_view(self, view, height=-2):
-		raise NotImplementedError(
-			"Android View content cannot be embedded in the Desktop dialog")
+		from android_views import View
+		if not isinstance(view, View):
+			raise TypeError("set_view expects an Android View")
+		if isinstance(height, bool) or not isinstance(height, int):
+			raise TypeError("view height must be an Android layout dimension")
+		self._view = view
+		self._view_height = height
+		return self
+
+	def _view_changed(self, view, values):
+		if self._dialog_id in _dialogs:
+			emit_effect({"type": "update_alert_view",
+				"dialog_id": self._dialog_id,
+				"view_id": view.view_id, **values})
+
+	def _find_view(self, view_id):
+		if self._view is None:
+			return None
+		pending = [self._view]
+		while pending:
+			view = pending.pop()
+			if view.view_id == view_id:
+				return view
+			pending.extend(getattr(view, "children", ()))
+		return None
 
 	def set_top_image(self, res_id, background_color):
 		raise NotImplementedError(
@@ -238,6 +263,7 @@ class AlertDialogBuilder:
 			raise NotImplementedError("Progress dialog buttons and items are unavailable on Desktop")
 		self._dialog_id = next(_ids)
 		_dialogs[self._dialog_id] = (plugin, self)
+		view = self._view.serialize(self) if self._view is not None else None
 		buttons = []
 		for which, data in self.buttons.items():
 			button = {"which": which, "text": data["text"],
@@ -251,7 +277,8 @@ class AlertDialogBuilder:
 			"title": self.title, "message": self.message, "buttons": buttons,
 			"cancelable": self.cancelable, "progress_style": self.progress_style,
 			"progress": self._progress,
-			"message_text_clickable": self.message_text_clickable})
+			"message_text_clickable": self.message_text_clickable,
+			"view": view, "view_height": self._view_height})
 		return self
 
 	def dismiss(self):
@@ -284,6 +311,30 @@ def dispatch_action(dialog_id, which):
 			listener = builder.item_listener
 		if listener:
 			listener(builder, which)
+	return {"delivered": True}
+
+
+def dispatch_view_action(dialog_id, view_id, value=None):
+	entry = _dialogs.get(dialog_id)
+	if entry is None:
+		return {"delivered": False}
+	plugin, builder = entry
+	view = builder._find_view(view_id)
+	if view is None:
+		return {"delivered": False}
+	from runtime import _plugin_scope
+	with _plugin_scope(plugin):
+		from android_views import CompoundButton, EditText
+		if isinstance(view, CompoundButton):
+			if type(value) is not bool:
+				raise TypeError("checkbox view action requires a boolean")
+			view.setChecked(value)
+		elif isinstance(view, EditText):
+			if not isinstance(value, str):
+				raise TypeError("edit-text view action requires text")
+			view.text = value
+		elif callable(view.click_listener):
+			view.click_listener(view)
 	return {"delivered": True}
 
 
