@@ -2180,14 +2180,17 @@ class Plugin(BasePlugin):
         row = self.runtime.settings("masked")[0]
         self.assertEqual(row["mask"], "[A-Z]{0,4}")
 
-    def test_real_android_namespace_failure_is_explained(self):
+    def test_java_time_unit_namespace_is_available_to_plugins(self):
         path = self.plugin("android_api", '''
-from base_plugin import BasePlugin, MethodHook
+from base_plugin import BasePlugin
 from java.util.concurrent import TimeUnit
-class Plugin(BasePlugin): pass
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.interval_ms = TimeUnit.SECONDS.toMillis(2)
 ''')
-        with self.assertRaisesRegex(RuntimeError, "Android/JVM API 'java.util.concurrent'"):
-            self.runtime.load(path)
+        self.runtime.load(path)
+        plugin = self.runtime._plugins["android_api"][0]
+        self.assertEqual(plugin.interval_ms, 2000)
 
     def test_registered_update_and_request_hooks_are_dispatched_in_priority_order(self):
         path = self.plugin("event_hooks", '''

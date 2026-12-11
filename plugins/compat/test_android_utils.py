@@ -319,6 +319,19 @@ class AndroidUtilsTests(unittest.TestCase):
         with self.assertRaises(ArithmeticError):
             Math.toIntExact(1 << 31)
 
+    def test_java_time_unit_conversions_and_long_saturation(self):
+        from android_telegram import install_modules
+        install_modules()
+        from java.util.concurrent import TimeUnit
+
+        self.assertEqual(TimeUnit.SECONDS.toMillis(3), 3000)
+        self.assertEqual(TimeUnit.MILLISECONDS.toSeconds(-1500), -1)
+        self.assertEqual(TimeUnit.SECONDS.convert(2, TimeUnit.MINUTES), 120)
+        self.assertEqual(TimeUnit.NANOSECONDS.toMillis(999999), 0)
+        self.assertEqual(TimeUnit.DAYS.toNanos(1 << 63), (1 << 63) - 1)
+        self.assertEqual(TimeUnit.valueOf("HOURS"), TimeUnit.HOURS)
+        self.assertEqual(len(TimeUnit.values()), 7)
+
     def test_java_http_stream_read_fills_mutable_buffer(self):
         from android_telegram import _DesktopHttpInputStream
         from io import BytesIO

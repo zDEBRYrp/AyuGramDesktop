@@ -3028,6 +3028,91 @@ class _JavaThread:
 		return thread
 
 
+class _JavaTimeUnit:
+	_LONG_MIN = -(1 << 63)
+	_LONG_MAX = (1 << 63) - 1
+	_UNITS = (
+		("NANOSECONDS", 1), ("MICROSECONDS", 1_000),
+		("MILLISECONDS", 1_000_000), ("SECONDS", 1_000_000_000),
+		("MINUTES", 60_000_000_000), ("HOURS", 3_600_000_000_000),
+		("DAYS", 86_400_000_000_000),
+	)
+
+	def __init__(self, name, nanos_per_unit):
+		self._name = name
+		self._nanos_per_unit = nanos_per_unit
+
+	@classmethod
+	def values(cls):
+		return [getattr(cls, name) for name, _factor in cls._UNITS]
+
+	@classmethod
+	def valueOf(cls, name):
+		try:
+			return getattr(cls, str(name))
+		except AttributeError as error:
+			raise ValueError(f"No TimeUnit named {name!r}") from error
+
+	def name(self):
+		return self._name
+
+	def ordinal(self):
+		return next(index for index, (name, _factor) in enumerate(self._UNITS)
+			if name == self._name)
+
+	def toNanos(self, duration): return self._scale(duration, self._nanos_per_unit)
+	def toMicros(self, duration): return _JavaTimeUnit.MICROSECONDS.convert(duration, self)
+	def toMillis(self, duration): return _JavaTimeUnit.MILLISECONDS.convert(duration, self)
+	def toSeconds(self, duration): return _JavaTimeUnit.SECONDS.convert(duration, self)
+	def toMinutes(self, duration): return _JavaTimeUnit.MINUTES.convert(duration, self)
+	def toHours(self, duration): return _JavaTimeUnit.HOURS.convert(duration, self)
+	def toDays(self, duration): return _JavaTimeUnit.DAYS.convert(duration, self)
+
+	def convert(self, duration, source_unit):
+		if isinstance(duration, bool) or not isinstance(duration, int):
+			raise TypeError("TimeUnit duration must be an integer")
+		if not isinstance(source_unit, _JavaTimeUnit):
+			raise TypeError("source_unit must be a TimeUnit")
+		numerator = source_unit._nanos_per_unit
+		denominator = self._nanos_per_unit
+		if numerator >= denominator:
+			return self._clamp(duration * (numerator // denominator))
+		divisor = denominator // numerator
+		return self._clamp(abs(duration) // divisor * (-1 if duration < 0 else 1))
+
+	def sleep(self, duration):
+		if isinstance(duration, bool) or not isinstance(duration, int):
+			raise TypeError("TimeUnit duration must be an integer")
+		if duration > 0:
+			time.sleep(min(self.toNanos(duration), self._LONG_MAX) / 1_000_000_000)
+
+	def timedJoin(self, thread, duration):
+		if isinstance(duration, bool) or not isinstance(duration, int):
+			raise TypeError("TimeUnit duration must be an integer")
+		if not isinstance(thread, _JavaThread):
+			raise TypeError("timedJoin expects a java.lang.Thread")
+		if duration > 0:
+			thread._thread.join(duration * self._nanos_per_unit / 1_000_000_000)
+
+	@classmethod
+	def _scale(cls, duration, factor):
+		if isinstance(duration, bool) or not isinstance(duration, int):
+			raise TypeError("TimeUnit duration must be an integer")
+		return cls._clamp(duration * factor)
+
+	@classmethod
+	def _clamp(cls, value):
+		return min(max(value, cls._LONG_MIN), cls._LONG_MAX)
+
+	def __str__(self):
+		return self._name
+
+
+for _time_unit_name, _time_unit_factor in _JavaTimeUnit._UNITS:
+	setattr(_JavaTimeUnit, _time_unit_name,
+		_JavaTimeUnit(_time_unit_name, _time_unit_factor))
+
+
 class _UtilitiesCallback:
 	def run(self, value):
 		raise NotImplementedError
@@ -3985,6 +4070,9 @@ def install_modules():
 	java_reflect.Modifier = _JavaModifier
 	java_util = package("java.util")
 	java.util = java_util
+	java_util_concurrent = package("java.util.concurrent")
+	java_util.concurrent = java_util_concurrent
+	java_util_concurrent.TimeUnit = _JavaTimeUnit
 	java_util.ArrayList = _MutableVector
 	java_util.List = _MutableVector
 	java_util.Collection = _MutableVector
