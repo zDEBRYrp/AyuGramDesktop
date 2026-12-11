@@ -654,6 +654,63 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime._plugins["raw_send_message"][0]
             .get_setting("result"), ("updates", "updateNewMessage", None))
 
+    def test_forward_messages_request_and_callback(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("forward_messages", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from java.lang import Integer, Long
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_messages_forwardMessages()
+        request.from_peer = TLRPC.TL_inputPeerChannel(77, 123456)
+        request.to_peer = TLRPC.TL_inputPeerChat(88)
+        request.id.add(Integer(40))
+        request.id.add(Integer(41))
+        request.random_id.add(Long(123456789))
+        request.random_id.add(Long(123456790))
+        request.top_msg_id = 30
+        request.drop_author = True
+        send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", (response.__tl_type__,
+            response.updates[0].__tl_type__, getattr(error, "text", None)))
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "check", {})
+        self.assertEqual(effects[0]["method"], "messages.forwardMessages")
+        self.assertEqual(effects[0]["params"], {
+            "from_peer": {"kind": "channel", "id": 77, "access_hash": "123456"},
+            "to_peer": {"kind": "chat", "id": 88, "access_hash": "0"},
+            "id": [40, 41], "random_id": ["123456789", "123456790"],
+            "top_msg_id": 30, "drop_author": True,
+            "drop_media_captions": False})
+        dump = '''{ updates
+  updates: [ vector<0x00000000> (1)
+    { updateNewMessage
+      message: { message
+        id: 10 [INT],
+        message: "forwarded" [STRING]
+      }
+    },
+  ],
+  users: [ vector<0x00000000> (0) ],
+  chats: [ vector<0x00000000> (0) ],
+  date: 50 [INT],
+  seq: 0 [INT]
+}'''
+        with collect_effects():
+            dispatch(self.runtime, {"op": "request_result",
+                "request_id": effects[0]["request_id"],
+                "response": {"__tl_dump__": dump}})
+        self.assertEqual(self.runtime._plugins["forward_messages"][0]
+            .get_setting("result"), ("updates", "updateNewMessage", None))
+
     def test_text_setting_click_callback_runs_in_plugin_scope(self):
         path = self.plugin("text_action", '''
 from base_plugin import BasePlugin

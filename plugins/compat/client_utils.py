@@ -290,6 +290,46 @@ def send_request(request, callback):
 				raise ValueError("messages.sendMessage reply_to is invalid")
 			params["reply_to_msg_id"] = reply_id
 			params["top_msg_id"] = top_id
+	elif request.method == "messages.forwardMessages":
+		def input_peer(value, field):
+			kind = getattr(value, "kind", None)
+			peer_id = getattr(value, "id", None)
+			if kind == "user":
+				peer_id = getattr(value, "user_id", peer_id)
+			elif kind == "chat":
+				peer_id = getattr(value, "chat_id", peer_id)
+			elif kind == "channel":
+				peer_id = getattr(value, "channel_id", peer_id)
+			if kind not in {"user", "chat", "channel"} or isinstance(peer_id, bool) or not isinstance(peer_id, int) or peer_id <= 0:
+				raise ValueError(f"messages.forwardMessages requires valid {field}")
+			return {"kind": kind, "id": peer_id,
+				"access_hash": str(getattr(value, "access_hash", 0))}
+		from_peer = input_peer(getattr(request, "from_peer", None), "from_peer")
+		to_peer = input_peer(getattr(request, "to_peer", None), "to_peer")
+		ids = list(request.id)
+		if not ids or len(ids) > 100 or any(isinstance(item, bool)
+				or not isinstance(item, int) or item <= 0 or item > 2147483647
+				for item in ids):
+			raise ValueError("messages.forwardMessages requires 1 to 100 positive message ids")
+		random_ids = list(getattr(request, "random_id", ()))
+		if not random_ids:
+			import secrets
+			random_ids = [secrets.randbits(63) or 1 for _ in ids]
+		if len(random_ids) != len(ids) or any(isinstance(item, bool)
+				or not isinstance(item, int) or item == 0
+				or abs(item) > 9223372036854775807 for item in random_ids):
+			raise ValueError("messages.forwardMessages random_id must match id count")
+		top_id = getattr(request, "top_msg_id", 0)
+		if isinstance(top_id, bool) or not isinstance(top_id, int) or top_id < 0 or top_id > 2147483647:
+			raise ValueError("messages.forwardMessages top_msg_id is invalid")
+		for field in ("drop_author", "drop_media_captions"):
+			if type(getattr(request, field, False)) is not bool:
+				raise ValueError(f"messages.forwardMessages {field} must be a boolean")
+		params = {"from_peer": from_peer, "to_peer": to_peer, "id": ids,
+			"random_id": [str(value) for value in random_ids],
+			"top_msg_id": top_id,
+			"drop_author": request.drop_author,
+			"drop_media_captions": request.drop_media_captions}
 	elif request.method in {"messages.deleteMessages", "channels.deleteMessages"}:
 		ids = list(request.id)
 		if not ids or len(ids) > 100 or any(isinstance(item, bool)

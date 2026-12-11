@@ -768,6 +768,90 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();
+	} else if (method == QStringLiteral("messages.forwardMessages")) {
+		const auto parsePeer = [](const QJsonObject &peer)
+			-> std::optional<MTPInputPeer> {
+			const auto id = SafeJsonInteger(peer.value(QStringLiteral("id")));
+			const auto kind = peer.value(QStringLiteral("kind")).toString();
+			bool hashValid = false;
+			const auto hash = peer.value(QStringLiteral("access_hash"))
+				.toString().toLongLong(&hashValid);
+			if (!id || *id <= 0) return std::nullopt;
+			if (kind == QStringLiteral("user") && hashValid) {
+				return MTP_inputPeerUser(MTP_long(*id), MTP_long(hash));
+			} else if (kind == QStringLiteral("chat")) {
+				return MTP_inputPeerChat(MTP_long(*id));
+			} else if (kind == QStringLiteral("channel") && hashValid) {
+				return MTP_inputPeerChannel(MTP_long(*id), MTP_long(hash));
+			}
+			return std::nullopt;
+		};
+		const auto fromPeer = parsePeer(
+			params.value(QStringLiteral("from_peer")).toObject());
+		const auto toPeer = parsePeer(
+			params.value(QStringLiteral("to_peer")).toObject());
+		const auto idValues = params.value(QStringLiteral("id")).toArray();
+		const auto randomValues = params.value(QStringLiteral("random_id")).toArray();
+		const auto topId = SafeJsonInteger(params.value(QStringLiteral("top_msg_id")));
+		const auto dropAuthor = params.value(QStringLiteral("drop_author"));
+		const auto dropCaptions = params.value(QStringLiteral("drop_media_captions"));
+		if (!fromPeer || !toPeer || idValues.isEmpty() || idValues.size() > 100
+			|| randomValues.size() != idValues.size() || !topId || *topId < 0
+			|| *topId > INT_MAX || !dropAuthor.isBool() || !dropCaptions.isBool()) {
+			complete({}, QStringLiteral("FORWARD_PARAMS_INVALID"));
+			return;
+		}
+		auto ids = QVector<MTPint>();
+		auto randomIds = QVector<MTPlong>();
+		ids.reserve(idValues.size());
+		randomIds.reserve(randomValues.size());
+		for (const auto &value : idValues) {
+			const auto id = SafeJsonInteger(value);
+			if (!id || *id <= 0 || *id > INT_MAX) {
+				complete({}, QStringLiteral("MESSAGE_IDS_INVALID"));
+				return;
+			}
+			ids.push_back(MTP_int(int(*id)));
+		}
+		for (const auto &value : randomValues) {
+			bool valid = false;
+			const auto id = value.toString().toLongLong(&valid);
+			if (!valid || !id) {
+				complete({}, QStringLiteral("RANDOM_IDS_INVALID"));
+				return;
+			}
+			randomIds.push_back(MTP_long(id));
+		}
+		using Flag = MTPmessages_forwardMessages::Flag;
+		auto flags = MTPmessages_forwardMessages::Flags();
+		if (*topId) flags |= Flag::f_top_msg_id;
+		if (dropAuthor.toBool()) flags |= Flag::f_drop_author;
+		if (dropCaptions.toBool()) flags |= Flag::f_drop_media_captions;
+		session->api().request(MTPmessages_ForwardMessages(
+			MTP_flags(flags),
+			*fromPeer,
+			MTP_vector<MTPint>(std::move(ids)),
+			MTP_vector<MTPlong>(std::move(randomIds)),
+			*toPeer,
+			MTP_int(int(*topId)),
+			MTPInputReplyTo(),
+			MTP_int(0), MTP_int(0), MTP_inputPeerEmpty(),
+			MTPInputQuickReplyShortcut(), MTP_long(0), MTP_int(0),
+			MTP_long(0), MTPSuggestedPost()
+		)).done([complete, session](const MTPUpdates &result) {
+			session->api().applyUpdates(result);
+			mtpBuffer serialized;
+			result.write(serialized);
+			if (serialized.isEmpty()) {
+				complete({}, QStringLiteral("EMPTY_RESPONSE"));
+				return;
+			}
+			const auto *from = serialized.constData();
+			complete(QJsonObject{{QStringLiteral("__tl_dump__"),
+				MTP::details::DumpToText(from, from + serialized.size())}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
 	} else if (method == QStringLiteral("messages.deleteMessages")) {
 		const auto values = params.value(QStringLiteral("id")).toArray();
 		if (values.isEmpty() || values.size() > 100

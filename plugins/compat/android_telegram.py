@@ -198,6 +198,20 @@ class _SendMessage(TLRequest):
 		self.reply_to = None
 
 
+class _ForwardMessages(TLRequest):
+	method = "messages.forwardMessages"
+
+	def __init__(self):
+		super().__init__()
+		self.from_peer = None
+		self.to_peer = None
+		self.id = _MutableVector()
+		self.random_id = _MutableVector()
+		self.top_msg_id = 0
+		self.drop_author = False
+		self.drop_media_captions = False
+
+
 class _DeleteMessages(TLRequest):
 	method = "messages.deleteMessages"
 
@@ -252,6 +266,7 @@ def install_modules():
 		TL_messages_getReplies=_GetReplies,
 		TL_messages_getDialogs=_GetDialogs,
 		TL_messages_sendMessage=_SendMessage,
+		TL_messages_forwardMessages=_ForwardMessages,
 		TL_inputReplyToMessage=_InputReplyToMessage,
 		TL_messages_deleteMessages=_DeleteMessages,
 		TL_channels_deleteMessages=_DeleteChannelMessages,
@@ -266,6 +281,7 @@ def install_modules():
 	java_lang = package("java.lang")
 	java.lang = java_lang
 	java_lang.Integer = int
+	java_lang.Long = int
 	java_util = package("java.util")
 	java.util = java_util
 	java_util.ArrayList = _MutableVector
