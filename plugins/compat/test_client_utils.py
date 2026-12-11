@@ -278,6 +278,21 @@ class Plugin(BasePlugin):
         with self.assertRaises(ValueError):
             run_on_queue(lambda: None, delay=float("inf"))
 
+    def test_contacts_controller_reports_membership_and_loading_state(self):
+        from unittest.mock import patch
+        from android_telegram import ContactsController
+        contexts = {22: {"contacts": [{"user_id": 101}, {"user_id": 202}],
+            "contacts_loaded": False, "contacts_loading": True}}
+        with patch("client_utils._account_contexts", contexts):
+            controller = ContactsController.getInstance(22)
+            self.assertTrue(controller.isContact(101))
+            self.assertTrue(controller.isContact(202.0))
+            self.assertFalse(controller.isContact(303))
+            self.assertFalse(controller.isContact(True))
+            self.assertTrue(controller.isLoadingContacts())
+            contexts[22]["contacts_loading"] = False
+            self.assertFalse(controller.isLoadingContacts())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1183,8 +1183,19 @@ class ContactsController:
 	def contactsDict(self):
 		return _JavaMap({contact.user_id: contact for contact in self.contacts})
 
+	def isContact(self, userId):
+		if isinstance(userId, bool) or not isinstance(userId, (int, float)):
+			return False
+		if isinstance(userId, float) and not userId.is_integer():
+			return False
+		userId = int(userId)
+		return any(isinstance(item, dict) and item.get("user_id") == userId
+			for item in _peer_context_for_account(self.account).get(
+				"contacts", []))
+
 	def isLoadingContacts(self):
-		return not self.contactsLoaded
+		return bool(_peer_context_for_account(self.account).get(
+			"contacts_loading", False))
 
 
 class AccountInstance:

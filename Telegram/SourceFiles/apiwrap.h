@@ -215,6 +215,9 @@ public:
 	}
 
 	void requestContacts();
+	[[nodiscard]] bool contactsLoading() const {
+		return _contactsRequestId != 0;
+	}
 	void requestDialogs(Data::Folder *folder = nullptr);
 	void requestPinnedDialogs(Data::Folder *folder = nullptr);
 	void reloadPinnedDialogs(Data::Folder *folder = nullptr);

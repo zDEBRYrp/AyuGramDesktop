@@ -11,6 +11,7 @@
 #include "data/data_user.h"
 #include "dialogs/dialogs_row.h"
 #include "history/history.h"
+#include "apiwrap.h"
 #include "main/main_session.h"
 #include "main/main_account.h"
 #include "main/main_domain.h"
@@ -318,6 +319,8 @@ QJsonObject BuildAccountContext(Main::Session &session) {
 	result.insert(QStringLiteral("contact_users"), contactUsers);
 	result.insert(QStringLiteral("contacts_loaded"),
 		session.data().contactsLoaded().current());
+	result.insert(QStringLiteral("contacts_loading"),
+		session.api().contactsLoading());
 	return result;
 }
 
