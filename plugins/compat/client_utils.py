@@ -405,6 +405,54 @@ def send_request(request, callback, *, account=None):
 				raise ValueError("messages.getDialogs offset_peer must be a valid InputPeer")
 			params["offset_peer"] = {"kind": peer_kind, "id": peer_id,
 				"access_hash": str(getattr(offset_peer, "access_hash", 0))}
+	elif request.method == "messages.getPeerDialogs":
+		peers = list(getattr(request, "peers", ()))
+		if not 1 <= len(peers) <= 100:
+			raise ValueError("messages.getPeerDialogs requires 1 to 100 input dialog peers")
+		params_peers = []
+		for dialog_peer in peers:
+			kind = getattr(dialog_peer, "kind", None)
+			if kind == "folder":
+				folder_id = getattr(dialog_peer, "folder_id", None)
+				if (isinstance(folder_id, bool) or not isinstance(folder_id, int)
+						or not 0 <= folder_id <= 2147483647):
+					raise ValueError("messages.getPeerDialogs folder_id is invalid")
+				params_peers.append({"kind": "folder", "folder_id": folder_id})
+			elif kind == "community":
+				channel = getattr(dialog_peer, "community", None)
+				channel_id = getattr(channel, "channel_id", None)
+				access_hash = getattr(channel, "access_hash", None)
+				if (isinstance(channel_id, bool) or not isinstance(channel_id, int)
+						or channel_id <= 0 or isinstance(access_hash, bool)
+						or not isinstance(access_hash, int)):
+					raise ValueError("messages.getPeerDialogs community is invalid")
+				params_peers.append({"kind": "community", "channel_id": channel_id,
+					"access_hash": str(access_hash)})
+			elif kind == "peer":
+				peer = getattr(dialog_peer, "peer", None)
+				peer_kind = getattr(peer, "kind", None)
+				peer_id = getattr(peer, "id", None)
+				if peer_kind == "user":
+					peer_id = getattr(peer, "user_id", peer_id)
+				elif peer_kind == "chat":
+					peer_id = getattr(peer, "chat_id", peer_id)
+				elif peer_kind == "channel":
+					peer_id = getattr(peer, "channel_id", peer_id)
+				if peer_kind == "self":
+					params_peers.append({"kind": "peer", "peer": {"kind": "self"}})
+					continue
+				access_hash = getattr(peer, "access_hash", 0)
+				if (peer_kind not in {"user", "chat", "channel"}
+						or isinstance(peer_id, bool) or not isinstance(peer_id, int)
+						or peer_id <= 0 or isinstance(access_hash, bool)
+						or not isinstance(access_hash, int)):
+					raise ValueError("messages.getPeerDialogs peer is invalid")
+				params_peers.append({"kind": "peer", "peer": {
+					"kind": peer_kind, "id": peer_id,
+					"access_hash": str(access_hash)}})
+			else:
+				raise ValueError("messages.getPeerDialogs requires InputDialogPeer values")
+		params = {"peers": params_peers}
 	elif request.method == "messages.sendMessage":
 		peer = request.peer
 		peer_kind = getattr(peer, "kind", None)

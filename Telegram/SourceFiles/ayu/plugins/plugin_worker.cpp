@@ -1115,6 +1115,87 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();
+	} else if (method == QStringLiteral("messages.getPeerDialogs")) {
+		const auto values = params.value(QStringLiteral("peers")).toArray();
+		if (values.isEmpty() || values.size() > 100) {
+			complete({}, QStringLiteral("PEER_DIALOGS_PARAMS_INVALID"));
+			return;
+		}
+		auto peers = QVector<MTPInputDialogPeer>();
+		peers.reserve(values.size());
+		for (const auto &value : values) {
+			const auto dialogPeer = value.toObject();
+			const auto kind = dialogPeer.value(QStringLiteral("kind")).toString();
+			if (kind == QStringLiteral("folder")) {
+				const auto folderId = SafeJsonInteger(
+					dialogPeer.value(QStringLiteral("folder_id")));
+				if (!folderId || *folderId < 0 || *folderId > INT_MAX) {
+					complete({}, QStringLiteral("PEER_DIALOGS_PARAMS_INVALID"));
+					return;
+				}
+				peers.push_back(MTP_inputDialogPeerFolder(MTP_int(int(*folderId))));
+			} else if (kind == QStringLiteral("community")) {
+				const auto community = dialogPeer;
+				const auto channelId = SafeJsonInteger(
+					community.value(QStringLiteral("channel_id")));
+				bool hashValid = false;
+				const auto accessHash = community.value(QStringLiteral("access_hash"))
+					.toString().toLongLong(&hashValid);
+				if (!channelId || *channelId <= 0 || !hashValid) {
+					complete({}, QStringLiteral("PEER_DIALOGS_PARAMS_INVALID"));
+					return;
+				}
+				peers.push_back(MTP_inputDialogPeerCommunity(
+					MTP_inputChannel(MTP_long(*channelId), MTP_long(accessHash))));
+			} else if (kind == QStringLiteral("peer")) {
+				const auto peer = dialogPeer.value(QStringLiteral("peer")).toObject();
+				const auto peerKind = peer.value(QStringLiteral("kind")).toString();
+				if (peerKind == QStringLiteral("self")) {
+					peers.push_back(MTP_inputDialogPeer(MTP_inputPeerSelf()));
+					continue;
+				}
+				const auto peerId = SafeJsonInteger(peer.value(QStringLiteral("id")));
+				bool hashValid = false;
+				const auto accessHash = peer.value(QStringLiteral("access_hash"))
+					.toString().toLongLong(&hashValid);
+				if (!peerId || *peerId <= 0
+					|| (peerKind != QStringLiteral("chat") && !hashValid)
+					|| (peerKind != QStringLiteral("user")
+						&& peerKind != QStringLiteral("chat")
+						&& peerKind != QStringLiteral("channel"))) {
+					complete({}, QStringLiteral("PEER_DIALOGS_PARAMS_INVALID"));
+					return;
+				}
+				if (peerKind == QStringLiteral("user")) {
+					peers.push_back(MTP_inputDialogPeer(MTP_inputPeerUser(
+						MTP_long(*peerId), MTP_long(accessHash))));
+				} else if (peerKind == QStringLiteral("chat")) {
+					peers.push_back(MTP_inputDialogPeer(
+						MTP_inputPeerChat(MTP_long(*peerId))));
+				} else {
+					peers.push_back(MTP_inputDialogPeer(MTP_inputPeerChannel(
+						MTP_long(*peerId), MTP_long(accessHash))));
+				}
+		} else {
+			complete({}, QStringLiteral("PEER_DIALOGS_PARAMS_INVALID"));
+			return;
+		}
+		}
+		session->api().request(MTPmessages_GetPeerDialogs(
+			MTP_vector(std::move(peers))
+		)).done([complete](const MTPmessages_PeerDialogs &result) {
+			mtpBuffer serialized;
+			result.write(serialized);
+			if (serialized.isEmpty()) {
+				complete({}, QStringLiteral("EMPTY_RESPONSE"));
+				return;
+			}
+			const auto *from = serialized.constData();
+			complete(QJsonObject{{QStringLiteral("__tl_dump__"),
+				MTP::details::DumpToText(from, from + serialized.size())}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
 	} else if (method == QStringLiteral("messages.sendMessage")) {
 		const auto peer = params.value(QStringLiteral("peer")).toObject();
 		const auto peerId = SafeJsonInteger(peer.value(QStringLiteral("id")));

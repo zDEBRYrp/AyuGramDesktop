@@ -831,6 +831,32 @@ class _InputUserSelf(InputUser):
 		self.kind = "self"
 
 
+class InputDialogPeer:
+	def __init__(self, kind, value):
+		self.kind = kind
+		if kind == "peer":
+			self.peer = value
+		elif kind == "folder":
+			self.folder_id = int(value)
+		elif kind == "community":
+			self.community = value
+
+
+class _InputDialogPeer(InputDialogPeer):
+	def __init__(self, peer=None):
+		super().__init__("peer", peer)
+
+
+class _InputDialogPeerFolder(InputDialogPeer):
+	def __init__(self, folder_id=0):
+		super().__init__("folder", folder_id)
+
+
+class _InputDialogPeerCommunity(InputDialogPeer):
+	def __init__(self, community=None):
+		super().__init__("community", community)
+
+
 class MessagesController:
 	_instances = {}
 
@@ -1152,6 +1178,14 @@ class _GetDialogs(TLRequest):
 		self.offset_peer = None
 		self.limit = 100
 		self.hash = 0
+
+
+class _GetPeerDialogs(TLRequest):
+	method = "messages.getPeerDialogs"
+
+	def __init__(self):
+		super().__init__()
+		self.peers = _MutableVector()
 
 
 class _InputReplyToMessage:
@@ -2068,6 +2102,7 @@ def install_modules():
 		TL_messages_search=_SearchMessages,
 		TL_messages_getReplies=_GetReplies,
 		TL_messages_getDialogs=_GetDialogs,
+		TL_messages_getPeerDialogs=_GetPeerDialogs,
 		TL_messages_sendMessage=_SendMessage,
 		TL_messageEntityBold=_entity_constructor("bold"),
 		TL_messageEntityItalic=_entity_constructor("italic"),
@@ -2098,6 +2133,9 @@ def install_modules():
 		TL_inputPeerSelf=_InputPeerSelf,
 		TL_inputUser=InputUser,
 		TL_inputUserSelf=_InputUserSelf,
+		TL_inputDialogPeer=_InputDialogPeer,
+		TL_inputDialogPeerFolder=_InputDialogPeerFolder,
+		TL_inputDialogPeerCommunity=_InputDialogPeerCommunity,
 		TL_messages_getMessages=_GetMessages,
 		TL_messages_getChats=_GetChats,
 		TL_users_getUsers=_GetUsers,

@@ -863,6 +863,77 @@ class Plugin(BasePlugin):
             .get_setting("error"),
             "contacts.resolveUsername username must not be empty")
 
+    def test_messages_get_peer_dialogs_round_trip_for_all_input_dialog_peers(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("peer_dialogs_request", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_messages_getPeerDialogs()
+        request.peers.add(TLRPC.TL_inputDialogPeer(
+            TLRPC.TL_inputPeerUser(42, 123)))
+        request.peers.add(TLRPC.TL_inputDialogPeer(TLRPC.TL_inputPeerSelf()))
+        request.peers.add(TLRPC.TL_inputDialogPeer(
+            TLRPC.TL_inputPeerChat(55)))
+        request.peers.add(TLRPC.TL_inputDialogPeer(
+            TLRPC.TL_inputPeerChannel(77, 456)))
+        request.peers.add(TLRPC.TL_inputDialogPeerFolder(1))
+        request.peers.add(TLRPC.TL_inputDialogPeerCommunity(
+            TLRPC.TL_inputChannel(88, 789)))
+        send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", [getattr(response, "__tl_type__", None),
+            getattr(error, "text", None)])
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "trigger")
+        self.assertEqual({key: value for key, value in effects[0].items()
+            if key != "request_id"}, {"type": "rpc_request", "account": 5,
+            "method": "messages.getPeerDialogs", "params": {"peers": [
+                {"kind": "peer", "peer": {"kind": "user", "id": 42,
+                    "access_hash": "123"}},
+                {"kind": "peer", "peer": {"kind": "self"}},
+                {"kind": "peer", "peer": {"kind": "chat", "id": 55,
+                    "access_hash": "0"}},
+                {"kind": "peer", "peer": {"kind": "channel", "id": 77,
+                    "access_hash": "456"}},
+                {"kind": "folder", "folder_id": 1},
+                {"kind": "community", "channel_id": 88,
+                    "access_hash": "789"},
+            ]}})
+        dispatch(self.runtime, {"op": "request_result",
+            "request_id": effects[0]["request_id"],
+            "response": {"__tl_dump__": "{ messages_peerDialogs }"}})
+        self.assertEqual(self.runtime._plugins["peer_dialogs_request"][0]
+            .get_setting("result"), ["messages_peerDialogs", None])
+
+    def test_messages_get_peer_dialogs_rejects_empty_peer_list(self):
+        path = self.plugin("peer_dialogs_invalid", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        try:
+            send_request(TLRPC.TL_messages_getPeerDialogs(),
+                lambda response, error: None)
+        except ValueError as error:
+            self.set_setting("error", str(error))
+        return HookResult()
+''')
+        self.runtime.load(path)
+        self.runtime.send_message(5, "trigger")
+        self.assertEqual(self.runtime._plugins["peer_dialogs_invalid"][0]
+            .get_setting("error"),
+            "messages.getPeerDialogs requires 1 to 100 input dialog peers")
+
     def test_android_ui_thread_callback_runs_through_worker_dispatch(self):
         from desktop_effects import collect_effects
         from worker import dispatch
