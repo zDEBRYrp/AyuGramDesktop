@@ -1,4 +1,6 @@
 import json
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,6 +17,20 @@ class WorkerTests(unittest.TestCase):
             encoding="utf-8")
         self.assertIn("from android_views import", bridge)
         self.assertIn('"${ayu_plugin_worker_dir}/android_views.py"', cmake)
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory) / "compat"
+            for relative in re.findall(
+                    r'\$\{ayu_plugin_worker_dir\}/([^"\s]+\.py)', cmake):
+                source = root / "plugins" / "compat" / relative
+                destination = bundle / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, destination)
+            result = subprocess.run([sys.executable, str(bundle / "worker.py")],
+                input='{"request_id":1,"op":"shutdown"}\n',
+                text=True, capture_output=True, timeout=10, check=True,
+                cwd=bundle)
+            response = json.loads(result.stdout)
+            self.assertTrue(response["ok"], response)
 
     def test_account_context_is_available_before_plugin_load(self):
         with tempfile.TemporaryDirectory() as directory:
