@@ -7,6 +7,15 @@ from pathlib import Path
 
 
 class WorkerTests(unittest.TestCase):
+    def test_build_bundles_android_view_runtime_dependency(self):
+        root = Path(__file__).resolve().parents[2]
+        cmake = (root / "Telegram" / "CMakeLists.txt").read_text(
+            encoding="utf-8")
+        bridge = (root / "plugins" / "compat" / "android_telegram.py").read_text(
+            encoding="utf-8")
+        self.assertIn("from android_views import", bridge)
+        self.assertIn('"${ayu_plugin_worker_dir}/android_views.py"', cmake)
+
     def test_account_context_is_available_before_plugin_load(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "account_context.plugin"
