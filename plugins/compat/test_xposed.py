@@ -309,6 +309,12 @@ class Plugin(BasePlugin):
             self.assertIs(get_account_instance(4), account_instance)
             self.assertIs(account_instance.getMessagesController(), controller)
             self.assertIs(account_instance.getUserConfig(), config)
+            client = plugin.client(4)
+            self.assertIs(client.get_account_instance(), account_instance)
+            self.assertIs(client.get_messages_controller(), controller)
+            self.assertIs(client.get_user_config(), config)
+            self.assertIs(client.get_notification_center(),
+                account_instance.getNotificationCenter())
             with self.assertRaises(ValueError):
                 MessagesController.getInstance(5)
             with self.assertRaises(ValueError):

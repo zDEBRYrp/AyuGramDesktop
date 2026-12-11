@@ -590,6 +590,21 @@ class AccountClient:
 	def __init__(self, account):
 		self.account = account
 
+	def get_account_instance(self):
+		return get_account_instance(self.account)
+
+	def get_messages_controller(self):
+		return get_messages_controller(self.account)
+
+	def get_user_config(self):
+		return get_user_config(self.account)
+
+	def get_notification_center(self):
+		return get_notification_center(self.account)
+
+	def send_request(self, request, callback):
+		return send_request(request, callback, account=self.account)
+
 	def send_text(self, peer, text, *, parse_mode=None, **kwargs):
 		return send_text(peer, text, account=self.account,
 			parse_mode=parse_mode, **kwargs)

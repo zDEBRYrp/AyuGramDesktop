@@ -267,7 +267,7 @@ class Plugin(BasePlugin):
         from worker import dispatch
         path = self.plugin("chat_member_count_bridge", '''
 from base_plugin import BasePlugin, HookResult, HookStrategy
-from client_utils import RequestCallback, get_messages_controller, send_request
+from client_utils import RequestCallback, get_client, get_messages_controller, send_request
 from org.telegram.messenger import ChatObject
 from org.telegram.tgnet import TLRPC
 from ui.bulletin import BulletinHelper
@@ -279,7 +279,7 @@ class Plugin(BasePlugin):
         if ChatObject.isChannel(chat):
             request = TLRPC.TL_channels_getFullChannel()
             request.channel = get_messages_controller().getInputChannel(77)
-            send_request(request, RequestCallback(self.on_result))
+            get_client(account).send_request(request, RequestCallback(self.on_result))
         else:
             request = TLRPC.TL_messages_getFullChat()
             request.chat_id = 77
