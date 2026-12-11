@@ -3425,6 +3425,8 @@ def install_modules():
 		TL_peerChannel,
 		TL_messageMediaPhoto,
 		TL_messageMediaDocument,
+		TL_messageMediaEmpty,
+		TL_messageMediaWebPage,
 	)
 	messenger.MessageObject = DesktopMessage
 	messenger.R = SimpleNamespace()
@@ -3500,6 +3502,8 @@ def install_modules():
 		TL_peerChannel=TL_peerChannel,
 		TL_messageMediaPhoto=TL_messageMediaPhoto,
 		TL_messageMediaDocument=TL_messageMediaDocument,
+		TL_messageMediaEmpty=TL_messageMediaEmpty,
+		TL_messageMediaWebPage=TL_messageMediaWebPage,
 	)
 	tgnet.TLObject = TLObject
 	tgnet.RequestDelegate = RequestDelegate

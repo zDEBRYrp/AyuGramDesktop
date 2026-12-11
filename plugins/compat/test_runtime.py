@@ -69,6 +69,14 @@ class RuntimeTests(unittest.TestCase):
             TLRPC.TL_messageMediaPhoto)
         self.assertTrue(photo.isPhoto())
 
+        text_only = DesktopMessage({
+            "id": 25,
+            "has_media": False,
+            "media": {},
+        })
+        self.assertIsNone(text_only.messageOwner.media)
+        self.assertTrue(text_only.isMediaEmpty())
+
     def test_desktop_message_entities_use_tl_objects_and_java_list_contract(self):
         from org.telegram.tgnet import TLRPC
         from android_telegram import _MessageEntity

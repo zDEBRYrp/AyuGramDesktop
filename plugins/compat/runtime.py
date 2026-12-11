@@ -293,6 +293,15 @@ class TL_messageMediaDocument:
         self.spoiler = False
 
 
+class TL_messageMediaEmpty:
+    pass
+
+
+class TL_messageMediaWebPage:
+    def __init__(self, data=None):
+        self.webpage = types.SimpleNamespace(**(data or {}))
+
+
 def _desktop_peer(data, field, legacy_field):
     kind = data.get(field)
     value = data.get(legacy_field, 0)
@@ -357,11 +366,14 @@ class DesktopMessage:
         media_data = self._data.get("media")
         self._media = None
         if isinstance(media_data, dict):
-            if media_data.get("kind") == "photo":
+            kind = media_data.get("kind")
+            if kind == "photo":
                 self._media = TL_messageMediaPhoto(media_data)
-            elif media_data.get("kind") == "document":
+            elif kind == "document":
                 self._media = TL_messageMediaDocument(media_data)
-            else:
+            elif kind == "web_page":
+                self._media = TL_messageMediaWebPage(media_data.get("webpage"))
+            elif kind and kind != "empty":
                 self._media = types.SimpleNamespace(**media_data)
         reply_data = self._data.get("reply_message")
         self.replyMessageObject = DesktopMessage(reply_data) if isinstance(
