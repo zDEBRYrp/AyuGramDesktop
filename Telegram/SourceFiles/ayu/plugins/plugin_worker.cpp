@@ -2104,6 +2104,23 @@ void ApplySendMessageEffect(const QJsonObject &effect) {
 		if (!date || *date < 0 || *date > INT_MAX) return;
 		message.action.options.scheduled = TimeId(*date);
 	}
+	const auto stars = effect.value(QStringLiteral("stars"));
+	if (!stars.isUndefined() && !stars.isNull()) {
+		const auto value = SafeJsonInteger(stars);
+		if (!value || *value < 0 || *value > INT_MAX) return;
+		message.action.options.starsApproved = int(*value);
+	}
+	const auto shortcut = effect.value(QStringLiteral("quick_reply_shortcut_id"));
+	if (!shortcut.isUndefined() && !shortcut.isNull()) {
+		const auto value = SafeJsonInteger(shortcut);
+		if (!value || *value < 0 || *value > INT_MAX) return;
+		message.action.options.shortcutId = BusinessShortcutId(*value);
+	}
+	const auto invertMedia = effect.value(QStringLiteral("invert_media"));
+	if (!invertMedia.isUndefined()) {
+		if (!invertMedia.isBool()) return;
+		message.action.options.invertCaption = invertMedia.toBool();
+	}
 	const auto repeat = effect.value(QStringLiteral("scheduleRepeatPeriod"));
 	if (!repeat.isUndefined() && !repeat.isNull()) {
 		const auto period = SafeJsonInteger(repeat);
@@ -2199,6 +2216,23 @@ void ApplySendMediaEffect(const QJsonObject &effect) {
 		const auto date = SafeJsonInteger(scheduled);
 		if (!date || *date < 0 || *date > INT_MAX) return;
 		action.options.scheduled = TimeId(*date);
+	}
+	const auto stars = effect.value(QStringLiteral("stars"));
+	if (!stars.isUndefined() && !stars.isNull()) {
+		const auto value = SafeJsonInteger(stars);
+		if (!value || *value < 0 || *value > INT_MAX) return;
+		action.options.starsApproved = int(*value);
+	}
+	const auto shortcut = effect.value(QStringLiteral("quick_reply_shortcut_id"));
+	if (!shortcut.isUndefined() && !shortcut.isNull()) {
+		const auto value = SafeJsonInteger(shortcut);
+		if (!value || *value < 0 || *value > INT_MAX) return;
+		action.options.shortcutId = BusinessShortcutId(*value);
+	}
+	const auto invertMedia = effect.value(QStringLiteral("invert_media"));
+	if (!invertMedia.isUndefined()) {
+		if (!invertMedia.isBool()) return;
+		action.options.invertCaption = invertMedia.toBool();
 	}
 	const auto repeat = effect.value(QStringLiteral("scheduleRepeatPeriod"));
 	if (!repeat.isUndefined() && !repeat.isNull()) {

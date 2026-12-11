@@ -158,11 +158,13 @@ class Plugin(BasePlugin):
     def test_send_message_dictionary_maps_text_and_options(self):
         with collect_effects() as effects:
             send_message({"peer": -42, "message": "hello", "replyToMsg": 9,
-                "notify": False, "scheduleDate": 1800000000}, account=2)
+                "notify": False, "scheduleDate": 1800000000,
+                "stars": 15, "quick_reply_shortcut_id": 4}, account=2)
         self.assertEqual(effects, [{
             "type": "send_message", "account": 2, "peer": -42,
             "text": "hello", "entities": [], "replyToMsg": 9,
-            "notify": False, "scheduleDate": 1800000000}])
+            "notify": False, "scheduleDate": 1800000000,
+            "stars": 15, "quick_reply_shortcut_id": 4}])
 
     def test_send_message_rejects_media_and_unknown_desktop_params(self):
         with collect_effects():
@@ -174,14 +176,27 @@ class Plugin(BasePlugin):
             send_message({"peer": 42, "message": "<b>cap</b>",
                 "photo": True, "path": "/tmp/photo.jpg",
                 "sendingHighQuality": True, "hasMediaSpoilers": True,
-                "ttl": 10, "replyToMsg": 7}, parse_mode="HTML")
+                "ttl": 10, "replyToMsg": 7, "stars": 15,
+                "quick_reply_shortcut_id": 4, "invert_media": True},
+                parse_mode="HTML")
         self.assertEqual(effects[0], {
             "type": "send_media", "media_type": "photo", "account": None,
             "peer": 42, "path": "/tmp/photo.jpg", "caption": "cap",
             "entities": [{"type": "tag_set", "offset": 0, "length": 3,
                 "tags": [{"type": "bold"}]}], "high_quality": True,
             "hasMediaSpoilers": True, "replyToMsg": 7, "notify": True,
-            "ttl": 10})
+            "ttl": 10, "stars": 15, "quick_reply_shortcut_id": 4,
+            "invert_media": True})
+
+    def test_send_option_values_are_validated(self):
+        with collect_effects():
+            with self.assertRaises(TypeError):
+                send_message({"peer": 1, "message": "x", "stars": True})
+            with self.assertRaises(TypeError):
+                send_message({"peer": 1, "message": "x",
+                    "quick_reply_shortcut_id": -1})
+            with self.assertRaises(TypeError):
+                send_photo(1, "/tmp/photo.jpg", invert_media=1)
 
     def test_send_message_rejects_media_objects_without_local_path(self):
         with collect_effects():

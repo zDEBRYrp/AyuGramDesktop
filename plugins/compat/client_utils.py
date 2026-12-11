@@ -1067,6 +1067,7 @@ def send_message(params, parse_mode=None, *, account=None):
 		"replyToTopMsg", "notify", "scheduleDate", "scheduleRepeatPeriod",
 		"effect_id", "searchLinks", "photo", "document", "path",
 		"sendingHighQuality", "hasMediaSpoilers", "ttl", "replyMarkup", "params"}
+	allowed.update({"stars", "quick_reply_shortcut_id", "invert_media"})
 	unsupported = set(params) - allowed
 	if unsupported:
 		option = sorted(unsupported)[0]
@@ -1105,6 +1106,9 @@ def send_message(params, parse_mode=None, *, account=None):
 		return _send_file(mediaType, peer, path, caption=caption,
 			account=account, parse_mode=parse_mode, entities=entities,
 			high_quality=params.get("sendingHighQuality", False),
+			stars=params.get("stars", 0),
+			quick_reply_shortcut_id=params.get("quick_reply_shortcut_id", 0),
+			invert_media=params.get("invert_media", False),
 			replyToMsg=params.get("replyToMsg"),
 			replyToTopMsg=params.get("replyToTopMsg"),
 			notify=params.get("notify", True),
@@ -1150,6 +1154,18 @@ def send_message(params, parse_mode=None, *, account=None):
 	if type(params.get("notify", True)) is not bool:
 		raise TypeError("notify must be a boolean")
 	effect["notify"] = params.get("notify", True)
+	for key in ("stars", "quick_reply_shortcut_id"):
+		value = params.get(key, 0)
+		if (isinstance(value, bool) or not isinstance(value, int)
+				or not 0 <= value <= 2147483647):
+			raise TypeError(f"{key} must be a non-negative 32-bit integer")
+		if value:
+			effect[key] = value
+	invert_media = params.get("invert_media", False)
+	if type(invert_media) is not bool:
+		raise TypeError("invert_media must be a boolean")
+	if invert_media:
+		effect["invert_media"] = True
 	if "replyToTopMsg" in effect and "replyToMsg" not in effect:
 		raise ValueError("replyToTopMsg requires replyToMsg")
 	if "scheduleRepeatPeriod" in effect and not effect.get("scheduleDate"):
@@ -1183,7 +1199,8 @@ def _send_file(media_type, peer, path, *, caption="", account=None,
 	if "parse_mode" in kwargs:
 		parse_mode = kwargs.pop("parse_mode")
 	allowed = {"replyToMsg", "replyToTopMsg", "notify", "scheduleDate",
-		"scheduleRepeatPeriod", "effect_id", "hasMediaSpoilers", "ttl"}
+		"scheduleRepeatPeriod", "effect_id", "hasMediaSpoilers", "ttl",
+		"stars", "quick_reply_shortcut_id", "invert_media"}
 	unsupported = set(kwargs) - allowed
 	if unsupported:
 		option = sorted(unsupported)[0]
@@ -1203,6 +1220,18 @@ def _send_file(media_type, peer, path, *, caption="", account=None,
 	if type(kwargs.get("hasMediaSpoilers", False)) is not bool:
 		raise TypeError("hasMediaSpoilers must be a boolean")
 	effect["hasMediaSpoilers"] = kwargs.get("hasMediaSpoilers", False)
+	for key in ("stars", "quick_reply_shortcut_id"):
+		value = kwargs.get(key, 0)
+		if (isinstance(value, bool) or not isinstance(value, int)
+				or not 0 <= value <= 2147483647):
+			raise TypeError(f"{key} must be a non-negative 32-bit integer")
+		if value:
+			effect[key] = value
+	invert_media = kwargs.get("invert_media", False)
+	if type(invert_media) is not bool:
+		raise TypeError("invert_media must be a boolean")
+	if invert_media:
+		effect["invert_media"] = True
 	for key in ("replyToMsg", "replyToTopMsg", "scheduleDate", "scheduleRepeatPeriod"):
 		value = kwargs.get(key)
 		if value is not None:
