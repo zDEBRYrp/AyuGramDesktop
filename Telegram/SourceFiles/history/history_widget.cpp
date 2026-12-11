@@ -6436,8 +6436,43 @@ void HistoryWidget::sendTextWithTags(
 			? std::make_optional(_preview->draft())
 			: std::optional<Data::WebPageDraft>();
 		const auto history = _history;
+		const auto peer = history->peer;
+		auto peerContext = QJsonObject();
+		auto dialogId = qint64(0);
+		if (peer->isUser()) {
+			const auto user = peer->asUser();
+			dialogId = qint64(peerToUser(peer->id).bare);
+			peerContext.insert(QStringLiteral("user"), QJsonObject{
+				{"id", double(peerToUser(peer->id).bare)},
+				{"first_name", user->firstName},
+				{"bot", user->isBot()},
+			});
+		} else if (const auto chat = peer->asChat()) {
+			dialogId = -qint64(peerToChat(peer->id).bare);
+			peerContext.insert(QStringLiteral("chat"), QJsonObject{
+				{"id", double(peerToChat(peer->id).bare)},
+				{"title", peer->name()},
+				{"is_channel", false},
+				{"participants_count", chat->count},
+			});
+		} else if (const auto channel = peer->asChannel()) {
+			dialogId = -qint64(peerToChannel(peer->id).bare);
+			peerContext.insert(QStringLiteral("chat"), QJsonObject{
+				{"id", double(peerToChannel(peer->id).bare)},
+				{"title", peer->name()},
+				{"is_channel", true},
+				{"participants_count", channel->membersCount()},
+				{"access_hash", double(channel->accessHash())},
+				{"megagroup", channel->isMegagroup()},
+				{"gigagroup", channel->isGigagroup()},
+			});
+		}
+		peerContext.insert(QStringLiteral("dialog_id"), double(dialogId));
+		peerContext.insert(QStringLiteral("self_user_id"),
+			double(session().userId().bare));
 		_pluginSendPending = true;
-		const auto accepted = manager->sendMessage(accountIndex, textWithTags.text,
+		const auto accepted = manager->sendMessage(accountIndex,
+			peerContext, textWithTags.text,
 			crl::guard(this, [=](QJsonObject response) mutable {
 				_pluginSendPending = false;
 				if (!response.value(QStringLiteral("ok")).toBool()) {

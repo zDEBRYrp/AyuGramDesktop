@@ -59,9 +59,11 @@ bool Manager::invokeSettingAction(const QString &id, int rowIndex, Callback call
 		{"row_index", rowIndex}}, std::move(callback), 5000);
 }
 
-bool Manager::sendMessage(int account, const QString &text, Callback callback) {
+bool Manager::sendMessage(int account, QJsonObject peerContext,
+		const QString &text, Callback callback) {
 	return _worker.request({{"op", "send_message"}, {"account", account},
-		{"message", text}}, std::move(callback), 1000);
+		{"message", text}, {"peer_context", std::move(peerContext)}},
+		std::move(callback), 1000);
 }
 
 bool Manager::menuItems(const QString &menuType, Callback callback,

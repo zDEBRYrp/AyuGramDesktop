@@ -48,7 +48,12 @@ def dispatch(runtime, request, registry=None):
     if operation == "invoke_setting_action":
         return runtime.invoke_setting_action(request["id"], request["row_index"])
     if operation == "send_message":
-        return runtime.send_message(request["account"], request["message"])
+        return runtime.send_message(request["account"], request["message"],
+            request.get("peer_context"))
+    if operation == "request_result":
+        from client_utils import dispatch_request_result
+        return dispatch_request_result(request["request_id"],
+            request.get("response"), request.get("error"))
     if operation == "menu_items":
         return runtime.menu_items(request.get("menu_type"), request.get("context", {}))
     if operation == "invoke_menu_item":
@@ -89,7 +94,7 @@ def main():
                 with collect_effects() as effects, contextlib.redirect_stdout(sys.stderr):
                     result = dispatch(runtime, request, registry)
                     if registry is not None and request.get("op") in {
-                        "send_message", "plugin_hook", "invoke_menu_item",
+                        "send_message", "request_result", "plugin_hook", "invoke_menu_item",
                         "invoke_setting_action", "app_event",
                     }:
                         registry.sync_runtime_settings(runtime)

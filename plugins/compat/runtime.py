@@ -35,6 +35,7 @@ def _plugin_scope(plugin, account=None):
 @dataclass
 class MessageParams:
     message: str
+    peer: int = 0
 
 
 class DesktopMessage:
@@ -178,6 +179,8 @@ class PluginRuntime:
         self._extracts = {}
         self._plugin_packages = {}
         self._plugin_local_modules = {}
+        from android_telegram import install_modules
+        self._android_telegram_modules = install_modules()
 
     def load(self, path: Path, settings=None, expected_sha256=None, notify_start=True):
         inspection = inspect_source(path)
@@ -262,6 +265,8 @@ class PluginRuntime:
 
     def unload(self, plugin_id):
         plugin, module_name = self._plugins.pop(plugin_id)
+        from client_utils import cancel_plugin_requests
+        cancel_plugin_requests(plugin)
         module = sys.modules.get(module_name)
         plugin_directory = (str(Path(module.__file__).resolve().parent)
                             if module and getattr(module, "__file__", None) else None)
@@ -488,10 +493,13 @@ class PluginRuntime:
             result = callback(context)
         return {"invoked": True, "result": result}
 
-    def send_message(self, account: int, text: str):
+    def send_message(self, account: int, text: str, peer_context=None):
         if not isinstance(text, str):
             raise TypeError("Outgoing message must be text")
-        params = MessageParams(text)
+        if peer_context is not None and not isinstance(peer_context, dict):
+            raise TypeError("Outgoing peer context must be an object")
+        peer = peer_context.get("dialog_id", 0) if isinstance(peer_context, dict) else 0
+        params = MessageParams(text, peer)
         hooks = sorted(
             (entry[0] for entry in self._plugins.values()
              if entry[0]._send_hook_priority is not None),
@@ -501,8 +509,9 @@ class PluginRuntime:
         for plugin in hooks:
             # exteraGram passes the current params object directly to each hook;
             # in-place mutations therefore remain visible for DEFAULT too.
-            proposed = MessageParams(params.message)
-            with _plugin_scope(plugin, account):
+            proposed = MessageParams(params.message, params.peer)
+            from client_utils import peer_scope
+            with _plugin_scope(plugin, account), peer_scope(peer_context):
                 result = plugin.on_send_message_hook(account, proposed)
             if not isinstance(result, HookResult) or not isinstance(result.strategy, HookStrategy):
                 raise TypeError(f"Plugin {plugin.id!r} returned an invalid hook result")
@@ -514,7 +523,7 @@ class PluginRuntime:
                     replacement = proposed
                 if not isinstance(getattr(replacement, "message", None), str):
                     raise TypeError(f"Plugin {plugin.id!r} returned invalid message parameters")
-                params = MessageParams(replacement.message)
+                params = MessageParams(replacement.message, replacement.peer)
                 if result.strategy is HookStrategy.MODIFY_FINAL:
                     break
             else:

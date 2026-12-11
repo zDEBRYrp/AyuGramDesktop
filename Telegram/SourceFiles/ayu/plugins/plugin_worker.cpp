@@ -7,6 +7,8 @@
 #include "chat_helpers/message_field.h"
 #include "core/application.h"
 #include "data/data_peer_id.h"
+#include "data/data_channel.h"
+#include "data/data_chat.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
 #include "data/data_web_page.h"
@@ -120,11 +122,12 @@ bool AppendTextEntities(TextWithTags &text, const QJsonArray &entities) {
 }
 
 void ApplyBulletinEffect(const QJsonObject &effect);
+void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect);
 void ApplySendMessageEffect(const QJsonObject &effect);
 void ApplySendMediaEffect(const QJsonObject &effect);
 void ApplyEditMessageEffect(const QJsonObject &effect);
 
-void ApplyEffects(const QJsonObject &response) {
+void ApplyEffects(Worker *worker, const QJsonObject &response) {
 	for (const auto &effectValue : response.value(
 		QStringLiteral("effects")).toArray()) {
 		const auto effect = effectValue.toObject();
@@ -136,6 +139,8 @@ void ApplyEffects(const QJsonObject &response) {
 			}
 		} else if (type == QStringLiteral("bulletin")) {
 			ApplyBulletinEffect(effect);
+		} else if (type == QStringLiteral("rpc_request")) {
+			ApplyRpcRequestEffect(worker, effect);
 		} else if (type == QStringLiteral("send_text")
 			|| type == QStringLiteral("send_message")) {
 			ApplySendMessageEffect(effect);
@@ -159,6 +164,105 @@ void ApplyBulletinEffect(const QJsonObject &effect) {
 	if (!milliseconds || *milliseconds < 0 || *milliseconds > 60000) return;
 	if (const auto window = Core::App().activeWindow()) {
 		window->showToast(text.toString(), crl::time(*milliseconds));
+	}
+}
+
+void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
+	const auto requestId = SafeJsonInteger(
+		effect.value(QStringLiteral("request_id")));
+	const auto accountIndex = SafeJsonInteger(
+		effect.value(QStringLiteral("account")));
+	const auto method = effect.value(QStringLiteral("method")).toString();
+	const auto params = effect.value(QStringLiteral("params")).toObject();
+	if (!requestId || *requestId <= 0 || !accountIndex
+		|| *accountIndex < 0 || *accountIndex > INT_MAX
+		|| !Core::App().domain().started()) {
+		return;
+	}
+	auto session = static_cast<Main::Session*>(nullptr);
+	for (const auto &[index, account] : Core::App().domain().accounts()) {
+		if (index == *accountIndex && account) {
+			session = account->maybeSession();
+			break;
+		}
+	}
+	if (!session) return;
+	const auto guard = QPointer<Worker>(worker);
+	const auto complete = [guard, id = *requestId](
+			QJsonObject response, QString error = QString()) {
+		if (!guard) return;
+		auto request = QJsonObject{
+			{"op", "request_result"},
+			{"request_id", double(id)},
+		};
+		if (error.isEmpty()) {
+			request.insert(QStringLiteral("response"), std::move(response));
+		} else {
+			request.insert(QStringLiteral("error"), std::move(error));
+		}
+		guard->request(std::move(request), [](QJsonObject) {}, 30000);
+	};
+	if (method == QStringLiteral("channels.getFullChannel")) {
+		const auto id = SafeJsonInteger(
+			params.value(QStringLiteral("channel_id")));
+		if (!id || *id <= 0) {
+			complete({}, QStringLiteral("CHANNEL_INVALID"));
+			return;
+		}
+		const auto channel = session->data().channelLoaded(ChannelId(*id));
+		if (!channel) {
+			complete({}, QStringLiteral("CHANNEL_NOT_LOADED"));
+			return;
+		}
+		session->api().request(MTPchannels_GetFullChannel(
+			channel->inputChannel()
+		)).done([complete](const MTPmessages_ChatFull &result) {
+			auto count = 0;
+			result.c_messages_chatFull().vfull_chat().match([&](
+					const MTPDchannelFull &data) {
+				count = data.vparticipants_count().value_or_empty();
+			}, [](const auto &) {
+			});
+			auto fullChat = QJsonObject();
+			fullChat.insert(QStringLiteral("participants_count"), count);
+			complete(QJsonObject{{QStringLiteral("full_chat"), fullChat}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
+	} else if (method == QStringLiteral("messages.getFullChat")) {
+		const auto id = SafeJsonInteger(params.value(QStringLiteral("chat_id")));
+		if (!id || *id <= 0) {
+			complete({}, QStringLiteral("CHAT_ID_INVALID"));
+			return;
+		}
+		const auto chat = session->data().chatLoaded(ChatId(*id));
+		if (!chat) {
+			complete({}, QStringLiteral("CHAT_NOT_LOADED"));
+			return;
+		}
+		session->api().request(MTPmessages_GetFullChat(
+			chat->inputChat()
+		)).done([complete](const MTPmessages_ChatFull &result) {
+			auto count = 0;
+			auto participantsAvailable = false;
+			result.c_messages_chatFull().vfull_chat().match([&](
+					const MTPDchatFull &data) {
+				data.vparticipants().match([&](const MTPDchatParticipants &participants) {
+					count = participants.vparticipants().v.size();
+					participantsAvailable = true;
+				}, [](const auto &) {
+				});
+			}, [](const auto &) {
+			});
+			auto fullChat = QJsonObject();
+			fullChat.insert(QStringLiteral("participants_count"), count);
+			fullChat.insert(QStringLiteral("participants_available"), participantsAvailable);
+			complete(QJsonObject{{QStringLiteral("full_chat"), fullChat}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
+	} else {
+		complete({}, QStringLiteral("REQUEST_UNSUPPORTED"));
 	}
 }
 
@@ -591,7 +695,7 @@ void Worker::readOutput() {
 		}
 		auto callback = std::move(found->second);
 		_pending.erase(found);
-		ApplyEffects(response);
+		ApplyEffects(this, response);
 		const auto guard = QPointer<Worker>(this);
 		callback(response);
 		if (!guard) {

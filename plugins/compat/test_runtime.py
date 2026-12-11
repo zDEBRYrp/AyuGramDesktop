@@ -199,6 +199,111 @@ class Plugin(BasePlugin):
             {"type": "bulletin", "text": "Failed", "kind": "error", "duration": 3500},
         ])
 
+    def test_android_telegram_read_only_shims_for_member_count_plugin(self):
+        path = self.plugin("telegram_shims", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import get_messages_controller
+from org.telegram.messenger import ChatObject, DialogObject, UserConfig
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        controller = get_messages_controller()
+        chat = controller.getChat(77)
+        request = TLRPC.TL_channels_getFullChannel()
+        request.channel = controller.getInputChannel(77)
+        self.set_setting("observed", {
+            "is_channel": ChatObject.isChannel(chat),
+            "input_channel": request.channel.channel_id,
+            "access_hash": request.channel.access_hash,
+            "dialog_id": params.peer,
+            "self_user_id": UserConfig.getInstance(account).getClientUserId(),
+            "is_secret": DialogObject.isEncryptedDialog(params.peer),
+            "request_method": request.method,
+        })
+        return HookResult()
+''')
+        self.runtime.load(path)
+        peer_context = {
+            "dialog_id": -77,
+            "self_user_id": 9,
+            "chat": {"id": 77, "title": "Example", "is_channel": True,
+                "access_hash": 456, "participants_count": 12,
+                "megagroup": True, "gigagroup": False},
+        }
+        self.runtime.send_message(3, "hello", peer_context)
+        self.assertEqual(self.runtime._plugins["telegram_shims"][0].get_setting("observed"), {
+            "is_channel": True,
+            "input_channel": 77,
+            "access_hash": 456,
+            "dialog_id": -77,
+            "self_user_id": 9,
+            "is_secret": False,
+            "request_method": "channels.getFullChannel",
+        })
+
+    def test_chat_member_count_plugin_request_callback_round_trip(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("chat_member_count_bridge", '''
+from base_plugin import BasePlugin, HookResult, HookStrategy
+from client_utils import RequestCallback, get_messages_controller, send_request
+from org.telegram.messenger import ChatObject
+from org.telegram.tgnet import TLRPC
+from ui.bulletin import BulletinHelper
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        if params.message != ".members": return HookResult()
+        chat = get_messages_controller().getChat(77)
+        if ChatObject.isChannel(chat):
+            request = TLRPC.TL_channels_getFullChannel()
+            request.channel = get_messages_controller().getInputChannel(77)
+            send_request(request, RequestCallback(self.on_result))
+        else:
+            request = TLRPC.TL_messages_getFullChat()
+            request.chat_id = 77
+            send_request(request, self.on_result)
+        return HookResult(strategy=HookStrategy.CANCEL)
+    def on_result(self, response, error):
+        if error is not None: BulletinHelper.show_error(error.text)
+        else: BulletinHelper.show_info(str(response.full_chat.participants_count))
+''')
+        self.runtime.load(path)
+        peer_context = {"dialog_id": -77, "chat": {"id": 77,
+            "is_channel": True, "access_hash": "456", "participants_count": 12,
+            "megagroup": True, "gigagroup": False}}
+        with collect_effects() as effects:
+            result = self.runtime.send_message(3, ".members", peer_context)
+        self.assertTrue(result["cancelled"])
+        self.assertEqual(len(effects), 1)
+        self.assertEqual({key: value for key, value in effects[0].items()
+            if key != "request_id"}, {"type": "rpc_request",
+            "account": 3, "method": "channels.getFullChannel",
+            "params": {"channel_id": 77, "access_hash": 456}})
+        request_id = effects[0]["request_id"]
+        with collect_effects() as callback_effects:
+            delivered = dispatch(self.runtime, {"op": "request_result",
+                "request_id": request_id, "response": {"full_chat": {
+                    "participants_count": 1234}}})
+        self.assertEqual(delivered, {"delivered": True})
+        self.assertEqual(callback_effects, [{"type": "bulletin",
+            "text": "1234", "kind": "info", "duration": 2500}])
+        basic_context = {"dialog_id": -88, "chat": {"id": 88,
+            "title": "Test group", "is_channel": False,
+            "participants_count": 8}}
+        with collect_effects() as basic_effects:
+            basic_hook = self.runtime.send_message(3, ".members", basic_context)
+        self.assertTrue(basic_hook["cancelled"])
+        self.assertEqual(basic_effects[0]["method"], "messages.getFullChat")
+        with collect_effects() as basic_callback_effects:
+            dispatch(self.runtime, {"op": "request_result",
+                "request_id": basic_effects[0]["request_id"],
+                "response": {"full_chat": {"participants_count": 8,
+                    "participants_available": True}}})
+        self.assertEqual(basic_callback_effects, [{"type": "bulletin",
+            "text": "8", "kind": "info", "duration": 2500}])
+
     def test_text_setting_click_callback_runs_in_plugin_scope(self):
         path = self.plugin("text_action", '''
 from base_plugin import BasePlugin

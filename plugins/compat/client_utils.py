@@ -6,8 +6,10 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
 from functools import partial
+from itertools import count
 import math
-from threading import Timer
+from threading import Lock, Timer
+from types import SimpleNamespace
 
 STAGE_QUEUE = "stageQueue"
 GLOBAL_QUEUE = "globalQueue"
@@ -19,7 +21,11 @@ EXTERNAL_NETWORK_QUEUE = "externalNetworkQueue"
 PLUGINS_QUEUE = "pluginsQueue"
 
 _account = ContextVar("ayugram_plugin_account", default=None)
+_peer_context = ContextVar("ayugram_plugin_peer_context", default=None)
 _queues: dict[str, ThreadPoolExecutor] = {}
+_request_ids = count(1)
+_request_lock = Lock()
+_request_callbacks = {}
 
 
 @contextmanager
@@ -40,6 +46,19 @@ def get_selected_account():
 	if account is None:
 		raise RuntimeError("No Telegram account is available in this plugin callback")
 	return account
+
+
+@contextmanager
+def peer_scope(context):
+	token = _peer_context.set(context if isinstance(context, dict) else None)
+	try:
+		yield
+	finally:
+		_peer_context.reset(token)
+
+
+def get_peer_context():
+	return _peer_context.get() or {}
 
 
 def get_queue_by_name(queue_name):
@@ -104,6 +123,99 @@ class RequestCallback:
 		self.callback = callback
 
 
+def send_request(request, callback):
+	"""Send the supported full-chat MTProto requests through the Qt host."""
+	from android_telegram import TLRequest
+	if not isinstance(request, TLRequest):
+		raise TypeError("send_request expects a supported Telegram request object")
+	if isinstance(callback, RequestCallback):
+		callback = callback.callback
+	if not callable(callback):
+		raise TypeError("callback must be callable or RequestCallback")
+	if request.method == "channels.getFullChannel":
+		channel = getattr(request, "channel", None)
+		if channel is None:
+			raise ValueError("channels.getFullChannel requires channel")
+		params = {"channel_id": int(channel.channel_id),
+			"access_hash": int(channel.access_hash)}
+	elif request.method == "messages.getFullChat":
+		chat_id = request.chat_id
+		if isinstance(chat_id, bool) or not isinstance(chat_id, int) or chat_id <= 0:
+			raise ValueError("messages.getFullChat requires a positive chat_id")
+		params = {"chat_id": chat_id}
+	else:
+		raise NotImplementedError(f"MTProto request {request.method!r} is not supported yet")
+	from plugin_settings import _plugin
+	plugin = _plugin()
+	with _request_lock:
+		request_id = next(_request_ids)
+		_request_callbacks[request_id] = (plugin, callback, get_hook_account(),
+			get_peer_context())
+	try:
+		from desktop_effects import emit_effect
+		emit_effect({"type": "rpc_request", "request_id": request_id,
+			"account": get_hook_account(), "method": request.method,
+			"params": params})
+	except BaseException:
+		with _request_lock:
+			_request_callbacks.pop(request_id, None)
+		raise
+	return request_id
+
+
+class _Vector:
+	def __init__(self, size=0, values=()):
+		self._size = max(0, int(size))
+		self._values = list(values)
+
+	def size(self):
+		return self._size
+
+	def __len__(self):
+		return self._size
+
+	def __iter__(self):
+		return iter(self._values)
+
+
+def _response_object(value):
+	if isinstance(value, dict):
+		result = {key: _response_object(item) for key, item in value.items()
+			if key != "participants_count"}
+		if "participants_count" in value:
+			count_value = value["participants_count"]
+			result["participants_count"] = count_value
+			if value.get("participants_available", True):
+				result["participants"] = SimpleNamespace(participants=_Vector(count_value))
+			result.pop("participants_available", None)
+		return SimpleNamespace(**result)
+	if isinstance(value, list):
+		return _Vector(len(value), (_response_object(item) for item in value))
+	return value
+
+
+def dispatch_request_result(request_id, response=None, error=None):
+	if isinstance(request_id, bool) or not isinstance(request_id, int):
+		raise TypeError("request_id must be an integer")
+	with _request_lock:
+		entry = _request_callbacks.pop(request_id, None)
+	if entry is None:
+		return {"delivered": False}
+	plugin, callback, account, peer_context = entry
+	from runtime import _plugin_scope
+	with _plugin_scope(plugin, account), peer_scope(peer_context):
+		callback(_response_object(response) if response is not None else None,
+			SimpleNamespace(text=str(error)) if error else None)
+	return {"delivered": True}
+
+
+def cancel_plugin_requests(plugin):
+	with _request_lock:
+		for request_id, entry in tuple(_request_callbacks.items()):
+			if entry[0] is plugin:
+				_request_callbacks.pop(request_id, None)
+
+
 class AccountClient:
 	"""Account-bound facade; Telegram operations need the desktop API bridge."""
 	def __init__(self, account):
@@ -147,6 +259,13 @@ def get_client(account=None):
 	return AccountClient(account)
 
 
+def get_messages_controller(account=None):
+	if account is not None and account != get_hook_account():
+		raise ValueError("MessagesController account does not match the current plugin callback")
+	from android_telegram import MessagesController
+	return MessagesController()
+
+
 def send_text(peer, text, *, account=None, parse_mode=None, **kwargs):
 	"""Send text using the same parameter contract as exteraGram's helper."""
 	params = {"peer": peer, "message": text}
@@ -156,6 +275,8 @@ def send_text(peer, text, *, account=None, parse_mode=None, **kwargs):
 
 def send_message(params, parse_mode=None, *, account=None):
 	"""Queue a supported text SendMessageParams dictionary in the Qt host."""
+	if account is None:
+		account = get_hook_account()
 	if not isinstance(params, dict):
 		raise TypeError("params must be a dictionary")
 	allowed = {"peer", "message", "caption", "entities", "replyToMsg",
@@ -258,6 +379,8 @@ def send_message(params, parse_mode=None, *, account=None):
 
 def _send_file(media_type, peer, path, *, caption="", account=None,
 		parse_mode=None, high_quality=False, entities=None, **kwargs):
+	if account is None:
+		account = get_hook_account()
 	if (isinstance(peer, bool) or not isinstance(peer, int) or peer == 0
 		or abs(peer) > 9007199254740991):
 		raise TypeError("peer must be a non-zero integer dialog id")
@@ -359,6 +482,8 @@ def send_audio(peer, path, caption="", *, account=None, parse_mode=None, **kwarg
 def edit_message(message, text=None, file_path=None, with_spoiler=False,
 		parse_mode=None, *, account=None):
 	"""Edit a message represented by the desktop's read-only menu proxy."""
+	if account is None:
+		account = get_hook_account()
 	data = getattr(message, "_data", None)
 	if not isinstance(data, dict):
 		raise TypeError("message must be a DesktopMessage context object")
