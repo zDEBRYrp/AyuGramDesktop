@@ -17,6 +17,60 @@ _ids = count(1)
 _dialogs = {}
 
 
+class _DesktopButton:
+	def __init__(self, builder, button_type):
+		self._builder = builder
+		self._button_type = button_type
+
+	def _update(self, **values):
+		data = self._builder.buttons[self._button_type]
+		data.update(values)
+		if self._builder._dialog_id in _dialogs:
+			emit_effect({"type": "update_alert_button",
+				"dialog_id": self._builder._dialog_id,
+				"which": self._button_type,
+				**values})
+
+	def set_text(self, text):
+		self._update(text=str(text))
+
+	def setText(self, text):
+		self.set_text(text)
+
+	def get_text(self):
+		return self._builder.buttons[self._button_type]["text"]
+
+	def getText(self):
+		return self.get_text()
+
+	def text(self):
+		return self.get_text()
+
+	def set_enabled(self, enabled):
+		if type(enabled) is not bool:
+			raise TypeError("enabled must be a boolean")
+		self._update(enabled=enabled)
+
+	def setEnabled(self, enabled):
+		self.set_enabled(enabled)
+
+	def is_enabled(self):
+		return self._builder.buttons[self._button_type].get("enabled", True)
+
+	def isEnabled(self):
+		return self.is_enabled()
+
+	def set_text_color(self, color):
+		if isinstance(color, bool) or not isinstance(color, int):
+			raise TypeError("text color must be a 32-bit ARGB integer")
+		if not -(1 << 31) <= color <= 0xFFFFFFFF:
+			raise ValueError("text color must be a 32-bit ARGB integer")
+		self._update(text_color=color & 0xFFFFFFFF)
+
+	def setTextColor(self, color):
+		self.set_text_color(color)
+
+
 class AlertDialogBuilder:
 	ALERT_TYPE_MESSAGE = ALERT_TYPE_MESSAGE
 	ALERT_TYPE_LOADING = ALERT_TYPE_LOADING
@@ -42,6 +96,7 @@ class AlertDialogBuilder:
 		self.cancelable = True
 		self._dialog_id = None
 		self._progress = 0
+		self._button_views = {}
 
 	def set_title(self, title):
 		self.title = str(title)
@@ -74,6 +129,17 @@ class AlertDialogBuilder:
 
 	def set_neutral_button(self, text, listener=None):
 		return self._set_button(BUTTON_NEUTRAL, text, listener)
+
+	def make_button_red(self, button_type):
+		if button_type not in self.buttons:
+			return self
+		self.buttons[button_type]["text_color"] = 0xFFE53935
+		if self._dialog_id in _dialogs:
+			emit_effect({"type": "update_alert_button",
+				"dialog_id": self._dialog_id,
+				"which": button_type,
+				"text_color": 0xFFE53935})
+		return self
 
 	def set_on_dismiss_listener(self, listener=None):
 		if listener is not None and not callable(listener):
@@ -129,8 +195,11 @@ class AlertDialogBuilder:
 		_dialogs[self._dialog_id] = (plugin, self)
 		buttons = []
 		for which, data in self.buttons.items():
-			buttons.append({"which": which, "text": data["text"],
-				"role": "negative" if which == BUTTON_NEGATIVE else "action"})
+			button = {"which": which, "text": data["text"],
+				"role": "negative" if which == BUTTON_NEGATIVE else "action"}
+			if "text_color" in data:
+				button["text_color"] = data["text_color"]
+			buttons.append(button)
 		for index, text in enumerate(self.items):
 			buttons.append({"which": index, "text": text, "role": "item"})
 		emit_effect({"type": "alert_dialog", "dialog_id": self._dialog_id,
@@ -148,7 +217,12 @@ class AlertDialogBuilder:
 		return self if self._dialog_id in _dialogs else None
 
 	def get_button(self, button_type):
-		raise NotImplementedError("Android View buttons are not available on Desktop")
+		if (self.progress_style != ALERT_TYPE_MESSAGE
+				or button_type not in self.buttons
+				or self._dialog_id not in _dialogs):
+			return None
+		return self._button_views.setdefault(button_type,
+			_DesktopButton(self, button_type))
 
 
 def dispatch_action(dialog_id, which):

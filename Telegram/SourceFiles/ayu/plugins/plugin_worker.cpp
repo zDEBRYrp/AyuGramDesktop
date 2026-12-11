@@ -35,8 +35,10 @@
 #include <QtCore/QPointer>
 #include <QtCore/QFileInfo>
 #include <QtCore/QTimer>
+#include <QtGui/QColor>
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QPalette>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QAbstractButton>
 #include <QtWidgets/QPushButton>
@@ -134,6 +136,7 @@ void ApplyBulletinEffect(const QJsonObject &effect);
 void ApplyAlertDialogEffect(Worker *worker, const QJsonObject &effect);
 void DismissAlertDialogEffect(const QJsonObject &effect);
 void UpdateAlertProgressEffect(const QJsonObject &effect);
+void UpdateAlertButtonEffect(const QJsonObject &effect);
 void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect);
 void ApplySendMessageEffect(const QJsonObject &effect);
 void ApplySendMediaEffect(const QJsonObject &effect);
@@ -158,6 +161,8 @@ void ApplyEffects(Worker *worker, const QJsonObject &response) {
 			DismissAlertDialogEffect(effect);
 		} else if (type == QStringLiteral("update_alert_progress")) {
 			UpdateAlertProgressEffect(effect);
+		} else if (type == QStringLiteral("update_alert_button")) {
+			UpdateAlertButtonEffect(effect);
 		} else if (type == QStringLiteral("rpc_request")) {
 			ApplyRpcRequestEffect(worker, effect);
 		} else if (type == QStringLiteral("send_text")
@@ -279,6 +284,16 @@ void ApplyAlertDialogEffect(Worker *worker, const QJsonObject &effect) {
 			: QMessageBox::ActionRole;
 		auto abstractButton = messageDialog->addButton(text.toString(), role);
 		abstractButton->setProperty("ayugramWhich", int(*which));
+		const auto enabled = button.value(QStringLiteral("enabled"));
+		if (enabled.isBool()) abstractButton->setEnabled(enabled.toBool());
+		const auto color = SafeJsonInteger(
+			button.value(QStringLiteral("text_color")));
+		if (color && *color >= 0 && *color <= 0xFFFFFFFFLL) {
+			auto palette = abstractButton->palette();
+			palette.setColor(QPalette::ButtonText,
+				QColor::fromRgba(static_cast<QRgb>(*color)));
+			abstractButton->setPalette(palette);
+		}
 	}
 	AlertDialogs().insert(dialogId, dialog);
 	const auto workerGuard = QPointer<Worker>(worker);
@@ -328,6 +343,35 @@ void UpdateAlertProgressEffect(const QJsonObject &effect) {
 	const auto dialog = qobject_cast<QProgressDialog*>(
 		AlertDialogs().value(*dialogId).data());
 	if (dialog) dialog->setValue(int(*progress));
+}
+
+void UpdateAlertButtonEffect(const QJsonObject &effect) {
+	const auto dialogId = SafeJsonInteger(
+		effect.value(QStringLiteral("dialog_id")));
+	const auto which = SafeJsonInteger(effect.value(QStringLiteral("which")));
+	if (!dialogId || !which || *which < INT_MIN || *which > INT_MAX) return;
+	const auto dialog = qobject_cast<QMessageBox*>(
+		AlertDialogs().value(*dialogId).data());
+	if (!dialog) return;
+	auto button = static_cast<QAbstractButton*>(nullptr);
+	for (const auto candidate : dialog->buttons()) {
+		if (candidate->property("ayugramWhich").toInt() == int(*which)) {
+			button = candidate;
+			break;
+		}
+	}
+	if (!button) return;
+	const auto text = effect.value(QStringLiteral("text"));
+	if (text.isString()) button->setText(text.toString());
+	const auto enabled = effect.value(QStringLiteral("enabled"));
+	if (enabled.isBool()) button->setEnabled(enabled.toBool());
+	const auto color = SafeJsonInteger(effect.value(QStringLiteral("text_color")));
+	if (color && *color >= 0 && *color <= 0xFFFFFFFFLL) {
+		auto palette = button->palette();
+		palette.setColor(QPalette::ButtonText,
+			QColor::fromRgba(static_cast<QRgb>(*color)));
+		button->setPalette(palette);
+	}
 }
 
 void ApplyBulletinEffect(const QJsonObject &effect) {
