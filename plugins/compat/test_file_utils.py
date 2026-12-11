@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 import file_utils
-from runtime import PluginRuntime
+from runtime import PluginRuntime, _plugin_scope
 
 
 class FileUtilsTests(unittest.TestCase):
@@ -93,6 +93,37 @@ class Duplicate(BasePlugin):
 			self.assertEqual(runtime.open_file(file_path)["handled"], True)
 		finally:
 			runtime.close()
+
+	def test_legacy_base_plugin_file_hooks_use_sdk_secret_contract(self):
+		root = Path(self.temp.name)
+		plugin_path = root / "legacy_file.plugin"
+		plugin_path.write_text('''
+from base_plugin import BasePlugin
+from file_utils import FilesController
+__id__ = "legacy_file"
+__name__ = "Legacy file"
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        info = FilesController.FileInfo("legacy", self.on_file)
+        self.secret = self.add_file_hook(info)
+        self.info = info
+    def on_file(self, args):
+        self.set_setting("opened", args.file_name)
+''', encoding="utf-8")
+		file_path = root / "note.legacy"
+		file_path.write_text("x", encoding="utf-8")
+		runtime = PluginRuntime()
+		try:
+			runtime.load(plugin_path)
+			plugin = runtime._plugins["legacy_file"][0]
+			self.assertTrue(runtime.open_file(file_path)["handled"])
+			self.assertEqual(plugin.get_setting("opened"), "note.legacy")
+			with _plugin_scope(plugin):
+				self.assertTrue(plugin.remove_file_hook("legacy", plugin.secret))
+			self.assertFalse(runtime.open_file(file_path)["handled"])
+		finally:
+			runtime.close()
+
 
 
 if __name__ == "__main__":

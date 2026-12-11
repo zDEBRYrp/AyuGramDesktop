@@ -288,17 +288,10 @@ class BasePlugin:
         from file_utils import FilesController
         return FilesController.register(file_info)
 
-    def remove_file_hook(self, file_info_or_ext, secret=None):
+    def remove_file_hook(self, ext, secret):
         from file_utils import FilesController
-        if isinstance(file_info_or_ext, FilesController.FileInfo):
-            ext = file_info_or_ext.ext
-            handlers = getattr(self, "_file_handlers", {})
-            secret = next((token for token, handler in handlers.items()
-                if handler["ext"] == str(ext).strip().lower().lstrip(".")), None)
-        else:
-            ext = file_info_or_ext
-        if secret is None:
-            return False
+        if not isinstance(secret, str) or not secret:
+            raise TypeError("secret must be a non-empty string")
         FilesController.unregister(ext, secret)
         return True
 
