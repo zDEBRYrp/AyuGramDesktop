@@ -390,6 +390,7 @@ class _GetChannelParticipant(TLRequest):
 class _MutableVector(list):
 	def add(self, value):
 		self.append(value)
+		return True
 
 
 class _JavaBoolean:
