@@ -8,6 +8,7 @@
 #include "core/application.h"
 #include "data/data_peer_id.h"
 #include "data/data_session.h"
+#include "data/data_user.h"
 #include "data/data_web_page.h"
 #include "history/history.h"
 #include "history/history_item.h"
@@ -18,7 +19,7 @@
 #include "storage/storage_media_prepare.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/widgets/fields/input_field.h"
-#include "styles/style_chat.h"
+#include "styles/style_boxes.h"
 
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonArray>
