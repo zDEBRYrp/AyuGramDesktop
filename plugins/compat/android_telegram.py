@@ -718,10 +718,24 @@ class _JavaClassReflection:
 
 	def getDeclaredMethod(self, name, *parameter_types):
 		from hook_utils import get_method
+		if not isinstance(self.target, type) or name not in vars(self.target):
+			raise LookupError(f"No declared desktop shim method {self.getName()}.{name}")
 		method = get_method(self.target, name, *parameter_types)
 		if method is None:
 			raise LookupError(f"No desktop shim method {self.getName()}.{name}")
 		return method
+
+	def getMethod(self, name, *parameter_types):
+		from hook_utils import get_method
+		if not isinstance(self.target, type) or not isinstance(name, str) or name.startswith("_"):
+			raise LookupError(f"No public desktop shim method {self.getName()}.{name}")
+		for owner in self.target.__mro__:
+			if name not in vars(owner):
+				continue
+			method = get_method(owner, name, *parameter_types)
+			if method is not None:
+				return method
+		raise LookupError(f"No public desktop shim method {self.getName()}.{name}")
 
 	def getDeclaredConstructor(self, *parameter_types):
 		from hook_utils import get_constructor
@@ -731,12 +745,30 @@ class _JavaClassReflection:
 			raise LookupError(f"No desktop shim constructor {self.getName()}({types})")
 		return constructor
 
+	def getConstructor(self, *parameter_types):
+		return self.getDeclaredConstructor(*parameter_types)
+
 	def getDeclaredField(self, name):
 		from hook_utils import get_field
+		if (not isinstance(self.target, type) or name not in vars(self.target)
+				and name not in getattr(self.target, "__annotations__", {})):
+			raise LookupError(f"No declared desktop shim field {self.getName()}.{name}")
 		field = get_field(self.target, name)
 		if field is None:
 			raise LookupError(f"No desktop shim field {self.getName()}.{name}")
 		return field
+
+	def getField(self, name):
+		from hook_utils import get_field
+		if not isinstance(self.target, type) or not isinstance(name, str) or name.startswith("_"):
+			raise LookupError(f"No public desktop shim field {self.getName()}.{name}")
+		for owner in self.target.__mro__:
+			if name not in vars(owner) and name not in getattr(owner, "__annotations__", {}):
+				continue
+			field = get_field(owner, name)
+			if field is not None:
+				return field
+		raise LookupError(f"No public desktop shim field {self.getName()}.{name}")
 
 
 class _JavaObject:

@@ -380,6 +380,13 @@ class Plugin(BasePlugin):
         static_method = parent.getDeclaredMethod("static_method")
         instance_method = parent.getDeclaredMethod("instance_method")
         shared_field = parent.getDeclaredField("shared")
+        inherited_method = child.getMethod("instance_method")
+        inherited_field = child.getField("shared")
+        declared_inherited_missing = False
+        try:
+            child.getDeclaredMethod("instance_method")
+        except LookupError:
+            declared_inherited_missing = True
         primitive_array = java_class("int[]")
         primitive_array_descriptor = java_class("[I")
         nested_array = java_class("int[][]")
@@ -405,6 +412,9 @@ class Plugin(BasePlugin):
             Modifier.isStatic(static_method.getModifiers()),
             Modifier.isStatic(instance_method.getModifiers()),
             Modifier.isStatic(shared_field.getModifiers()),
+            inherited_method.getDeclaringClass() is Parent,
+            inherited_field.getDeclaringClass() is Parent,
+            declared_inherited_missing,
             primitive_array.getName(), primitive_array.isArray(),
             primitive_array.getComponentType().getName(),
             primitive_array.isInstance(jarray(primitive_array.getComponentType())([1, 2])),
@@ -421,7 +431,7 @@ class Plugin(BasePlugin):
             "java.lang.StringBuilder", True,
             "java.lang.StringBuilder", "java.lang.StringBuilder", "int", True,
             True, "Xposed Test.Parent", "Parent", "Xposed Test",
-            True, True, False, True,
+            True, True, False, True, True, True, True,
             "[I", True, "int", True,
             "[I", "[[I", "[I",
             "[Ljava.lang.String;", "java.lang.String", True,

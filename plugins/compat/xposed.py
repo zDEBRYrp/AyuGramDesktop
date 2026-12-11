@@ -92,6 +92,9 @@ class FieldReference:
     def getName(self):
         return self.name
 
+    def getDeclaringClass(self):
+        return self.owner
+
     def setAccessible(self, accessible):
         return None
 
