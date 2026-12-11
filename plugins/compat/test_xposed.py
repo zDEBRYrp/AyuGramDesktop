@@ -114,6 +114,20 @@ class Plugin(BasePlugin):
         self.assertEqual(plugin.get_setting("last"), [
             NotificationCenter.didUpdateConnectionState, 4, ["connected"]])
 
+    def test_java_boolean_and_arraylist_adapters(self):
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from java.lang import Boolean
+from java.util import ArrayList
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        values = ArrayList()
+        values.add(Boolean(False))
+        values.add(Boolean(True))
+        self.set_setting("values", [values[0].booleanValue(), bool(values[1])])
+''')
+        self.assertEqual(plugin.get_setting("values"), [False, True])
+
 
 if __name__ == "__main__":
     unittest.main()

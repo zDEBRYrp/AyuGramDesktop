@@ -392,6 +392,25 @@ class _MutableVector(list):
 		self.append(value)
 
 
+class _JavaBoolean:
+	"""Value wrapper for the common java.lang.Boolean constructor contract."""
+
+	def __init__(self, value=False):
+		self._value = bool(value)
+
+	def booleanValue(self):
+		return self._value
+
+	def __bool__(self):
+		return self._value
+
+	def __eq__(self, other):
+		return self._value == bool(other)
+
+	def __repr__(self):
+		return "true" if self._value else "false"
+
+
 def install_modules():
 	"""Install the import names used by common Telegram-only SDK plugins."""
 	import sys
@@ -456,6 +475,7 @@ def install_modules():
 	java = package("java")
 	java_lang = package("java.lang")
 	java.lang = java_lang
+	java_lang.Boolean = _JavaBoolean
 	java_lang.Integer = int
 	java_lang.Long = int
 	java_util = package("java.util")
