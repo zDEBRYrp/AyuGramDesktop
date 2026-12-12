@@ -288,6 +288,52 @@ def _rpc_entities(values):
 	return entities
 
 
+def _rpc_reply_markup(markup):
+	from base64 import b64encode
+	from android_telegram import (
+		_InlineButtonTypeCallback, _InlineButtonTypeUrl,
+		_KeyboardInlineButton, _KeyboardInlineButtonRow, _ReplyInlineMarkup)
+	if not isinstance(markup, _ReplyInlineMarkup):
+		raise TypeError("replyMarkup must be a supported TLRPC reply markup")
+	rows = []
+	button_count = 0
+	for row in markup.rows:
+		if not isinstance(row, _KeyboardInlineButtonRow):
+			raise TypeError("replyMarkup rows must be KeyboardInlineButtonRow")
+		buttons = []
+		for button in row.buttons:
+			button_count += 1
+			if button_count > 100:
+				raise ValueError("replyMarkup cannot contain more than 100 buttons")
+			if not isinstance(button, _KeyboardInlineButton):
+				raise TypeError("replyMarkup buttons must be KeyboardInlineButton")
+			if not isinstance(button.text, str) or not button.text.strip() \
+					or len(button.text) > 64:
+				raise ValueError("inline keyboard button text must contain 1..64 characters")
+			target = button.type
+			if isinstance(target, _InlineButtonTypeUrl):
+				if not isinstance(target.url, str) or not target.url:
+					raise ValueError("inline URL button requires a non-empty URL")
+				encoded = {"kind": "url", "url": target.url}
+			elif isinstance(target, _InlineButtonTypeCallback):
+				data = target.data
+				if isinstance(data, (bytearray, memoryview)):
+					data = bytes(data)
+				if not isinstance(data, bytes) or not 1 <= len(data) <= 64:
+					raise ValueError("callback button data must contain 1..64 bytes")
+				encoded = {"kind": "callback",
+					"data": b64encode(data).decode("ascii")}
+			else:
+				raise ValueError("replyMarkup button type must be URL or callback")
+			buttons.append({"text": button.text, **encoded})
+		if not buttons:
+			raise ValueError("replyMarkup rows cannot be empty")
+		rows.append(buttons)
+	if not rows or len(rows) > 100:
+		raise ValueError("replyMarkup must contain 1..100 button rows")
+	return {"kind": "inline", "rows": rows}
+
+
 def _rpc_reply_to(request):
 	reply = getattr(request, "reply_to", None)
 	if reply is None:
@@ -1273,8 +1319,8 @@ def send_message(params, parse_mode=None, *, account=None):
 	search_links = params.get("searchLinks", True)
 	if type(search_links) is not bool:
 		raise TypeError("searchLinks must be a boolean")
-	if params.get("replyMarkup") is not None or params.get("params") is not None:
-		raise NotImplementedError("send_message replyMarkup and params are not supported yet")
+	if params.get("params") is not None:
+		raise NotImplementedError("send_message params are not supported yet")
 	if photo or document or path is not None:
 		if photo and document:
 			raise ValueError("send_message cannot send photo and document together")
@@ -1332,6 +1378,8 @@ def send_message(params, parse_mode=None, *, account=None):
 			formatted = {"message": text, "entities": normalize_entities(entities)}
 	effect = {"type": "send_message", "account": account,
 		"peer": peer, "text": formatted["message"], "entities": formatted["entities"]}
+	if params.get("replyMarkup") is not None:
+		effect["reply_markup"] = _rpc_reply_markup(params["replyMarkup"])
 	if not search_links:
 		effect["searchLinks"] = False
 	for key in ("replyToMsg", "replyToTopMsg", "scheduleDate", "scheduleRepeatPeriod", "effect_id"):

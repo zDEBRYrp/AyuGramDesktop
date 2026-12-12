@@ -2102,6 +2102,36 @@ class _InputReplyToMessage:
 		self.top_msg_id = int(top_msg_id)
 
 
+class _InlineButtonTypeUrl:
+	kind = "url"
+
+	def __init__(self, url=""):
+		self.url = url
+
+
+class _InlineButtonTypeCallback:
+	kind = "callback"
+
+	def __init__(self, data=b""):
+		self.data = data
+
+
+class _KeyboardInlineButton:
+	def __init__(self, text="", button_type=None):
+		self.text = text
+		self.type = button_type
+
+
+class _KeyboardInlineButtonRow:
+	def __init__(self):
+		self.buttons = _MutableVector()
+
+
+class _ReplyInlineMarkup:
+	def __init__(self):
+		self.rows = _MutableVector()
+
+
 class _SendMessage(TLRequest):
 	method = "messages.sendMessage"
 
@@ -5248,6 +5278,11 @@ def install_modules():
 		TL_reactionEmoji=_ReactionEmoji,
 		TL_reactionCustomEmoji=_ReactionCustomEmoji,
 		TL_reactionPaid=_ReactionPaid,
+		TL_replyInlineMarkup=_ReplyInlineMarkup,
+		TL_keyboardInlineButtonRow=_KeyboardInlineButtonRow,
+		TL_keyboardInlineButton=_KeyboardInlineButton,
+		TL_inlineButtonTypeUrl=_InlineButtonTypeUrl,
+		TL_inlineButtonTypeCallback=_InlineButtonTypeCallback,
 		TL_messages_sendMessage=_SendMessage,
 		TL_messages_sendMedia=_SendMedia,
 		TL_messages_sendMultiMedia=_SendMultiMedia,

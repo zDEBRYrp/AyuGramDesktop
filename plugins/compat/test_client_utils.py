@@ -213,8 +213,30 @@ class Plugin(BasePlugin):
         with collect_effects():
             with self.assertRaises(TypeError):
                 send_message({"peer": 42, "photo": object(), "caption": "x"})
-            with self.assertRaises(NotImplementedError):
+            with self.assertRaises(TypeError):
                 send_message({"peer": 42, "message": "x", "replyMarkup": object()})
+
+    def test_send_message_serializes_inline_keyboard_markup(self):
+        from android_telegram import install_modules
+        install_modules()
+        from org.telegram.tgnet import TLRPC
+        markup = TLRPC.TL_replyInlineMarkup()
+        row = TLRPC.TL_keyboardInlineButtonRow()
+        url = TLRPC.TL_keyboardInlineButton()
+        url.text = "Open"
+        url.type = TLRPC.TL_inlineButtonTypeUrl("https://example.test")
+        callback = TLRPC.TL_keyboardInlineButton()
+        callback.text = "Ping"
+        callback.type = TLRPC.TL_inlineButtonTypeCallback(b"ping")
+        row.buttons.add(url)
+        row.buttons.add(callback)
+        markup.rows.add(row)
+        with collect_effects() as effects:
+            send_message({"peer": 42, "message": "Choose", "replyMarkup": markup})
+        self.assertEqual(effects[0]["reply_markup"], {
+            "kind": "inline", "rows": [[
+                {"text": "Open", "kind": "url", "url": "https://example.test"},
+                {"text": "Ping", "kind": "callback", "data": "cGluZw=="}]]})
 
     def test_send_text_rejects_unsupported_or_invalid_arguments(self):
         with collect_effects():
