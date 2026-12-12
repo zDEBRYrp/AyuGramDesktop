@@ -8,6 +8,8 @@
 #include "main/main_account.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
+#include "storage/download_manager_mtproto.h"
+#include "ui/image/image_location.h"
 
 #include <QtCore/QJsonObject>
 #include <QtCore/QJsonArray>
@@ -15,6 +17,7 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QMap>
 #include <QtCore/QSaveFile>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QPointer>
@@ -152,7 +155,88 @@ QUrl GitHubMirrorIndexUrl(const QUrl &indexUrl) {
 struct TelegramPluginFile {
 	QString name;
 	qint64 size = 0;
-	MTPInputFileLocation location;
+	StorageFileLocation location;
+};
+
+class TelegramFileDownloadTask final : public Storage::DownloadMtprotoTask {
+public:
+	using Callback = std::function<void(QByteArray, QString)>;
+
+	TelegramFileDownloadTask(
+		not_null<Storage::DownloadManagerMtproto*> owner,
+		StorageFileLocation location,
+		qint64 size,
+		Callback callback)
+	: DownloadMtprotoTask(owner, location, Data::FileOrigin())
+	, _size(size)
+	, _callback(std::move(callback)) {
+	}
+
+	void start() {
+		addToQueue();
+	}
+
+private:
+	static constexpr auto kPartSize = Storage::kDownloadPartSize;
+
+	bool readyToRequest() const override {
+		return !_finished && _nextOffset < _size;
+	}
+
+	int64 takeNextRequestOffset() override {
+		const auto result = _nextOffset;
+		_nextOffset += kPartSize;
+		return result;
+	}
+
+	bool feedPart(int64 offset, const QByteArray &part) override {
+		if (_finished || offset < 0 || offset >= _size || part.isEmpty()
+			|| part.size() != std::min<int64>(kPartSize, _size - offset)
+			|| _parts.contains(offset)) {
+			finish({}, QStringLiteral("PLUGIN_FILE_PART_INVALID"));
+			return false;
+		}
+		_parts.insert(offset, part);
+		_received += part.size();
+		if (_received != _size) return true;
+		auto result = QByteArray();
+		result.reserve(int(_size));
+		for (auto offset = int64(0); offset < _size; offset += kPartSize) {
+			const auto i = _parts.constFind(offset);
+			if (i == _parts.cend()) {
+				finish({}, QStringLiteral("PLUGIN_FILE_PART_MISSING"));
+				return false;
+			}
+			result.append(i.value());
+		}
+		if (result.size() != _size) {
+			finish({}, QStringLiteral("PLUGIN_FILE_SIZE_MISMATCH"));
+			return false;
+		}
+		finish(std::move(result), {});
+		return true;
+	}
+
+	void cancelOnFail() override {
+		finish({}, QStringLiteral("TELEGRAM_FILE_DOWNLOAD_FAILED"));
+	}
+
+	void finish(QByteArray bytes, QString error) {
+		if (_finished) return;
+		_finished = true;
+		removeFromQueue();
+		if (_callback) {
+			auto callback = std::move(_callback);
+			callback(std::move(bytes), std::move(error));
+		}
+	}
+
+	const qint64 _size = 0;
+	qint64 _nextOffset = 0;
+	qint64 _received = 0;
+	QMap<qint64, QByteArray> _parts;
+	Callback _callback;
+	bool _finished = false;
 };
 
 QString TelegramPluginSuffix(const QString &name) {
@@ -396,9 +480,10 @@ private:
 					|| suffix == QStringLiteral("py"))
 					? 2 * 1024 * 1024 : 10 * 1024 * 1024;
 				if (suffix.isEmpty() || size < 1 || size > maxSize) continue;
-				guard->_channelFiles.push_back({name, size,
+				guard->_channelFiles.push_back({name, size, StorageFileLocation(
+					fields.vdc_id().v, session->userId(),
 					MTP_inputDocumentFileLocation(fields.vid(), fields.vaccess_hash(),
-						fields.vfile_reference(), MTP_string())});
+						fields.vfile_reference(), MTP_string()))});
 				if (guard->_channelFiles.size() >= kMaxPluginFiles) break;
 			}
 			const auto reachedLimit = guard->_channelFiles.size() >= kMaxPluginFiles
@@ -430,62 +515,27 @@ private:
 			callback({}, QStringLiteral("PLUGIN_FILE_NOT_FOUND"));
 			return;
 		}
-		auto bytes = std::make_shared<QByteArray>();
-		bytes->reserve(int(_channelFiles[index].size));
-		requestTelegramFilePart(session, index, 0, bytes,
-			std::make_shared<TelegramDownloadCallback>(std::move(callback)));
-	}
-
-	void requestTelegramFilePart(Main::Session *session, int index, qint64 offset,
-		std::shared_ptr<QByteArray> bytes,
-		std::shared_ptr<TelegramDownloadCallback> callback) {
-		constexpr auto kChunkSize = 128 * 1024;
-		if (!session || index < 0 || index >= _channelFiles.size()) {
-		finishTelegramDownload(callback, {}, QStringLiteral("ACCOUNT_NOT_AVAILABLE"));
+		if (!session) {
+			callback({}, QStringLiteral("ACCOUNT_NOT_AVAILABLE"));
 			return;
 		}
 		const auto guard = QPointer<CatalogDialog>(this);
-		const auto &file = _channelFiles[index];
-		session->api().request(MTPupload_GetFile(MTP_flags(0), file.location,
-			MTP_long(offset), MTP_int(kChunkSize))
-		).done([guard, session, index, offset, bytes, callback](
-				const MTPupload_File &result) {
+		const auto download = std::make_shared<TelegramFileDownloadTask>(
+			&session->downloader(), _channelFiles[index].location,
+			_channelFiles[index].size,
+			[guard, callback = std::move(callback)](QByteArray bytes,
+					QString error) mutable {
 			if (!guard) return;
-			if (index < 0 || index >= guard->_channelFiles.size()) {
-				finishTelegramDownload(callback, {}, QStringLiteral("PLUGIN_FILE_NOT_FOUND"));
-				return;
-			}
-			result.match([&](const MTPDupload_file &data) {
-				const auto part = data.vbytes().v;
-				const auto expected = guard->_channelFiles[index].size;
-				if (part.isEmpty() || part.size() > kChunkSize
-					|| bytes->size() + part.size() > expected) {
-					finishTelegramDownload(callback, {}, QStringLiteral("PLUGIN_FILE_PART_INVALID"));
-					return;
+			auto task = guard->_activeTelegramDownload;
+			QTimer::singleShot(0, guard, [guard, task] {
+				if (guard && guard->_activeTelegramDownload == task) {
+					guard->_activeTelegramDownload.reset();
 				}
-				bytes->append(part);
-				if (bytes->size() == expected) {
-					finishTelegramDownload(callback, std::move(*bytes), {});
-					return;
-				}
-				guard->requestTelegramFilePart(session, index, bytes->size(),
-					bytes, callback);
-			}, [&](const MTPDupload_fileCdnRedirect &) {
-				finishTelegramDownload(callback, {},
-					QStringLiteral("FILE_CDN_REDIRECT_UNSUPPORTED"));
 			});
-		}).fail([callback](const MTP::Error &error) {
-			finishTelegramDownload(callback, {}, error.type());
-		}).send();
-	}
-
-	static void finishTelegramDownload(
-			const std::shared_ptr<TelegramDownloadCallback> &callback,
-			QByteArray bytes,
-			QString error) {
-		if (!callback || !*callback) return;
-		auto deliver = std::move(*callback);
-		deliver(std::move(bytes), std::move(error));
+			callback(std::move(bytes), std::move(error));
+		});
+		_activeTelegramDownload = download;
+		download->start();
 	}
 
 	void inspectChannelFiles(Main::Session *session, const QString &username,
@@ -904,6 +954,7 @@ private:
 	QString _selectedTelegramUsername;
 	QVector<TelegramPluginFile> _channelFiles;
 	QSet<QString> _channelPluginIds;
+	std::shared_ptr<TelegramFileDownloadTask> _activeTelegramDownload;
 	int _requestGeneration = 0;
 };
 
