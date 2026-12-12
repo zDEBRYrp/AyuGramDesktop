@@ -616,7 +616,9 @@ def _rebuild_string_method(key):
 
 def hook_string_constant(plugin, in_method, text, callback, occurrence=-1, priority=0):
     if not isinstance(in_method, MethodReference):
-        raise TypeError("hook_string_constant expects a reflection method")
+        plugin.logger.warning(
+            "Cannot install partial string-constant hook: target class or method is unavailable on AyuGram Desktop")
+        return None
     if not isinstance(text, str):
         raise TypeError("string constant must be a string")
     if not callable(callback):
@@ -989,7 +991,9 @@ class _StringRecord:
 
 def hook_call_site(plugin, in_method, callee, callback, occurrence=-1, priority=0):
     if not isinstance(in_method, MethodReference) or not isinstance(callee, MethodReference):
-        raise TypeError("hook_call_site expects reflection methods for caller and callee")
+        plugin.logger.warning(
+            "Cannot install partial call-site hook: target class or method is unavailable on AyuGram Desktop")
+        return None
     if not callable(callback):
         raise TypeError("partial hook callback must be callable")
     if isinstance(occurrence, bool) or not isinstance(occurrence, int):
@@ -1022,7 +1026,9 @@ def hook_call_site(plugin, in_method, callee, callback, occurrence=-1, priority=
 
 def hook_return_value(plugin, in_method, callback, occurrence=-1, priority=0):
     if not isinstance(in_method, MethodReference):
-        raise TypeError("hook_return_value expects a reflection method from hook_utils")
+        plugin.logger.warning(
+            "Cannot install partial return-value hook: target class or method is unavailable on AyuGram Desktop")
+        return None
     if not callable(callback):
         raise TypeError("partial hook callback must be callable")
     if isinstance(occurrence, bool) or not isinstance(occurrence, int):
@@ -1103,10 +1109,18 @@ def unhook_partial(plugin, handle):
 
 
 def hook_field_read(plugin, in_method, field, callback, occurrence=-1, priority=0):
+    if not isinstance(in_method, MethodReference) or not isinstance(field, FieldReference):
+        plugin.logger.warning(
+            "Cannot install partial field-read hook: target class, method, or field is unavailable on AyuGram Desktop")
+        return None
     return _hook_field(plugin, in_method, field, callback, "read", occurrence, priority)
 
 
 def hook_field_write(plugin, in_method, field, callback, occurrence=-1, priority=0):
+    if not isinstance(in_method, MethodReference) or not isinstance(field, FieldReference):
+        plugin.logger.warning(
+            "Cannot install partial field-write hook: target class, method, or field is unavailable on AyuGram Desktop")
+        return None
     return _hook_field(plugin, in_method, field, callback, "write", occurrence, priority)
 
 

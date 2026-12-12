@@ -28,6 +28,35 @@ __version__ = "1"
         self.runtime.load(path)
         return self.runtime._plugins["xposed_test"][0]
 
+    def test_partial_hook_plugin_survives_android_only_targets(self):
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from hook_utils import get_field, get_method
+class PartialHooksDemo(BasePlugin):
+    def on_plugin_load(self):
+        user = "org.telegram.tgnet.TLRPC$User"
+        locale = "org.telegram.messenger.LocaleController"
+        self.handles = [
+            self.hook_call_site(
+                get_method("org.telegram.ui.Cells.DialogCell", "buildLayout"),
+                get_method("org.telegram.messenger.UserObject", "getUserName", user),
+                lambda chain: chain.proceed()),
+            self.hook_field_read(
+                get_method("org.telegram.ui.Cells.ChatMessageCell", "measureTime"),
+                get_field("org.telegram.tgnet.TLRPC$Message", "views"),
+                lambda chain: chain.proceed()),
+            self.hook_string_constant(
+                get_method(locale, "formatShortNumber", "int", "int[]"),
+                "K", lambda chain: "к"),
+            self.hook_return_value(
+                get_method(locale, "formatUserStatus", "int", user,
+                    "boolean[]", "boolean[]", "boolean[]"),
+                lambda chain: chain.proceed()),
+        ]
+''')
+        self.assertIn("xposed_test", self.runtime._plugins)
+        self.assertEqual(plugin.handles, [None, None, None, None])
+
     @unittest.skipUnless(importlib.util.find_spec("PIL"),
         "Pillow is required for the Android Bitmap desktop adapter")
     def test_android_bitmap_desktop_adapter_rotates_and_strips_exif(self):
