@@ -16,6 +16,74 @@ from extera_utils import lifecycle
 
 
 class AndroidUtilsTests(unittest.TestCase):
+    def test_common_android_visual_api_shims(self):
+        from android_telegram import install_modules
+        install_modules()
+        from android.graphics import Color, PorterDuff
+        from android.graphics.drawable import GradientDrawable, RippleDrawable
+        from android.os import Build
+        from android.text import SpannableString, TextUtils
+        from android.text.style import StrikethroughSpan
+        from android.view import MotionEvent
+        from android.widget import ImageView
+        from androidx.core.widget import NestedScrollView
+        from android_views import ScrollView
+
+        self.assertEqual(Color.parseColor("#e0e0e0"), 0xFFE0E0E0)
+        self.assertEqual(Color.BLUE, 0xFF0000FF)
+        self.assertEqual(PorterDuff.Mode.SRC_IN, 5)
+        shape = GradientDrawable()
+        shape.setShape(GradientDrawable.RECTANGLE)
+        shape.setColor(Color.WHITE)
+        shape.setCornerRadius(8)
+        self.assertEqual(shape.corner_radius, 8)
+        self.assertIsInstance(RippleDrawable(Color.BLUE, shape), RippleDrawable)
+        text = SpannableString("old new")
+        span = StrikethroughSpan()
+        text.setSpan(span, 0, 3, SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
+        self.assertEqual(text.getSpans(0, 3, StrikethroughSpan), [span])
+        self.assertEqual(TextUtils.TruncateAt.END, "end")
+        self.assertEqual(MotionEvent.ACTION_CANCEL, 3)
+        self.assertEqual(Build.MANUFACTURER, "AyuGram")
+        image = ImageView()
+        image.setScaleType(ImageView.ScaleType.CENTER)
+        self.assertEqual(image.scale_type, ImageView.ScaleType.CENTER)
+        self.assertIsInstance(NestedScrollView(), ScrollView)
+        image.animate().alpha(0.5).scaleX(1.25).translationY(10).setDuration(150).start()
+        self.assertEqual(image.alpha, 0.5)
+        self.assertEqual(image.scale_x, 1.25)
+        self.assertEqual(image.translation_y, 10.0)
+        image.setBackground(shape)
+        self.assertEqual(image.serialize()["background"]["color"], Color.WHITE)
+
+    def test_android_bottom_sheet_facade_renders_custom_view(self):
+        from android_telegram import install_modules
+        install_modules()
+        from org.telegram.ui.ActionBar import BottomSheet
+        from android.widget import LinearLayout, TextView
+        from plugin_settings import bind_plugin
+        from types import SimpleNamespace
+
+        content = LinearLayout()
+        label = TextView()
+        label.setText("ADB Lite")
+        label.setAlpha(0.75)
+        content.addView(label)
+        sheet = BottomSheet(None, False)
+        sheet.setCustomView(content)
+        with bind_plugin(SimpleNamespace(id="adb-lite")):
+            with collect_effects() as effects:
+                sheet.show()
+                sheet.dismiss()
+
+        alert = next(effect for effect in effects
+                     if effect["type"] == "alert_dialog")
+        dismiss = next(effect for effect in effects
+                       if effect["type"] == "dismiss_alert_dialog")
+        self.assertEqual(alert["view"]["children"][0]["text"], "ADB Lite")
+        self.assertEqual(alert["view"]["children"][0]["alpha"], 0.75)
+        self.assertEqual(dismiss["dialog_id"], alert["dialog_id"])
+
     def test_android_network_service_discovery_metadata_shims(self):
         from android_telegram import install_modules
         install_modules()

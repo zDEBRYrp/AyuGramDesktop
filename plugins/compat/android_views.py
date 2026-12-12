@@ -104,6 +104,12 @@ class View:
 		self.long_click_listener = None
 		self.background_color = None
 		self.background_set = False
+		self.background_drawable = None
+		self.alpha = 1.0
+		self.scale_x = 1.0
+		self.scale_y = 1.0
+		self.translation_x = 0.0
+		self.translation_y = 0.0
 		self._dialog_builder = None
 
 	def setVisibility(self, visibility):
@@ -120,6 +126,49 @@ class View:
 
 	def requestLayout(self):
 		return None
+
+	def setAlpha(self, alpha):
+		self.alpha = _float_value(alpha, "alpha")
+		self._changed(alpha=self.alpha)
+
+	def setScaleX(self, scale):
+		self.scale_x = _float_value(scale, "scaleX")
+		self._changed(scale_x=self.scale_x)
+
+	def setScaleY(self, scale):
+		self.scale_y = _float_value(scale, "scaleY")
+		self._changed(scale_y=self.scale_y)
+
+	def setTranslationX(self, translation):
+		self.translation_x = _float_value(translation, "translationX")
+		self._changed(translation_x=self.translation_x)
+
+	def setTranslationY(self, translation):
+		self.translation_y = _float_value(translation, "translationY")
+		self._changed(translation_y=self.translation_y)
+
+	def setBackground(self, drawable):
+		self.background_drawable = drawable
+		self.background_set = drawable is not None
+		self._changed(background=self._drawable_descriptor(drawable),
+			background_set=self.background_set)
+
+	def animate(self):
+		return _ViewPropertyAnimator(self)
+
+	def setNestedScrollingEnabled(self, _enabled):
+		return None
+
+	@staticmethod
+	def _drawable_descriptor(drawable):
+		if drawable is None:
+			return None
+		result = {"type": drawable.__class__.__name__}
+		for key in ("shape", "color", "stroke", "corner_radius", "corner_radii"):
+			value = getattr(drawable, key, None)
+			if value is not None:
+				result[key] = list(value) if isinstance(value, tuple) else value
+		return result
 
 	def onMeasure(self, width_measure_spec, height_measure_spec):
 		self.setMeasuredDimension(
@@ -198,7 +247,10 @@ class View:
 			"gravity": params.gravity}
 
 	def _serialize_fields(self):
-		return {}
+		return {"alpha": self.alpha, "scale_x": self.scale_x,
+			"scale_y": self.scale_y, "translation_x": self.translation_x,
+			"translation_y": self.translation_y,
+			"background": self._drawable_descriptor(self.background_drawable)}
 
 	def serialize(self, builder=None, depth=0):
 		if depth > 32:
@@ -260,6 +312,7 @@ class ViewGroup(View):
 		except ValueError:
 			return -1
 
+
 	def removeView(self, child):
 		self.children.remove(child)
 		self._changed(children=self._serialize_children())
@@ -292,6 +345,62 @@ class ViewGroup(View):
 		return result
 
 
+class _ViewPropertyAnimator:
+	def __init__(self, view):
+		self._view = view
+		self._properties = {}
+		self._duration = 0
+		self._interpolator = None
+
+	def alpha(self, value):
+		self._properties["alpha"] = value
+		return self
+
+	def scaleX(self, value):
+		self._properties["scale_x"] = value
+		return self
+
+	def scaleY(self, value):
+		self._properties["scale_y"] = value
+		return self
+
+	def translationX(self, value):
+		self._properties["translation_x"] = value
+		return self
+
+	def translationY(self, value):
+		self._properties["translation_y"] = value
+		return self
+
+	def setDuration(self, duration):
+		if isinstance(duration, bool) or not isinstance(duration, int) or duration < 0:
+			raise ValueError("animation duration must be a non-negative integer")
+		self._duration = duration
+		return self
+
+	def setInterpolator(self, interpolator):
+		self._interpolator = interpolator
+		return self
+
+	def start(self):
+		for name, value in self._properties.items():
+			getattr(self._view, "set" + {
+				"alpha": "Alpha", "scale_x": "ScaleX", "scale_y": "ScaleY",
+				"translation_x": "TranslationX", "translation_y": "TranslationY",
+			}[name])(value)
+		return self
+
+	def cancel(self):
+		self._properties.clear()
+		return self
+
+
+def _float_value(value, name):
+	if isinstance(value, bool) or not isinstance(value, (int, float)):
+		raise TypeError(f"{name} must be numeric")
+	return float(value)
+
+
 class LinearLayout(ViewGroup):
 	_view_type = "linear_layout"
 	HORIZONTAL = 0
@@ -317,7 +426,7 @@ class LinearLayout(ViewGroup):
 		return self.orientation
 
 	def _serialize_fields(self):
-		return {"orientation": self.orientation}
+		return {**super()._serialize_fields(), "orientation": self.orientation}
 
 
 class FrameLayout(ViewGroup):
@@ -361,9 +470,58 @@ class BackupImageView(View):
 		self.image_token = tuple(token)
 		self._changed(image_token=list(token))
 
+	def setImage(self, location, *args):
+		document = getattr(location, "document", None)
+		self.setImageToken("document", getattr(document, "id", None))
+
 	def _serialize_fields(self):
-		return {"round_radius": self.round_radius,
+		return {**super()._serialize_fields(), "round_radius": self.round_radius,
 			"image_token": list(self.image_token) if self.image_token else None}
+
+
+class ImageView(View):
+	"""Serializable Android image view used by plugin dialogs."""
+	_view_type = "image_view"
+
+	class ScaleType:
+		MATRIX = 0
+		FIT_XY = 1
+		FIT_START = 2
+		FIT_CENTER = 3
+		FIT_END = 4
+		CENTER = 5
+		CENTER_CROP = 6
+		CENTER_INSIDE = 7
+
+	def __init__(self, context=None):
+		super().__init__(context)
+		self.drawable = None
+		self.scale_type = self.ScaleType.FIT_CENTER
+		self.color_filter = None
+
+	def setImageDrawable(self, drawable):
+		self.drawable = drawable
+		self._changed(image_drawable=drawable.__class__.__name__ if drawable else None)
+
+	def setImageResource(self, resource):
+		self.drawable = ("resource", int(resource))
+		self._changed(image_drawable={"resource": int(resource)})
+
+	def setScaleType(self, scale_type):
+		if scale_type not in vars(self.ScaleType).values():
+			raise ValueError("Unknown ImageView scale type")
+		self.scale_type = int(scale_type)
+		self._changed(scale_type=self.scale_type)
+
+	def setColorFilter(self, color, mode=None):
+		self.color_filter = (_color(color), mode)
+		self._changed(color_filter=self.color_filter[0])
+
+	def _serialize_fields(self):
+		return {**super()._serialize_fields(), "scale_type": self.scale_type,
+			"image_drawable": (self.drawable.__class__.__name__
+				if self.drawable is not None and not isinstance(self.drawable, tuple)
+				else self.drawable)}
 
 
 class TextView(View):
@@ -379,9 +537,11 @@ class TextView(View):
 		self.text_size = 14.0
 		self.gravity = 0
 		self.movement_method = None
+		self.ellipsize = None
 		self.line_spacing_extra = 0.0
 		self.line_spacing_multiplier = 1.0
 		self.clickable = False
+		self.typeface = None
 
 	def setText(self, text):
 		self.text = str(text)
@@ -423,9 +583,17 @@ class TextView(View):
 		self.gravity = int(gravity)
 		self._changed(gravity=self.gravity)
 
+	def setTypeface(self, typeface, style=None):
+		self.typeface = (typeface, style) if style is not None else typeface
+		self._changed(typeface=self.typeface)
+
 	def setMovementMethod(self, method):
 		self.movement_method = method
 		self._changed(links_enabled=method is not None)
+
+	def setEllipsize(self, where):
+		self.ellipsize = where
+		self._changed(ellipsize=where)
 
 	def setLineSpacing(self, add, multiplier):
 		if (isinstance(add, bool) or not isinstance(add, (int, float))
@@ -441,13 +609,14 @@ class TextView(View):
 		self.setClickable(bool(selectable))
 
 	def _serialize_fields(self):
-		return {"text": self.text, "hint": self.hint,
+		return {**super()._serialize_fields(), "text": self.text, "hint": self.hint,
 			"text_color": self.text_color, "hint_color": self.hint_color,
 			"link_text_color": self.link_text_color,
 			"links_enabled": self.movement_method is not None,
 			"line_spacing_extra": self.line_spacing_extra,
 			"line_spacing_multiplier": self.line_spacing_multiplier,
 			"text_size": self.text_size, "gravity": self.gravity,
+			"typeface": self.typeface,
 			"clickable": self.clickable}
 
 

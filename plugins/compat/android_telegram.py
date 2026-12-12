@@ -24,7 +24,7 @@ from client_utils import (get_account_context, get_hook_account,
 	get_peer_context, get_selected_account)
 from android_views import (BackupImageView, Button, CheckBox, ColorStateList,
 	CompoundButton, EditText, FrameLayout, Gravity, LinearLayout, ScrollView,
-	TextView, Toast, View, ViewGroup)
+	ImageView, TextView, Toast, View, ViewGroup)
 
 _java_class_names = {}
 
@@ -3209,6 +3209,253 @@ class NsdManager:
 		pass
 
 
+class _AndroidColor:
+	BLACK = 0xFF000000
+	DKGRAY = 0xFF444444
+	GRAY = 0xFF888888
+	LTGRAY = 0xFFCCCCCC
+	WHITE = 0xFFFFFFFF
+	RED = 0xFFFF0000
+	GREEN = 0xFF00FF00
+	BLUE = 0xFF0000FF
+	YELLOW = 0xFFFFFF00
+	CYAN = 0xFF00FFFF
+	MAGENTA = 0xFFFF00FF
+	TRANSPARENT = 0x00000000
+
+	@staticmethod
+	def parseColor(value):
+		if not isinstance(value, str):
+			raise TypeError("color must be a string")
+		text = value.strip()
+		if text.startswith("#"):
+			digits = text[1:]
+			if len(digits) == 3:
+				digits = "FF" + "".join(char * 2 for char in digits)
+			elif len(digits) == 4:
+				digits = "".join(char * 2 for char in digits)
+			elif len(digits) == 6:
+				digits = "FF" + digits
+			elif len(digits) != 8:
+				raise ValueError("Unknown color")
+			try:
+				return int(digits, 16)
+			except ValueError as error:
+				raise ValueError("Unknown color") from error
+		colors = {"black": _AndroidColor.BLACK, "darkgray": _AndroidColor.DKGRAY,
+			"gray": _AndroidColor.GRAY, "lightgray": _AndroidColor.LTGRAY,
+			"white": _AndroidColor.WHITE, "red": _AndroidColor.RED,
+			"green": _AndroidColor.GREEN, "blue": _AndroidColor.BLUE,
+			"yellow": _AndroidColor.YELLOW, "cyan": _AndroidColor.CYAN,
+			"magenta": _AndroidColor.MAGENTA, "transparent": _AndroidColor.TRANSPARENT}
+		try:
+			return colors[text.lower()]
+		except KeyError as error:
+			raise ValueError("Unknown color") from error
+
+
+class _AndroidPorterDuff:
+	class Mode:
+		CLEAR = 0
+		SRC = 1
+		DST = 2
+		SRC_OVER = 3
+		DST_OVER = 4
+		SRC_IN = 5
+		DST_IN = 6
+		SRC_OUT = 7
+		DST_OUT = 8
+		SRC_ATOP = 9
+		DST_ATOP = 10
+		XOR = 11
+		DARKEN = 12
+		LIGHTEN = 13
+		MULTIPLY = 14
+		SCREEN = 15
+		ADD = 16
+		OVERLAY = 17
+
+
+class _AndroidDrawable:
+	class GradientDrawable:
+		RECTANGLE = 0
+		OVAL = 1
+		LINE = 2
+		RING = 3
+
+		def __init__(self):
+			self.shape = self.RECTANGLE
+			self.color = None
+			self.stroke = None
+			self.corner_radii = None
+			self.corner_radius = 0
+
+		def setShape(self, shape):
+			self.shape = int(shape)
+
+		def setColor(self, color):
+			self.color = int(color) & 0xFFFFFFFF
+
+		def setStroke(self, width, color):
+			self.stroke = (int(width), int(color) & 0xFFFFFFFF)
+
+		def setCornerRadius(self, radius):
+			self.corner_radius = float(radius)
+
+		def setCornerRadii(self, radii):
+			if len(radii) != 8:
+				raise ValueError("corner radii must contain eight values")
+			self.corner_radii = tuple(float(value) for value in radii)
+
+	class RippleDrawable:
+		def __init__(self, color, content, mask=None):
+			self.color = color
+			self.content = content
+			self.mask = mask
+
+
+class _AndroidSpannableString(str):
+	SPAN_EXCLUSIVE_EXCLUSIVE = 0x21
+
+	def __new__(cls, value=""):
+		instance = super().__new__(cls, str(value))
+		instance.spans = []
+		return instance
+
+	def setSpan(self, span, start, end, flags):
+		if not 0 <= start <= end <= len(self):
+			raise IndexError("span range is outside text")
+		self.spans.append((span, int(start), int(end), int(flags)))
+
+	def removeSpan(self, span):
+		self.spans = [entry for entry in self.spans if entry[0] is not span]
+
+	def getSpans(self, start, end, span_type):
+		return [span for span, span_start, span_end, _flags in self.spans
+			if span_start < end and span_end > start and isinstance(span, span_type)]
+
+
+class _AndroidTextUtils:
+	class TruncateAt:
+		START = "start"
+		MIDDLE = "middle"
+		END = "end"
+		MARQUEE = "marquee"
+
+	@staticmethod
+	def isEmpty(value):
+		return value is None or len(value) == 0
+
+	@staticmethod
+	def equals(left, right):
+		return left == right
+
+
+class _AndroidTextStyle:
+	class StrikethroughSpan:
+		pass
+
+	class URLSpan:
+		def __init__(self, url):
+			self.url = str(url)
+
+		def getURL(self):
+			return self.url
+
+	class StyleSpan:
+		def __init__(self, style):
+			self.style = int(style)
+
+		def getStyle(self):
+			return self.style
+
+
+class _AndroidMotionEvent:
+	ACTION_DOWN = 0
+	ACTION_UP = 1
+	ACTION_MOVE = 2
+	ACTION_CANCEL = 3
+
+	def __init__(self, action=ACTION_DOWN):
+		self.action = int(action)
+
+	def getAction(self):
+		return self.action
+
+
+class _AndroidBuild:
+	MODEL = "AyuGram Desktop"
+	MANUFACTURER = "AyuGram"
+
+	class VERSION:
+		RELEASE = "Desktop"
+		SDK_INT = 0
+
+
+class _DesktopLocaleController:
+	class _Locale:
+		@staticmethod
+		def getLanguage():
+			import locale
+			return (locale.getlocale()[0] or "en").split("_")[0].lower()
+
+	@classmethod
+	def getInstance(cls):
+		return cls()
+
+	def getCurrentLocale(self):
+		return self._Locale()
+
+
+class _DesktopImageLocation:
+	@staticmethod
+	def getForDocument(document):
+		return SimpleNamespace(document=document)
+
+
+class _DesktopRlottieImageView(ImageView):
+	def setAnimation(self, *_args):
+		raise NotImplementedError("Animated vector assets are unavailable on Desktop")
+
+	def playAnimation(self):
+		return None
+
+
+class _DesktopBottomSheet:
+	"""BottomSheet facade rendered through the native plugin dialog surface."""
+
+	def __init__(self, context=None, *args):
+		from ui.alert import AlertDialogBuilder
+		self._dialog = AlertDialogBuilder(context)
+		self._view = None
+		self._shown = False
+
+	def setApplyBottomPadding(self, _apply):
+		return self
+
+	def setApplyTopPadding(self, _apply):
+		return self
+
+	def setCanDismissWithSwipe(self, _enabled):
+		return self
+
+	def setCustomView(self, view, height=-2):
+		self._view = view
+		self._dialog.set_view(view, height)
+		return self
+
+	def show(self):
+		self._shown = True
+		self._dialog.show()
+		return self
+
+	def dismiss(self):
+		if self._shown:
+			self._shown = False
+			self._dialog.dismiss()
+		return None
+
+
 class ApplicationLoader:
 	applicationContext = _DesktopApplicationContext()
 
@@ -5341,6 +5588,7 @@ def install_modules():
 	ui = package("org.telegram.ui")
 	actionbar = package("org.telegram.ui.ActionBar")
 	components = package("org.telegram.ui.Components")
+	gifts = package("org.telegram.ui.Gifts")
 	org.telegram = telegram
 	telegram.messenger = messenger
 	messenger.browser = browser
@@ -5349,10 +5597,14 @@ def install_modules():
 	telegram.ui = ui
 	ui.ActionBar = actionbar
 	ui.Components = components
+	ui.Gifts = gifts
 	actionbar.Theme = _DesktopTheme()
+	actionbar.BottomSheet = _DesktopBottomSheet
 	components.LayoutHelper = _DesktopLayoutHelper
 	components.UItem = _DesktopUItem
 	components.BackupImageView = BackupImageView
+	components.RLottieImageView = _DesktopRlottieImageView
+	gifts.GiftSheet = type("GiftSheet", (), {})
 	messenger.ChatObject = ChatObject
 	messenger.UserObject = UserObject
 	messenger.DialogObject = DialogObject
@@ -5366,6 +5618,8 @@ def install_modules():
 	messenger.SharedConfig = SharedConfig
 	messenger.MessagesController = MessagesController
 	messenger.AndroidUtilities = AndroidUtilities
+	messenger.LocaleController = _DesktopLocaleController
+	messenger.ImageLocation = _DesktopImageLocation
 	messenger.SendMessagesHelper = _SendMessagesHelper
 	from runtime import (
 		DesktopMessage,
@@ -5496,6 +5750,7 @@ def install_modules():
 	tgnet.TLObject = TLObject
 	tgnet.RequestDelegate = RequestDelegate
 	java = package("java")
+	java.jint = _JavaInteger
 	java_lang = package("java.lang")
 	java.lang = java_lang
 	java_lang.Boolean = _JavaBoolean
@@ -5578,6 +5833,7 @@ def install_modules():
 	android_os.Handler = _DesktopHandler
 	android_os.Looper = _DesktopLooper
 	android_graphics = package("android.graphics")
+	android_graphics_drawable = package("android.graphics.drawable")
 	android_media = package("android.media")
 	android_widget = package("android.widget")
 	android_view = package("android.view")
@@ -5585,9 +5841,13 @@ def install_modules():
 	android_content = package("android.content")
 	android_content_res = package("android.content.res")
 	android_text = package("android.text")
+	android_text_style = package("android.text.style")
 	android_text_method = package("android.text.method")
 	android_net = package("android.net")
 	android_net_nsd = package("android.net.nsd")
+	androidx = package("androidx")
+	androidx_core = package("androidx.core")
+	androidx_core_widget = package("androidx.core.widget")
 	android.graphics = android_graphics
 	android.media = android_media
 	android.widget = android_widget
@@ -5596,14 +5856,18 @@ def install_modules():
 	android.content = android_content
 	android_content.res = android_content_res
 	android.text = android_text
+	android_text.style = android_text_style
 	android.text.method = android_text_method
 	android.net = android_net
 	android_net.nsd = android_net_nsd
+	androidx.core = androidx_core
+	androidx_core.widget = androidx_core_widget
 	android_widget.Button = Button
 	android_widget.CheckBox = CheckBox
 	android_widget.CompoundButton = CompoundButton
 	android_widget.EditText = EditText
 	android_widget.FrameLayout = FrameLayout
+	android_widget.ImageView = ImageView
 	android_widget.LinearLayout = LinearLayout
 	android_widget.ScrollView = ScrollView
 	android_widget.TextView = TextView
@@ -5611,6 +5875,7 @@ def install_modules():
 	android_view.View = View
 	android_view.ViewGroup = ViewGroup
 	android_view.Gravity = Gravity
+	android_view.MotionEvent = _AndroidMotionEvent
 	android_util.TypedValue = _TypedValue
 	android_content_res.ColorStateList = ColorStateList
 	android_text.InputType = SimpleNamespace(
@@ -5630,6 +5895,18 @@ def install_modules():
 	android_graphics.Bitmap = _DesktopBitmap
 	android_graphics.Matrix = _DesktopMatrix
 	android_graphics.Typeface = _DesktopTypeface
+	android_graphics.Color = _AndroidColor
+	android_graphics.PorterDuff = _AndroidPorterDuff
+	android_graphics_drawable.GradientDrawable = _AndroidDrawable.GradientDrawable
+	android_graphics_drawable.RippleDrawable = _AndroidDrawable.RippleDrawable
+	android_graphics.drawable = android_graphics_drawable
+	android_text.SpannableString = _AndroidSpannableString
+	android_text.TextUtils = _AndroidTextUtils
+	android_text_style.StrikethroughSpan = _AndroidTextStyle.StrikethroughSpan
+	android_text_style.URLSpan = _AndroidTextStyle.URLSpan
+	android_text_style.StyleSpan = _AndroidTextStyle.StyleSpan
+	android_os.Build = _AndroidBuild
+	androidx_core_widget.NestedScrollView = ScrollView
 	android_media.ExifInterface = _DesktopExifInterface
 	android_net.Uri = _DesktopUri
 	android_net_nsd.NsdManager = NsdManager
@@ -5652,6 +5929,7 @@ def install_modules():
 	exteragram_plugins.models = exteragram_models
 	exteragram_plugins.Plugin = _DesktopPlugin
 	exteragram_plugins.PluginsController = _DesktopPluginsController
+	exteragram_plugins.PluginsConstants = SimpleNamespace(PYTHON="python")
 	exteragram_models.CustomSetting = SimpleNamespace(
 	Factory=_DesktopCustomSettingFactory)
 	exteragram_plugins_ui.PluginSettingsActivity = _DesktopPluginSettingsActivity
@@ -5659,10 +5937,14 @@ def install_modules():
 		"org.telegram.ui", "org.telegram.ui.ActionBar", "java", "java.lang",
 		"java.util", "java.io", "java.net",
 		"java.chaquopy", "java.chaquopy.dynamic_proxy",
-		"android", "android.graphics", "android.media", "android.os",
+		"android", "android.graphics", "android.graphics.drawable",
+		"android.media", "android.os",
 		"android.widget", "android.view", "android.util", "android.content",
-		"android.content.res", "android.text", "android.text.method",
+		"android.content.res", "android.text", "android.text.style",
+		"android.text.method", "androidx", "androidx.core",
+		"androidx.core.widget",
 		"android.net", "android.net.nsd", "com", "com.exteragram", "com.exteragram.messenger",
 		"com.exteragram.messenger.plugins",
 		"com.exteragram.messenger.plugins.ui",
-		"com.exteragram.messenger.plugins.models")
+		"com.exteragram.messenger.plugins.models", "org.telegram.ui.Gifts",
+		"org.telegram.ui.Components", "org.telegram.messenger.browser")
