@@ -2027,6 +2027,36 @@ class _GetPinnedDialogs(TLRequest):
 		self.folder_id = 0
 
 
+class _GetMessageReactionsList(TLRequest):
+	method = "messages.getMessageReactionsList"
+
+	def __init__(self):
+		super().__init__()
+		self.peer = None
+		self.id = 0
+		self.reaction = None
+		self.offset = ""
+		self.limit = 100
+
+
+class _ReactionEmoji:
+	kind = "emoji"
+
+	def __init__(self, emoticon=""):
+		self.emoticon = emoticon
+
+
+class _ReactionCustomEmoji:
+	kind = "custom_emoji"
+
+	def __init__(self, document_id=0):
+		self.document_id = document_id
+
+
+class _ReactionPaid:
+	kind = "paid"
+
+
 class _InputReplyToMessage:
 	def __init__(self, reply_to_msg_id=0, top_msg_id=0):
 		self.reply_to_msg_id = int(reply_to_msg_id)
@@ -5171,6 +5201,10 @@ def install_modules():
 		TL_messages_getDialogs=_GetDialogs,
 		TL_messages_getPeerDialogs=_GetPeerDialogs,
 		TL_messages_getPinnedDialogs=_GetPinnedDialogs,
+		TL_messages_getMessageReactionsList=_GetMessageReactionsList,
+		TL_reactionEmoji=_ReactionEmoji,
+		TL_reactionCustomEmoji=_ReactionCustomEmoji,
+		TL_reactionPaid=_ReactionPaid,
 		TL_messages_sendMessage=_SendMessage,
 		TL_messages_sendMedia=_SendMedia,
 		TL_messages_sendMultiMedia=_SendMultiMedia,

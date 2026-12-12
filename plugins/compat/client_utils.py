@@ -698,6 +698,43 @@ def send_request(request, callback, *, account=None):
 				or not 0 <= folder_id <= 2147483647):
 			raise ValueError("messages.getPinnedDialogs folder_id must be a non-negative integer")
 		params = {"folder_id": folder_id}
+	elif request.method == "messages.getMessageReactionsList":
+		peer = _rpc_input_peer(getattr(request, "peer", None),
+			"messages.getMessageReactionsList")
+		message_id = getattr(request, "id", None)
+		if (isinstance(message_id, bool) or not isinstance(message_id, int)
+				or not 0 < message_id <= 2147483647):
+			raise ValueError("messages.getMessageReactionsList id must be positive")
+		offset = getattr(request, "offset", "")
+		if offset is None:
+			offset = ""
+		if not isinstance(offset, str):
+			raise ValueError("messages.getMessageReactionsList offset must be a string")
+		limit = getattr(request, "limit", 100)
+		if (isinstance(limit, bool) or not isinstance(limit, int)
+				or not 1 <= limit <= 100):
+			raise ValueError("messages.getMessageReactionsList limit must be between 1 and 100")
+		reaction_value = getattr(request, "reaction", None)
+		reaction = None
+		if reaction_value is not None:
+			kind = getattr(reaction_value, "kind", None)
+			if kind == "emoji":
+				emoticon = getattr(reaction_value, "emoticon", None)
+				if not isinstance(emoticon, str) or not emoticon:
+					raise ValueError("messages.getMessageReactionsList reaction emoji is invalid")
+				reaction = {"kind": kind, "emoticon": emoticon}
+			elif kind == "custom_emoji":
+				document_id = getattr(reaction_value, "document_id", None)
+				if (isinstance(document_id, bool) or not isinstance(document_id, int)
+						or not 0 < document_id <= 9223372036854775807):
+					raise ValueError("messages.getMessageReactionsList custom emoji id is invalid")
+				reaction = {"kind": kind, "document_id": str(document_id)}
+			elif kind == "paid":
+				reaction = {"kind": kind}
+			else:
+				raise ValueError("messages.getMessageReactionsList reaction is unsupported")
+		params = {"peer": peer, "id": message_id, "reaction": reaction,
+			"offset": offset, "limit": limit}
 	elif request.method == "messages.sendMessage":
 		peer = request.peer
 		peer_kind = getattr(peer, "kind", None)

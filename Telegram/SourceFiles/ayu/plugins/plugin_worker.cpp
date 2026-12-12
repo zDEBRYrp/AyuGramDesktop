@@ -1326,6 +1326,89 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();
+	} else if (method == QStringLiteral("messages.getMessageReactionsList")) {
+		const auto peer = params.value(QStringLiteral("peer")).toObject();
+		const auto peerId = SafeJsonInteger(peer.value(QStringLiteral("id")));
+		const auto kind = peer.value(QStringLiteral("kind")).toString();
+		bool peerHashValid = false;
+		const auto peerHash = peer.value(QStringLiteral("access_hash"))
+			.toString().toLongLong(&peerHashValid);
+		const auto messageId = SafeJsonInteger(params.value(QStringLiteral("id")));
+		const auto limit = SafeJsonInteger(params.value(QStringLiteral("limit")));
+		const auto offsetValue = params.value(QStringLiteral("offset"));
+		const auto offset = offsetValue.toString();
+		const auto reactionValue = params.value(QStringLiteral("reaction"));
+		if (!peerId || *peerId <= 0 || !peerHashValid || !messageId
+			|| *messageId <= 0 || *messageId > INT_MAX || !limit
+			|| *limit < 1 || *limit > 100 || !offsetValue.isString()
+			|| (!reactionValue.isNull() && !reactionValue.isObject())
+			|| (kind != QStringLiteral("user")
+				&& kind != QStringLiteral("chat")
+				&& kind != QStringLiteral("channel"))) {
+			complete({}, QStringLiteral("MESSAGE_REACTIONS_LIST_PARAMS_INVALID"));
+			return;
+		}
+		const auto inputPeer = (kind == QStringLiteral("user"))
+			? MTPInputPeer(MTP_inputPeerUser(MTP_long(*peerId), MTP_long(peerHash)))
+			: (kind == QStringLiteral("chat"))
+			? MTPInputPeer(MTP_inputPeerChat(MTP_long(*peerId)))
+			: MTPInputPeer(MTP_inputPeerChannel(MTP_long(*peerId), MTP_long(peerHash)));
+		using Flag = MTPmessages_getMessageReactionsList::Flag;
+		auto reaction = MTPReaction(MTP_reactionEmpty());
+		auto hasReaction = false;
+		if (reactionValue.isObject()) {
+			const auto object = reactionValue.toObject();
+			const auto reactionKind = object.value(QStringLiteral("kind")).toString();
+			if (reactionKind == QStringLiteral("emoji")) {
+				const auto emoticonValue = object.value(QStringLiteral("emoticon"));
+				const auto emoticon = emoticonValue.toString();
+				if (!emoticonValue.isString() || emoticon.isEmpty()) {
+					complete({}, QStringLiteral("MESSAGE_REACTION_INVALID"));
+					return;
+				}
+				hasReaction = true;
+				reaction = MTP_reactionEmoji(MTP_string(emoticon));
+			} else if (reactionKind == QStringLiteral("custom_emoji")) {
+				bool documentIdValid = false;
+				const auto documentId = object.value(QStringLiteral("document_id"))
+					.toString().toLongLong(&documentIdValid);
+				if (!documentIdValid || documentId <= 0) {
+					complete({}, QStringLiteral("MESSAGE_REACTION_INVALID"));
+					return;
+				}
+				hasReaction = true;
+				reaction = MTP_reactionCustomEmoji(MTP_long(documentId));
+			} else if (reactionKind == QStringLiteral("paid")) {
+				hasReaction = true;
+				reaction = MTP_reactionPaid();
+			} else {
+				complete({}, QStringLiteral("MESSAGE_REACTION_INVALID"));
+				return;
+			}
+		}
+		const auto flags = Flag(0)
+			| (hasReaction ? Flag::f_reaction : Flag(0))
+			| (!offset.isEmpty() ? Flag::f_offset : Flag(0));
+		session->api().request(MTPmessages_GetMessageReactionsList(
+			MTP_flags(flags),
+			inputPeer,
+			MTP_int(int(*messageId)),
+			reaction,
+			MTP_string(offset),
+			MTP_int(int(*limit))
+		)).done([complete](const MTPmessages_MessageReactionsList &result) {
+			mtpBuffer serialized;
+			result.write(serialized);
+			if (serialized.isEmpty()) {
+				complete({}, QStringLiteral("EMPTY_RESPONSE"));
+				return;
+			}
+			const auto *from = serialized.constData();
+			complete(QJsonObject{{QStringLiteral("__tl_dump__"),
+				MTP::details::DumpToText(from, from + serialized.size())}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
 	} else if (method == QStringLiteral("messages.getPollResults")) {
 		const auto peer = params.value(QStringLiteral("peer")).toObject();
 		const auto peerId = SafeJsonInteger(peer.value(QStringLiteral("id")));

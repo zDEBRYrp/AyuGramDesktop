@@ -1889,6 +1889,46 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime._plugins["get_message_edit_data"][0]
             .get_setting("result"), ("messageEditData", None))
 
+    def test_get_message_reactions_list_uses_filters_and_callback(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("get_message_reactions_list", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_messages_getMessageReactionsList()
+        request.peer = TLRPC.TL_inputPeerChannel(321, 987654)
+        request.id = 72
+        request.reaction = TLRPC.TL_reactionEmoji("🔥")
+        request.offset = "next-page"
+        request.limit = 25
+        send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", (getattr(response, "__tl_type__", None),
+            getattr(error, "text", None)))
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "check", {})
+        self.assertEqual(effects[0]["method"],
+            "messages.getMessageReactionsList")
+        self.assertEqual(effects[0]["params"], {
+            "peer": {"kind": "channel", "id": 321,
+                "access_hash": "987654"}, "id": 72,
+            "reaction": {"kind": "emoji", "emoticon": "🔥"},
+            "offset": "next-page", "limit": 25})
+        with collect_effects():
+            dispatch(self.runtime, {"op": "request_result",
+                "request_id": effects[0]["request_id"],
+                "response": {"__tl_dump__":
+                    "{ messages_messageReactionsList count:3 }"}})
+        self.assertEqual(self.runtime._plugins["get_message_reactions_list"][0]
+            .get_setting("result"), ("messages_messageReactionsList", None))
+
     def test_get_chats_decodes_tl_response_for_request_callback(self):
         from desktop_effects import collect_effects
         from worker import dispatch
