@@ -1892,6 +1892,27 @@ class _GetHistory(TLRequest):
 		self.hash = 0
 
 
+class _InputDocumentFileLocation:
+	"""Document location used by Telegram's upload.getFile API."""
+	kind = "document"
+
+	def __init__(self):
+		self.id = 0
+		self.access_hash = 0
+		self.file_reference = b""
+		self.thumb_size = ""
+
+
+class _GetFile(TLRequest):
+	method = "upload.getFile"
+
+	def __init__(self):
+		super().__init__()
+		self.location = None
+		self.offset = 0
+		self.limit = 128 * 1024
+
+
 class _SearchMessages(TLRequest):
 	method = "messages.search"
 
@@ -5050,6 +5071,8 @@ def install_modules():
 		TL_contacts_getContactIDs=_GetContactIDs,
 		TL_contacts_getStatuses=_GetContactStatuses,
 		TL_messages_getHistory=_GetHistory,
+		TL_inputDocumentFileLocation=_InputDocumentFileLocation,
+		TL_upload_getFile=_GetFile,
 		TL_messages_search=_SearchMessages,
 		TL_messages_getReplies=_GetReplies,
 		TL_messages_getDialogs=_GetDialogs,

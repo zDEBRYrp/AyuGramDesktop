@@ -1462,6 +1462,48 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();
+	} else if (method == QStringLiteral("upload.getFile")) {
+		const auto location = params.value(QStringLiteral("location")).toObject();
+		const auto id = SafeJsonInteger(location.value(QStringLiteral("id")));
+		bool hashValid = false;
+		const auto accessHash = location.value(QStringLiteral("access_hash"))
+			.toString().toLongLong(&hashValid);
+		const auto encodedReference = location.value(QStringLiteral("file_reference"));
+		const auto thumbSize = location.value(QStringLiteral("thumb_size"));
+		const auto offset = SafeJsonInteger(params.value(QStringLiteral("offset")));
+		const auto limit = SafeJsonInteger(params.value(QStringLiteral("limit")));
+		if (location.value(QStringLiteral("kind")).toString() != QStringLiteral("document")
+			|| !id || *id <= 0 || !hashValid || !encodedReference.isString()
+			|| !thumbSize.isString() || !offset || *offset < 0 || *offset > INT_MAX
+			|| !limit || *limit < 4096 || *limit > 1024 * 1024
+			|| *offset % 1024 || *limit % 1024) {
+			complete({}, QStringLiteral("FILE_PARAMS_INVALID"));
+			return;
+		}
+		const auto encoded = encodedReference.toString().toLatin1();
+		const auto fileReference = QByteArray::fromBase64(encoded);
+		if (fileReference.toBase64() != encoded) {
+			complete({}, QStringLiteral("FILE_REFERENCE_INVALID"));
+			return;
+		}
+		session->api().request(MTPupload_GetFile(
+			MTP_flags(MTPupload_GetFile::Flag()),
+			MTP_inputDocumentFileLocation(MTP_long(*id), MTP_long(accessHash),
+				MTP_bytes(fileReference), MTP_string(thumbSize.toString())),
+			MTP_long(*offset),
+			MTP_int(int(*limit))
+		)).done([complete](const MTPupload_File &result) {
+			result.match([&](const MTPDupload_file &data) {
+				complete(QJsonObject{{QStringLiteral("kind"), QStringLiteral("file")},
+					{QStringLiteral("bytes"), QJsonObject{
+						{QStringLiteral("__bytes__"), QString::fromLatin1(
+							data.vbytes().v.toBase64())}}}});
+			}, [&](const MTPDupload_fileCdnRedirect &) {
+				complete({}, QStringLiteral("FILE_CDN_REDIRECT_UNSUPPORTED"));
+			});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
 	} else if (method == QStringLiteral("messages.search")) {
 		const auto peer = params.value(QStringLiteral("peer")).toObject();
 		const auto peerId = SafeJsonInteger(peer.value(QStringLiteral("id")));

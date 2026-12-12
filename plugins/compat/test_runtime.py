@@ -1836,6 +1836,69 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime._plugins["get_history"][0]
             .get_setting("result"), ("messages", 89, "history result", None))
 
+    def test_upload_get_file_round_trip_returns_bytes(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("upload_get_file", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_upload_getFile()
+        request.location = TLRPC.TL_inputDocumentFileLocation()
+        request.location.id = 77
+        request.location.access_hash = -123456
+        request.location.file_reference = b"ref"
+        request.location.thumb_size = ""
+        request.offset = 4096
+        request.limit = 128 * 1024
+        send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", (response.kind, response.bytes,
+            getattr(error, "text", None)))
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "check")
+        self.assertEqual(effects[0]["method"], "upload.getFile")
+        self.assertEqual(effects[0]["params"], {
+            "location": {"kind": "document", "id": 77,
+                "access_hash": "-123456", "file_reference": "cmVm",
+                "thumb_size": ""}, "offset": 4096, "limit": 128 * 1024})
+        dispatch(self.runtime, {"op": "request_result",
+            "request_id": effects[0]["request_id"],
+            "response": {"kind": "file", "bytes": {"__bytes__": "AQID/w=="}}})
+        self.assertEqual(self.runtime._plugins["upload_get_file"][0]
+            .get_setting("result"), ("file", b"\x01\x02\x03\xff", None))
+
+    def test_upload_get_file_rejects_bad_limits(self):
+        path = self.plugin("upload_get_file_invalid", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_upload_getFile()
+        request.location = TLRPC.TL_inputDocumentFileLocation()
+        request.location.id = 77
+        request.location.access_hash = 42
+        request.offset = 1
+        try:
+            send_request(request, lambda response, error: None)
+        except ValueError as error:
+            self.set_setting("error", str(error))
+        return HookResult()
+''')
+        self.runtime.load(path)
+        self.runtime.send_message(5, "check")
+        self.assertEqual(self.runtime._plugins["upload_get_file_invalid"][0]
+            .get_setting("error"),
+            "upload.getFile offset and limit must be aligned to 1024 bytes")
+
     def test_delete_message_requests_build_and_deliver_results(self):
         from desktop_effects import collect_effects
         from worker import dispatch

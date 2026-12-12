@@ -9,6 +9,7 @@ from functools import partial
 from itertools import count
 import math
 import sys
+from base64 import b64decode, b64encode
 from threading import Lock, Timer
 from time import monotonic, time as wall_time
 from types import SimpleNamespace
@@ -498,6 +499,40 @@ def send_request(request, callback, *, account=None):
 			params[field] = value
 		if not 1 <= params["limit"] <= 100:
 			raise ValueError("messages.getHistory limit must be between 1 and 100")
+	elif request.method == "upload.getFile":
+		location = getattr(request, "location", None)
+		location_kind = getattr(location, "kind", None)
+		if location is None or location_kind != "document":
+			raise ValueError("upload.getFile requires an InputDocumentFileLocation")
+		file_id = getattr(location, "id", None)
+		access_hash = getattr(location, "access_hash", None)
+		file_reference = getattr(location, "file_reference", None)
+		thumb_size = getattr(location, "thumb_size", "")
+		if (isinstance(file_id, bool) or not isinstance(file_id, int) or file_id <= 0
+				or isinstance(access_hash, bool) or not isinstance(access_hash, int)
+				or not -9223372036854775808 <= access_hash <= 9223372036854775807):
+			raise ValueError("upload.getFile document id and access_hash are invalid")
+		if isinstance(file_reference, (bytes, bytearray, memoryview)):
+			file_reference = bytes(file_reference)
+		elif isinstance(file_reference, (list, tuple)) and all(
+				isinstance(value, int) and not isinstance(value, bool)
+				and 0 <= value <= 255 for value in file_reference):
+			file_reference = bytes(file_reference)
+		else:
+			raise ValueError("upload.getFile file_reference must be bytes")
+		if not isinstance(thumb_size, str):
+			raise ValueError("upload.getFile thumb_size must be a string")
+		offset = getattr(request, "offset", None)
+		limit = getattr(request, "limit", None)
+		if (isinstance(offset, bool) or not isinstance(offset, int)
+				or offset < 0 or offset % 1024
+				or isinstance(limit, bool) or not isinstance(limit, int)
+				or not 4096 <= limit <= 1024 * 1024 or limit % 1024):
+			raise ValueError("upload.getFile offset and limit must be aligned to 1024 bytes")
+		params = {"location": {"kind": "document", "id": file_id,
+			"access_hash": str(access_hash),
+			"file_reference": b64encode(file_reference).decode("ascii"),
+			"thumb_size": thumb_size}, "offset": offset, "limit": limit}
 	elif request.method == "messages.search":
 		peer = request.peer
 		peer_kind = getattr(peer, "kind", None)
@@ -855,6 +890,11 @@ class _Vector:
 
 def _response_object(value):
 	if isinstance(value, dict):
+		if set(value) == {"__bytes__"} and isinstance(value["__bytes__"], str):
+			try:
+				return b64decode(value["__bytes__"], validate=True)
+			except (ValueError, TypeError):
+				return b""
 		result = {key: _response_object(item) for key, item in value.items()
 			if key != "participants_count"}
 		if "participants_count" in value:
