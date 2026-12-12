@@ -99,6 +99,116 @@ class Probe(BasePlugin):
         finally:
             runtime.close()
 
+    def test_exteragram_elyx_engine_installs_and_updates_archive(self):
+        from android_telegram import _DesktopFile, _DesktopPluginsController
+        from registry import PluginRegistry
+        from runtime import PluginRuntime
+
+        plugins_dir = self.root / "managed-plugins"
+        plugins_dir.mkdir()
+        registry = PluginRegistry(self.root / "registry.json")
+        runtime = PluginRuntime()
+        from com.exteragram.messenger.plugins import PluginsController
+        from elyxcore import ElyxEngine, ElyxPlugin
+        controller = PluginsController.getInstance()
+        original_plugins_dir = controller.pluginsDir
+        controller._registry = registry
+        controller.pluginsDir = _DesktopFile(str(plugins_dir))
+        try:
+            self.write_archive({
+                "metainfo.yaml": json.dumps({
+                    "__id__": "elyx_probe", "__name__": "Elyx Probe",
+                    "__version__": "1",
+                }),
+            })
+            completed = []
+            errors = []
+            plugin = ElyxPlugin(plzip=zipfile.ZipFile(self.archive, "r"),
+                raise_errors=False)
+            ElyxEngine.instance.load_from_archive(
+                plugin, True, lambda: completed.append(True), errors.append)
+            plugin.plzip.close()
+            self.assertEqual(completed, [True], errors)
+            self.assertEqual(errors, [])
+            self.assertTrue(runtime.is_loaded("elyx_probe"))
+            self.assertEqual(runtime.send_message(0, "hello")["message"],
+                "hello from elyx")
+
+            self.write_archive({
+                "metainfo.yaml": json.dumps({
+                    "__id__": "elyx_probe", "__name__": "Elyx Probe",
+                    "__version__": "2",
+                }),
+                "src/helper.py": "SUFFIX = ' version two'\n",
+            })
+            plugin = ElyxPlugin(plzip=zipfile.ZipFile(self.archive, "r"),
+                raise_errors=False)
+            ElyxEngine.instance.load_from_archive(
+                plugin, True, lambda: completed.append(True), errors.append)
+            plugin.plzip.close()
+            self.assertEqual(errors, [])
+            self.assertEqual(runtime.send_message(0, "hello")["message"],
+                "hello version two")
+            self.assertEqual(registry.entries["elyx_probe"]["metadata"]["version"],
+                "2")
+        finally:
+            runtime.close()
+            controller.pluginsDir = original_plugins_dir
+
+    def test_exteragram_elyx_engine_restores_archive_on_load_failure(self):
+        from android_telegram import _DesktopFile, _DesktopPluginsController
+        from registry import PluginRegistry
+        from runtime import PluginRuntime
+
+        plugins_dir = self.root / "managed-plugins"
+        plugins_dir.mkdir()
+        registry = PluginRegistry(self.root / "registry.json")
+        runtime = PluginRuntime()
+        from com.exteragram.messenger.plugins import PluginsController
+        from elyxcore import ElyxEngine, ElyxPlugin
+        controller = PluginsController.getInstance()
+        original_plugins_dir = controller.pluginsDir
+        controller._registry = registry
+        controller.pluginsDir = _DesktopFile(str(plugins_dir))
+        try:
+            self.write_archive({
+                "metainfo.yaml": json.dumps({
+                    "__id__": "elyx_probe", "__name__": "Elyx Probe",
+                }),
+            })
+            plugin = ElyxPlugin(plzip=zipfile.ZipFile(self.archive, "r"),
+                raise_errors=False)
+            ElyxEngine.instance.load_from_archive(plugin, True)
+            plugin.plzip.close()
+            installed = Path(registry.entries["elyx_probe"]["path"])
+            old_archive = installed.read_bytes()
+            old_sha = registry.entries["elyx_probe"]["sha256"]
+
+            self.write_archive({
+                "metainfo.yaml": json.dumps({
+                    "__id__": "elyx_probe", "__name__": "Elyx Probe",
+                }),
+                "src/main.py": (
+                    'from base_plugin import BasePlugin\n'
+                    '__id__ = "elyx_probe"\n__name__ = "Elyx Probe"\n'
+                    'class Probe(BasePlugin):\n'
+                    '    def on_plugin_load(self): raise RuntimeError("rejected archive")\n'
+                ),
+            })
+            failures = []
+            plugin = ElyxPlugin(plzip=zipfile.ZipFile(self.archive, "r"),
+                raise_errors=False)
+            ElyxEngine.instance.load_from_archive(plugin, True, None, failures.append)
+            plugin.plzip.close()
+            self.assertTrue(failures)
+            self.assertIn("rejected archive", failures[0])
+            self.assertEqual(installed.read_bytes(), old_archive)
+            self.assertEqual(registry.entries["elyx_probe"]["sha256"], old_sha)
+            self.assertTrue(runtime.is_loaded("elyx_probe"))
+        finally:
+            runtime.close()
+            controller.pluginsDir = original_plugins_dir
+
     def test_compiled_pyc_archive_runs_with_metadata_from_metainfo(self):
         source = self.root / "compiled_source.py"
         source.write_text('''

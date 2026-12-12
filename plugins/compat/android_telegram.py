@@ -3851,6 +3851,96 @@ class _DesktopPythonPluginsEngine:
 		return result
 
 
+class _DesktopElyxPlugin:
+	def __init__(self, plzip=None, raise_errors=True, **_kwargs):
+		self.plzip = plzip
+		self.raise_errors = bool(raise_errors)
+		self.file_path = getattr(plzip, "filename", None)
+		if not isinstance(self.file_path, str) or not self.file_path:
+			raise ValueError("ElyxPlugin requires a ZIP archive file")
+		from metadata import inspect_source
+		self.inspection = inspect_source(Path(self.file_path))
+
+
+class _DesktopElyxEngine:
+	def __init__(self, controller):
+		self._controller = controller
+
+	def validatePluginFromFile(self, file_path):
+		try:
+			from metadata import inspect_source
+			inspection = inspect_source(Path(str(file_path)))
+			return _DesktopPluginValidationResult(
+				_DesktopPluginMetadata(inspection.metadata))
+		except Exception as error:
+			return _DesktopPluginValidationResult(
+				error=f"{type(error).__name__}: {error}")
+
+	def loadPluginFromFile(self, file_path, plugin_metadata=None, callback=None,
+			delegate=None):
+		try:
+			if delegate is not None:
+				raise NotImplementedError("Dependency installer delegates are unavailable")
+			runtime = self._controller._runtime
+			if runtime is None:
+				raise RuntimeError("Elyx plugin engine is not active")
+			runtime.load_plugin_from_file(
+				file_path, self._controller._registry, plugin_metadata)
+			result = None
+		except Exception as error:
+			result = f"{type(error).__name__}: {error}"
+		if callback is not None:
+			callback.run(result)
+		return result
+
+	def load_from_archive(self, plugin, _enabled, on_complete=None, on_error=None):
+		try:
+			runtime = self._controller._runtime
+			if runtime is None:
+				raise RuntimeError("Elyx plugin engine is not active")
+			runtime.load_plugin_from_file(
+				plugin.file_path, self._controller._registry)
+			if callable(on_complete):
+				on_complete()
+			return None
+		except Exception as error:
+			if callable(on_error):
+				on_error(f"{type(error).__name__}: {error}")
+				return None
+			if plugin.raise_errors:
+				raise
+			return error
+
+	def showInstallDialog(self, fragment, params):
+		path = getattr(params, "file_path", None) or getattr(params, "path", None)
+		if not path:
+			raise ValueError("Elyx install dialog needs a plugin archive path")
+		return self._controller.showInstallDialog(fragment, path, True)
+
+
+class _DesktopInstallPluginBottomSheet:
+	class PluginInstallParams:
+		def __init__(self, file_path, _from_plugin=False):
+			self.file_path = str(file_path)
+			self.from_plugin = bool(_from_plugin)
+
+
+class _DesktopHeaderSetting:
+	TYPE = "header"
+
+	def __init__(self, text=None):
+		self.text = text
+		self.type = self.TYPE
+
+	def __str__(self):
+		return "" if self.text is None else str(self.text)
+
+
+class _DesktopStarParticlesView(View):
+	def __init__(self, *_args, **_kwargs):
+		raise NotImplementedError("Premium particle rendering is unavailable on Desktop")
+
+
 class _DesktopPluginsController:
 	_instance = None
 	pluginsQueue = _DesktopPluginQueue()
@@ -3862,6 +3952,7 @@ class _DesktopPluginsController:
 		self._runtime = None
 		self._registry = None
 		self.engines = {"python": _DesktopPythonPluginsEngine(self)}
+		self.elyx_engine = _DesktopElyxEngine(self)
 
 	@classmethod
 	def getInstance(cls):
@@ -3881,6 +3972,8 @@ class _DesktopPluginsController:
 
 	def showInstallDialog(self, _fragment, file_path, _from_plugin=False):
 		engine = self.getPluginEngine(file_path)
+		if engine is None and str(file_path).lower().endswith((".elyx", ".eaf")):
+			engine = self.elyx_engine
 		if engine is None:
 			raise ValueError("No plugin engine supports this file")
 		validation = engine.validatePluginFromFile(file_path)
@@ -5698,6 +5791,7 @@ def install_modules():
 	ui = package("org.telegram.ui")
 	actionbar = package("org.telegram.ui.ActionBar")
 	components = package("org.telegram.ui.Components")
+	premium = package("org.telegram.ui.Components.Premium")
 	gifts = package("org.telegram.ui.Gifts")
 	org.telegram = telegram
 	telegram.messenger = messenger
@@ -5707,6 +5801,7 @@ def install_modules():
 	telegram.ui = ui
 	ui.ActionBar = actionbar
 	ui.Components = components
+	components.Premium = premium
 	ui.Gifts = gifts
 	actionbar.Theme = _DesktopTheme()
 	actionbar.BottomSheet = _DesktopBottomSheet
@@ -5714,6 +5809,7 @@ def install_modules():
 	components.UItem = _DesktopUItem
 	components.BackupImageView = BackupImageView
 	components.RLottieImageView = _DesktopRlottieImageView
+	premium.StarParticlesView = _DesktopStarParticlesView
 	gifts.GiftSheet = type("GiftSheet", (), {})
 	messenger.ChatObject = ChatObject
 	messenger.UserObject = UserObject
@@ -6033,18 +6129,36 @@ def install_modules():
 	exteragram_messenger = package("com.exteragram.messenger")
 	exteragram_plugins = package("com.exteragram.messenger.plugins")
 	exteragram_plugins_ui = package("com.exteragram.messenger.plugins.ui")
+	exteragram_plugins_ui_components = package(
+		"com.exteragram.messenger.plugins.ui.components")
 	exteragram_models = package("com.exteragram.messenger.plugins.models")
+	elyxcore = package("elyxcore")
+	elyx_plugin_module = package("elyxcore._plugin")
+	elyx_engine_module = package("elyxcore._plugin_engine")
 	com.exteragram = exteragram
 	exteragram.messenger = exteragram_messenger
 	exteragram_messenger.plugins = exteragram_plugins
 	exteragram_plugins.ui = exteragram_plugins_ui
+	exteragram_plugins_ui.components = exteragram_plugins_ui_components
 	exteragram_plugins.models = exteragram_models
 	exteragram_plugins.Plugin = _DesktopPlugin
 	exteragram_plugins.PluginsController = _DesktopPluginsController
-	exteragram_plugins.PluginsConstants = SimpleNamespace(PYTHON="python")
+	exteragram_plugins.PluginsConstants = SimpleNamespace(
+		PYTHON="python", Settings=SimpleNamespace(TYPE_HEADER="header"))
 	exteragram_models.CustomSetting = SimpleNamespace(
 	Factory=_DesktopCustomSettingFactory)
+	exteragram_models.HeaderSetting = _DesktopHeaderSetting
 	exteragram_plugins_ui.PluginSettingsActivity = _DesktopPluginSettingsActivity
+	exteragram_plugins_ui_components.InstallPluginBottomSheet = (
+		_DesktopInstallPluginBottomSheet)
+	elyxcore._plugin = elyx_plugin_module
+	elyxcore._plugin_engine = elyx_engine_module
+	elyxcore.ElyxPlugin = _DesktopElyxPlugin
+	elyxcore.ElyxEngine = _DesktopElyxEngine
+	elyx_plugin_module.ElyxPlugin = _DesktopElyxPlugin
+	elyx_engine_module.ElyxEngine = _DesktopElyxEngine
+	_DesktopElyxEngine.instance = _DesktopElyxEngine(
+		_DesktopPluginsController.getInstance())
 	return ("org", "org.telegram", "org.telegram.messenger", "org.telegram.tgnet",
 		"org.telegram.ui", "org.telegram.ui.ActionBar", "java", "java.lang",
 		"java.util", "java.io", "java.net",
@@ -6058,5 +6172,8 @@ def install_modules():
 		"android.net", "android.net.nsd", "com", "com.exteragram", "com.exteragram.messenger",
 		"com.exteragram.messenger.plugins",
 		"com.exteragram.messenger.plugins.ui",
+		"com.exteragram.messenger.plugins.ui.components",
 		"com.exteragram.messenger.plugins.models", "org.telegram.ui.Gifts",
-		"org.telegram.ui.Components", "org.telegram.messenger.browser")
+		"org.telegram.ui.Components", "org.telegram.messenger.browser",
+		"org.telegram.ui.Components.Premium",
+		"elyxcore", "elyxcore._plugin", "elyxcore._plugin_engine")

@@ -841,16 +841,16 @@ class PluginRuntime:
             return self._load_plugin_from_file(path, registry, plugin_metadata)
 
     def _load_plugin_from_file(self, path, registry, plugin_metadata=None):
-        """Install or update a Python plugin using exteraGram's engine contract."""
+        """Install or update a plugin using exteraGram's engine contract."""
         source_path = Path(path).resolve(strict=True)
-        if source_path.suffix.lower() in {".elyx", ".eaf"}:
-            raise ValueError("Elyx archives must be handled by the Elyx engine")
-        if source_path.stat().st_size > 64 * 1024 * 1024:
-            raise ValueError("Plugin source exceeds 64 MiB")
+        archive_source = source_path.suffix.lower() in {".elyx", ".eaf"}
+        max_source_bytes = 512 * 1024 * 1024 if archive_source else 64 * 1024 * 1024
+        if source_path.stat().st_size > max_source_bytes:
+            raise ValueError("Plugin source exceeds its supported size limit")
 
         inspection_path = source_path
         temporary_inspection = None
-        if source_path.suffix.lower() not in {".plugin", ".py"}:
+        if source_path.suffix.lower() not in {".plugin", ".py", ".elyx", ".eaf"}:
             descriptor, name = tempfile.mkstemp(suffix=".plugin")
             temporary_inspection = Path(name)
             try:
@@ -898,13 +898,14 @@ class PluginRuntime:
             (loaded_plugin.export_settings() if loaded_plugin else {}))
         if previous_entry is not None:
             target = Path(previous_entry["path"]).resolve()
-            if target.suffix.lower() not in {".plugin", ".py"}:
-                raise ValueError("Only source Python plugins can be replaced by this engine")
+            if target.suffix.lower() not in {".plugin", ".py", ".elyx", ".eaf"}:
+                raise ValueError("Unsupported installed plugin format")
         else:
             target_dir = Path(controller.pluginsDir.getAbsolutePath())
             extension = source_path.suffix.lower()
             target = (target_dir / (plugin_id + (extension
-                if extension in {".plugin", ".py"} else ".plugin"))).resolve()
+                if extension in {".plugin", ".py", ".elyx", ".eaf"}
+                else ".plugin"))).resolve()
         target.parent.mkdir(parents=True, exist_ok=True)
 
         staged = None

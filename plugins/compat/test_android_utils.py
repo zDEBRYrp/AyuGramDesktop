@@ -84,6 +84,19 @@ class AndroidUtilsTests(unittest.TestCase):
         self.assertEqual(alert["view"]["children"][0]["alpha"], 0.75)
         self.assertEqual(dismiss["dialog_id"], alert["dialog_id"])
 
+    def test_exteragram_settings_and_premium_import_shims(self):
+        from android_telegram import install_modules
+        install_modules()
+        from com.exteragram.messenger.plugins import PluginsConstants
+        from com.exteragram.messenger.plugins.models import HeaderSetting
+        from org.telegram.ui.Components.Premium import StarParticlesView
+
+        setting = HeaderSetting("adb_lite_header")
+        self.assertEqual(str(setting), "adb_lite_header")
+        self.assertEqual(setting.type, PluginsConstants.Settings.TYPE_HEADER)
+        with self.assertRaises(NotImplementedError):
+            StarParticlesView()
+
     def test_android_network_service_discovery_metadata_shims(self):
         from android_telegram import install_modules
         install_modules()
