@@ -2019,6 +2019,14 @@ class _GetPeerDialogs(TLRequest):
 		self.peers = _MutableVector()
 
 
+class _GetPinnedDialogs(TLRequest):
+	method = "messages.getPinnedDialogs"
+
+	def __init__(self):
+		super().__init__()
+		self.folder_id = 0
+
+
 class _InputReplyToMessage:
 	def __init__(self, reply_to_msg_id=0, top_msg_id=0):
 		self.reply_to_msg_id = int(reply_to_msg_id)
@@ -5162,6 +5170,7 @@ def install_modules():
 		TL_messages_getReplies=_GetReplies,
 		TL_messages_getDialogs=_GetDialogs,
 		TL_messages_getPeerDialogs=_GetPeerDialogs,
+		TL_messages_getPinnedDialogs=_GetPinnedDialogs,
 		TL_messages_sendMessage=_SendMessage,
 		TL_messages_sendMedia=_SendMedia,
 		TL_messages_sendMultiMedia=_SendMultiMedia,

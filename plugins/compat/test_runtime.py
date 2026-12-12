@@ -1603,6 +1603,36 @@ class Plugin(BasePlugin):
             .get_setting("error"),
             "messages.getPeerDialogs requires 1 to 100 input dialog peers")
 
+    def test_messages_get_pinned_dialogs_request(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("pinned_dialogs_request", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_messages_getPinnedDialogs()
+        request.folder_id = 1
+        send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", [getattr(response, "__tl_type__", None),
+            getattr(error, "text", None)])
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "trigger")
+        self.assertEqual({key: value for key, value in effects[0].items()
+            if key != "request_id"}, {"type": "rpc_request", "account": 5,
+            "method": "messages.getPinnedDialogs", "params": {"folder_id": 1}})
+        dispatch(self.runtime, {"op": "request_result",
+            "request_id": effects[0]["request_id"],
+            "response": {"__tl_dump__": "{ messages_peerDialogs }"}})
+        self.assertEqual(self.runtime._plugins["pinned_dialogs_request"][0]
+            .get_setting("result"), ["messages_peerDialogs", None])
+
     def test_android_ui_thread_callback_runs_through_worker_dispatch(self):
         from desktop_effects import collect_effects
         from worker import dispatch

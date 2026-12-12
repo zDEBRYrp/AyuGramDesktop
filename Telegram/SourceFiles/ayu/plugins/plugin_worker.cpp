@@ -1305,6 +1305,27 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();
+	} else if (method == QStringLiteral("messages.getPinnedDialogs")) {
+		const auto folderId = SafeJsonInteger(params.value(QStringLiteral("folder_id")));
+		if (!folderId || *folderId < 0 || *folderId > INT_MAX) {
+			complete({}, QStringLiteral("PINNED_DIALOGS_PARAMS_INVALID"));
+			return;
+		}
+		session->api().request(MTPmessages_GetPinnedDialogs(
+			MTP_int(int(*folderId))
+		)).done([complete](const MTPmessages_PeerDialogs &result) {
+			mtpBuffer serialized;
+			result.write(serialized);
+			if (serialized.isEmpty()) {
+				complete({}, QStringLiteral("EMPTY_RESPONSE"));
+				return;
+			}
+			const auto *from = serialized.constData();
+			complete(QJsonObject{{QStringLiteral("__tl_dump__"),
+				MTP::details::DumpToText(from, from + serialized.size())}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
 	} else if (method == QStringLiteral("messages.getPollResults")) {
 		const auto peer = params.value(QStringLiteral("peer")).toObject();
 		const auto peerId = SafeJsonInteger(peer.value(QStringLiteral("id")));

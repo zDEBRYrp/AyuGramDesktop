@@ -692,6 +692,12 @@ def send_request(request, callback, *, account=None):
 			else:
 				raise ValueError("messages.getPeerDialogs requires InputDialogPeer values")
 		params = {"peers": params_peers}
+	elif request.method == "messages.getPinnedDialogs":
+		folder_id = getattr(request, "folder_id", None)
+		if (isinstance(folder_id, bool) or not isinstance(folder_id, int)
+				or not 0 <= folder_id <= 2147483647):
+			raise ValueError("messages.getPinnedDialogs folder_id must be a non-negative integer")
+		params = {"folder_id": folder_id}
 	elif request.method == "messages.sendMessage":
 		peer = request.peer
 		peer_kind = getattr(peer, "kind", None)
