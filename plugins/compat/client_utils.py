@@ -449,6 +449,14 @@ def send_request(request, callback, *, account=None):
 				or item <= 0 or item > 2147483647 for item in ids):
 			raise ValueError("messages.getMessages requires positive message ids")
 		params = {"id": ids}
+	elif request.method == "messages.getMessageEditData":
+		peer = _rpc_input_peer(getattr(request, "peer", None),
+			"messages.getMessageEditData")
+		message_id = getattr(request, "id", None)
+		if (isinstance(message_id, bool) or not isinstance(message_id, int)
+				or not 0 < message_id <= 2147483647):
+			raise ValueError("messages.getMessageEditData id must be positive")
+		params = {"peer": peer, "id": message_id}
 	elif request.method == "channels.getMessages":
 		channel = getattr(request, "channel", None)
 		channel_id = getattr(channel, "channel_id", None)

@@ -1827,6 +1827,38 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime._plugins["get_poll_results"][0]
             .get_setting("result"), (0, None))
 
+    def test_get_message_edit_data_uses_peer_and_message_id(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("get_message_edit_data", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_messages_getMessageEditData()
+        request.peer = TLRPC.TL_inputPeerUser(123, 456789)
+        request.id = 72
+        send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", (response.type, getattr(error, "text", None)))
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "check", {})
+        self.assertEqual(effects[0]["method"], "messages.getMessageEditData")
+        self.assertEqual(effects[0]["params"], {
+            "peer": {"kind": "user", "id": 123,
+                "access_hash": "456789"}, "id": 72})
+        with collect_effects():
+            dispatch(self.runtime, {"op": "request_result",
+                "request_id": effects[0]["request_id"],
+                "response": {"type": "messageEditData"}})
+        self.assertEqual(self.runtime._plugins["get_message_edit_data"][0]
+            .get_setting("result"), ("messageEditData", None))
+
     def test_get_chats_decodes_tl_response_for_request_callback(self):
         from desktop_effects import collect_effects
         from worker import dispatch
