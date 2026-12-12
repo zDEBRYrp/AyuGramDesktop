@@ -2039,6 +2039,15 @@ class _GetMessageReactionsList(TLRequest):
 		self.limit = 100
 
 
+class _GetMessageReadParticipants(TLRequest):
+	method = "messages.getMessageReadParticipants"
+
+	def __init__(self):
+		super().__init__()
+		self.peer = None
+		self.msg_id = 0
+
+
 class _GetAvailableReactions(TLRequest):
 	method = "messages.getAvailableReactions"
 
@@ -5222,6 +5231,7 @@ def install_modules():
 		TL_messages_getPeerDialogs=_GetPeerDialogs,
 		TL_messages_getPinnedDialogs=_GetPinnedDialogs,
 		TL_messages_getMessageReactionsList=_GetMessageReactionsList,
+		TL_messages_getMessageReadParticipants=_GetMessageReadParticipants,
 		TL_messages_getAvailableReactions=_GetAvailableReactions,
 		TL_messages_sendReaction=_SendReaction,
 		TL_reactionEmoji=_ReactionEmoji,

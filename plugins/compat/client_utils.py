@@ -735,6 +735,14 @@ def send_request(request, callback, *, account=None):
 				raise ValueError("messages.getMessageReactionsList reaction is unsupported")
 		params = {"peer": peer, "id": message_id, "reaction": reaction,
 			"offset": offset, "limit": limit}
+	elif request.method == "messages.getMessageReadParticipants":
+		peer = _rpc_input_peer(getattr(request, "peer", None),
+			"messages.getMessageReadParticipants")
+		message_id = getattr(request, "msg_id", None)
+		if (isinstance(message_id, bool) or not isinstance(message_id, int)
+				or not 0 < message_id <= 2147483647):
+			raise ValueError("messages.getMessageReadParticipants msg_id must be positive")
+		params = {"peer": peer, "msg_id": message_id}
 	elif request.method == "messages.getAvailableReactions":
 		hash_value = getattr(request, "hash", None)
 		if (isinstance(hash_value, bool) or not isinstance(hash_value, int)

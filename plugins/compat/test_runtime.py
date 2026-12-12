@@ -1929,6 +1929,44 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime._plugins["get_message_reactions_list"][0]
             .get_setting("result"), ("messages_messageReactionsList", None))
 
+    def test_get_message_read_participants_uses_peer_and_message_id(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("get_message_read_participants", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_messages_getMessageReadParticipants()
+        request.peer = TLRPC.TL_inputPeerChannel(321, 987654)
+        request.msg_id = 72
+        send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", [(item.user_id, item.date)
+            for item in response])
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "check", {})
+        self.assertEqual(effects[0]["method"],
+            "messages.getMessageReadParticipants")
+        self.assertEqual(effects[0]["params"], {
+            "peer": {"kind": "channel", "id": 321,
+                "access_hash": "987654"}, "msg_id": 72})
+        with collect_effects():
+            dispatch(self.runtime, {"op": "request_result",
+                "request_id": effects[0]["request_id"],
+                "response": {"__tl_dump__":
+                    "[ vector<0x00000000> (1)\n"
+                    "  { readParticipantDate user_id:123 [LONG],\n"
+                    "    date:456 [INT] } ]"}})
+        self.assertEqual(self.runtime._plugins[
+            "get_message_read_participants"][0].get_setting("result"),
+            [(123, 456)])
+
     def test_get_available_reactions_sends_hash_and_decodes_response(self):
         from desktop_effects import collect_effects
         from worker import dispatch
