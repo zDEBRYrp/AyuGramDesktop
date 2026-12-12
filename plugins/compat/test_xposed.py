@@ -241,6 +241,25 @@ class Plugin(BasePlugin):
         self.assertFalse(ChatObject.isChannel(chat))
         self.assertEqual(len(plugin._partial_hook_handles), 0)
 
+    def test_return_value_partial_hook_selects_return_occurrence(self):
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from hook_utils import get_method
+class Plugin(BasePlugin):
+    def choose(self, first):
+        if first:
+            return 1
+        return 2
+    def on_plugin_load(self):
+        self.partial = self.hook_return_value(
+            get_method(Plugin, "choose"),
+            lambda chain: chain.proceed() + 100, occurrence=1)
+''')
+        self.assertEqual(plugin.choose(True), 1)
+        self.assertEqual(plugin.choose(False), 102)
+        self.assertTrue(plugin.unhook_partial(plugin.partial))
+        self.assertEqual(plugin.choose(False), 2)
+
     def test_call_site_partial_hook_is_scoped_to_caller_method(self):
         from org.telegram.messenger import ChatObject
 

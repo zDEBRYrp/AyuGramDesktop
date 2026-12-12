@@ -9,6 +9,7 @@ import ast
 import textwrap
 import uuid
 import dis
+import sys
 from dataclasses import dataclass
 from functools import wraps
 
@@ -351,11 +352,19 @@ def _dispatch_return_partials(key, this_object, args, invoke_original):
     target = _targets.get(key)
     if target is None or not target["partial_records"]:
         return invoke_original()
-    result = invoke_original()
+    has_specific_return = any(record.occurrence >= 0
+        for record in target["partial_records"])
+    if has_specific_return:
+        result, occurrence = _invoke_with_return_occurrence(key, invoke_original)
+    else:
+        result, occurrence = invoke_original(), -1
     records = sorted(target["partial_records"],
         key=lambda record: (-record.priority, record.handle.token))
     for record in records:
-        chain = PartialChain(this_object, [result], lambda _args, value=result: value,
+        if record.occurrence not in (-1, occurrence):
+            continue
+        chain = PartialChain(this_object, [result],
+            lambda _args=(), value=result: value,
             replace_value=True, caller=this_object)
         try:
             result = record.callback(chain)
@@ -363,6 +372,51 @@ def _dispatch_return_partials(key, this_object, args, invoke_original):
             logger = getattr(record.plugin, "logger", _logger)
             logger.exception("exteraGram partial return hook failed")
     return result
+
+
+def _base_function(key):
+    descriptor = _targets[key]["base_descriptor"]
+    return descriptor.__func__ if isinstance(descriptor,
+        (staticmethod, classmethod)) else descriptor
+
+
+def _invoke_with_return_occurrence(key, invoke_original):
+    """Capture which Python return instruction produced a method's result."""
+    function = _base_function(key)
+    code = getattr(function, "__code__", None)
+    if code is None:
+        return invoke_original(), -1
+    return_positions = {instruction.offset: index for index, instruction in
+        enumerate(item for item in dis.get_instructions(code)
+            if item.opname in ("RETURN_VALUE", "RETURN_CONST"))}
+    if not return_positions:
+        return invoke_original(), -1
+
+    selected = [-1]
+    previous_trace = sys.gettrace()
+
+    def global_trace(frame, event, arg):
+        previous_local = previous_trace(frame, event, arg) if previous_trace else None
+        if event != "call" or frame.f_code is not code:
+            return previous_local
+
+        def target_trace(target_frame, target_event, target_arg):
+            nonlocal previous_local
+            if target_event == "return":
+                selected[0] = return_positions.get(target_frame.f_lasti, -1)
+            if previous_local is not None:
+                previous_local = previous_local(
+                    target_frame, target_event, target_arg)
+            return target_trace
+
+        return target_trace
+
+    sys.settrace(global_trace)
+    try:
+        result = invoke_original()
+    finally:
+        sys.settrace(previous_trace)
+    return result, selected[0]
 
 
 def _method_code(method):
@@ -973,15 +1027,22 @@ def hook_return_value(plugin, in_method, callback, occurrence=-1, priority=0):
         raise TypeError("partial hook callback must be callable")
     if isinstance(occurrence, bool) or not isinstance(occurrence, int):
         raise TypeError("occurrence must be an integer")
-    if occurrence != -1:
-        raise NotImplementedError(
-            "Python-backed methods do not expose distinct bytecode return occurrences")
+    if occurrence < -1:
+        raise ValueError("occurrence must be -1 or a non-negative integer")
     if isinstance(priority, bool) or not isinstance(priority, int):
         raise TypeError("Hook priority must be an integer")
     key = _install_target(in_method.owner, in_method.name)
+    function = _base_function(key)
+    code = getattr(function, "__code__", None)
+    returns = () if code is None else tuple(instruction for instruction
+        in dis.get_instructions(code)
+        if instruction.opname in ("RETURN_VALUE", "RETURN_CONST"))
+    if occurrence >= len(returns):
+        raise LookupError(f"Return occurrence {occurrence} not found")
     token = next(_tokens)
     handle = HookHandle(in_method.owner, in_method.name, token)
     record = _PartialRecord(handle, plugin, callback, priority)
+    record.occurrence = occurrence
     _targets[key]["partial_records"].append(record)
     plugin._partial_hook_handles.append(handle)
     return handle
