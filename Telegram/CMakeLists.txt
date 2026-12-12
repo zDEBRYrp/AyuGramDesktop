@@ -104,6 +104,7 @@ add_custom_command(TARGET Telegram POST_BUILD
         "${ayu_plugin_worker_dir}/android_telegram.py"
         "${ayu_plugin_worker_dir}/android_utils.py"
         "${ayu_plugin_worker_dir}/android_views.py"
+        "${ayu_plugin_worker_dir}/windows_dns_sd.py"
         "${ayu_plugin_worker_dir}/hook_utils.py"
         "${ayu_plugin_worker_dir}/xposed.py"
         "${ayu_plugin_worker_dir}/file_utils.py"

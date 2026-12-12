@@ -18,8 +18,11 @@ import urllib.request
 import urllib.parse
 import urllib.error
 import weakref
+import re
 from pathlib import Path
 from types import SimpleNamespace
+
+from windows_dns_sd import WindowsDnsSd
 
 from client_utils import (get_account_context, get_hook_account,
 	get_peer_context, get_selected_account)
@@ -3114,6 +3117,8 @@ class _AndroidContext:
 	def getSystemService(self, name):
 		if name == self.CLIPBOARD_SERVICE:
 			return _DesktopClipboard.Manager()
+		if name == self.NSD_SERVICE:
+			return NsdManager.getInstance()
 		return None
 
 	def getSharedPreferences(self, name, mode=MODE_PRIVATE):
@@ -3182,13 +3187,16 @@ class NsdServiceInfo:
 	def setAttribute(self, key, value):
 		if not isinstance(key, str) or not key or "=" in key:
 			raise ValueError("service attribute key must be non-empty and contain no '='")
-		if not isinstance(value, str):
-			raise TypeError("service attribute value must be a string")
+		if isinstance(value, str):
+			value = value.encode("utf-8")
+		elif isinstance(value, (bytes, bytearray)):
+			value = bytes(value)
+		else:
+			raise TypeError("service attribute value must be a string or bytes")
 		encoded_key = key.encode("utf-8")
-		encoded_value = value.encode("utf-8")
-		if len(encoded_key) + len(encoded_value) + 1 > 255:
+		if len(encoded_key) + len(value) + 1 > 255:
 			raise ValueError("service attribute exceeds the DNS-SD TXT limit")
-		self._attributes[key] = encoded_value
+		self._attributes[key] = value
 
 	def getAttributes(self):
 		return dict(self._attributes)
@@ -3199,6 +3207,111 @@ class NsdManager:
 	FAILURE_INTERNAL_ERROR = 0
 	FAILURE_ALREADY_ACTIVE = 3
 	FAILURE_MAX_LIMIT = 4
+	_FAILURE_BAD_PARAMETERS = 2
+	_default_instance = None
+	_default_lock = threading.Lock()
+
+	def __init__(self, backend_factory=WindowsDnsSd):
+		self._backend_factory = backend_factory
+		self._backend = None
+		self._registrations = {}
+		self._lock = threading.RLock()
+
+	@classmethod
+	def getInstance(cls):
+		with cls._default_lock:
+			if cls._default_instance is None:
+				cls._default_instance = cls()
+			return cls._default_instance
+
+	def registerService(self, service_info, protocol_type, listener):
+		if listener is None:
+			raise TypeError("registration listener is required")
+		if protocol_type != self.PROTOCOL_DNS_SD:
+			raise ValueError("only DNS-SD service registration is supported")
+		try:
+			self._validate_service_info(service_info)
+		except (AttributeError, TypeError, ValueError):
+			self._notify(listener, "onRegistrationFailed", service_info,
+				self._FAILURE_BAD_PARAMETERS)
+			return
+		with self._lock:
+			if id(listener) in self._registrations:
+				self._notify(listener, "onRegistrationFailed", service_info,
+					self.FAILURE_ALREADY_ACTIVE)
+				return
+			try:
+				if self._backend is None:
+					self._backend = self._backend_factory()
+				registration = {"info": service_info, "listener": listener}
+				self._registrations[id(listener)] = registration
+				registration["native"] = self._backend.register(service_info,
+					lambda status: self._registration_complete(registration, status))
+			except Exception:
+				self._registrations.pop(id(listener), None)
+				self._notify(listener, "onRegistrationFailed", service_info,
+					self.FAILURE_INTERNAL_ERROR)
+
+	def unregisterService(self, listener):
+		if listener is None:
+			raise TypeError("registration listener is required")
+		with self._lock:
+			registration = self._registrations.get(id(listener))
+			if registration is None:
+				self._notify(listener, "onUnregistrationFailed", None,
+					self.FAILURE_MAX_LIMIT)
+				return
+			registration["unregistering"] = True
+			try:
+				self._backend.unregister(registration,
+					lambda status: self._unregistration_complete(registration, status))
+			except Exception:
+				registration.pop("unregistering", None)
+				self._notify(listener, "onUnregistrationFailed",
+					registration["info"], self.FAILURE_INTERNAL_ERROR)
+
+	@staticmethod
+	def _validate_service_info(service_info):
+		name = service_info.getServiceName()
+		service_type = service_info.getServiceType()
+		port = service_info.getPort()
+		if not isinstance(name, str) or not name.strip() or len(name.encode("utf-8")) > 63:
+			raise ValueError("invalid DNS-SD service name")
+		if not isinstance(service_type, str) or not re.fullmatch(
+			r"_[A-Za-z0-9-]+\._(?:tcp|udp)\.?", service_type):
+			raise ValueError("service type must look like '_service._tcp'")
+		if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+			raise ValueError("service port must be in range 1..65535")
+		for key, value in service_info.getAttributes().items():
+			if not isinstance(key, str) or not isinstance(value, bytes):
+				raise ValueError("invalid DNS-SD TXT record")
+			value.decode("utf-8")
+
+	def _registration_complete(self, registration, status):
+		with self._lock:
+			listener = registration["listener"]
+			if registration.get("unregistering"):
+				return
+			if status:
+				self._registrations.pop(id(listener), None)
+			self._notify(listener, "onServiceRegistered" if not status
+				else "onRegistrationFailed", registration["info"], status)
+
+	def _unregistration_complete(self, registration, status):
+		with self._lock:
+			listener = registration["listener"]
+			if not status:
+				self._registrations.pop(id(listener), None)
+			self._notify(listener, "onServiceUnregistered" if not status
+				else "onUnregistrationFailed", registration["info"], status)
+			if status:
+				registration.pop("unregistering", None)
+
+	@staticmethod
+	def _notify(listener, method, service_info, error_code):
+		callback = getattr(listener, method, None)
+		if callable(callback):
+			callback(service_info, error_code) if method.endswith("Failed") else callback(service_info)
 
 	class RegistrationListener:
 		pass

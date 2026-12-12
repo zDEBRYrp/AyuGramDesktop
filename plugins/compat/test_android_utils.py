@@ -115,7 +115,69 @@ class AndroidUtilsTests(unittest.TestCase):
         self.assertEqual(info.getServiceType(), "_adblite._tcp")
         self.assertEqual(info.getPort(), 5037)
         self.assertEqual(info.getAttributes(), {"device": b"desktop"})
-        self.assertIsNone(Context().getSystemService(Context.NSD_SERVICE))
+        self.assertIsInstance(Context().getSystemService(Context.NSD_SERVICE), NsdManager)
+
+    def test_android_nsd_manager_registers_and_unregisters_dns_sd_service(self):
+        from android_telegram import NsdManager, NsdServiceInfo
+
+        class Backend:
+            def register(self, info, callback):
+                self.info = info
+                self.register_callback = callback
+                return {"service": info}
+
+            def unregister(self, registration, callback):
+                self.registration = registration
+                self.unregister_callback = callback
+
+        class Listener:
+            def __init__(self):
+                self.events = []
+
+            def onServiceRegistered(self, info):
+                self.events.append(("registered", info))
+
+            def onRegistrationFailed(self, info, error):
+                self.events.append(("register-failed", info, error))
+
+            def onServiceUnregistered(self, info):
+                self.events.append(("unregistered", info))
+
+            def onUnregistrationFailed(self, info, error):
+                self.events.append(("unregister-failed", info, error))
+
+        backend = Backend()
+        manager = NsdManager(lambda: backend)
+        info = NsdServiceInfo()
+        info.setServiceName("ADB-Lite")
+        info.setServiceType("_adblite._tcp.")
+        info.setPort(5037)
+        info.setAttribute("device", b"desktop")
+        listener = Listener()
+
+        manager.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+        backend.register_callback(0)
+        self.assertEqual(listener.events, [("registered", info)])
+        manager.unregisterService(listener)
+        self.assertIs(backend.registration["info"], info)
+        backend.unregister_callback(0)
+        self.assertEqual(listener.events, [("registered", info), ("unregistered", info)])
+
+    def test_android_nsd_manager_reports_invalid_service_info(self):
+        from android_telegram import NsdManager, NsdServiceInfo
+
+        class Listener:
+            def __init__(self):
+                self.failure = None
+
+            def onRegistrationFailed(self, info, error):
+                self.failure = (info, error)
+
+        manager = NsdManager(lambda: self.fail("invalid service must not initialize backend"))
+        info = NsdServiceInfo()
+        listener = Listener()
+        manager.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+        self.assertEqual(listener.failure, (info, NsdManager._FAILURE_BAD_PARAMETERS))
 
     def test_android_matrix_applies_fractional_scale_and_mirroring(self):
         from android_telegram import _DesktopMatrix
