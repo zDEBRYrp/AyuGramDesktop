@@ -236,7 +236,53 @@ class Plugin(BasePlugin):
         self.assertEqual(effects[0]["reply_markup"], {
             "kind": "inline", "rows": [[
                 {"text": "Open", "kind": "url", "url": "https://example.test"},
-                {"text": "Ping", "kind": "callback", "data": "cGluZw=="}]]})
+                {"text": "Ping", "kind": "callback", "data": "cGluZw==",
+                    "requires_password": False}]]})
+
+    def test_send_message_serializes_all_supported_inline_button_types(self):
+        from android_telegram import install_modules
+        install_modules()
+        from org.telegram.tgnet import TLRPC
+        types = [
+            TLRPC.TL_inlineButtonTypeUrlAuth(
+                "https://auth.example", "Continue", 7),
+            TLRPC.TL_inlineButtonTypeWebView("https://web.example"),
+            TLRPC.TL_inlineButtonTypeCallback(b"secret", True),
+            TLRPC.TL_inlineButtonTypeGame(),
+            TLRPC.TL_inlineButtonTypeBuy(),
+            TLRPC.TL_inlineButtonTypeSwitchInline("find", True),
+            TLRPC.TL_inlineButtonTypeUserProfile(12345),
+            TLRPC.TL_inlineButtonTypeCopy("copy me"),
+            TLRPC.TL_inlineButtonTypeDisabled(),
+        ]
+        types[5].peer_types.add(TLRPC.TL_inlineQueryPeerTypeChat())
+        markup = TLRPC.TL_replyInlineMarkup()
+        for index, button_type in enumerate(types):
+            row = TLRPC.TL_keyboardInlineButtonRow()
+            button = TLRPC.TL_keyboardInlineButton(f"Button {index}", button_type)
+            if index == 2:
+                button.style = TLRPC.TL_keyboardButtonStyle()
+                button.style.bg_success = True
+                button.style.icon = 987654
+            row.buttons.add(button)
+            markup.rows.add(row)
+        with collect_effects() as effects:
+            send_message({"peer": 42, "message": "Choose", "replyMarkup": markup})
+        self.assertEqual(effects[0]["reply_markup"]["rows"], [
+            [{"text": "Button 0", "kind": "url_auth", "url": "https://auth.example",
+                "fwd_text": "Continue", "button_id": 7}],
+            [{"text": "Button 1", "kind": "webview", "url": "https://web.example"}],
+            [{"text": "Button 2", "kind": "callback", "data": "c2VjcmV0",
+                "requires_password": True, "bg_primary": False, "bg_danger": False,
+                "bg_success": True, "icon": "987654", "styled": True}],
+            [{"text": "Button 3", "kind": "game"}],
+            [{"text": "Button 4", "kind": "buy"}],
+            [{"text": "Button 5", "kind": "switch_inline", "query": "find",
+                "same_peer": True, "peer_types": ["chat"]}],
+            [{"text": "Button 6", "kind": "user_profile", "user_id": "12345"}],
+            [{"text": "Button 7", "kind": "copy", "copy_text": "copy me"}],
+            [{"text": "Button 8", "kind": "disabled"}],
+        ])
 
     def test_send_text_rejects_unsupported_or_invalid_arguments(self):
         with collect_effects():

@@ -291,7 +291,12 @@ def _rpc_entities(values):
 def _rpc_reply_markup(markup):
 	from base64 import b64encode
 	from android_telegram import (
-		_InlineButtonTypeCallback, _InlineButtonTypeUrl,
+		_InlineButtonTypeBuy, _InlineButtonTypeCallback,
+		_InlineButtonTypeCopy, _InlineButtonTypeDisabled,
+		_InlineButtonTypeGame, _InlineButtonTypeSwitchInline,
+		_InlineButtonTypeUrl, _InlineButtonTypeUrlAuth,
+		_InlineButtonTypeUserProfile, _InlineButtonTypeWebView,
+		_InlineQueryPeerType, _KeyboardButtonStyle,
 		_KeyboardInlineButton, _KeyboardInlineButtonRow, _ReplyInlineMarkup)
 	if not isinstance(markup, _ReplyInlineMarkup):
 		raise TypeError("replyMarkup must be a supported TLRPC reply markup")
@@ -315,17 +320,78 @@ def _rpc_reply_markup(markup):
 				if not isinstance(target.url, str) or not target.url:
 					raise ValueError("inline URL button requires a non-empty URL")
 				encoded = {"kind": "url", "url": target.url}
+			elif isinstance(target, _InlineButtonTypeUrlAuth):
+				if not isinstance(target.url, str) or not target.url:
+					raise ValueError("URL-auth button requires a non-empty URL")
+				fwd_text = target.fwd_text
+				if fwd_text is not None and not isinstance(fwd_text, str):
+					raise ValueError("URL-auth forward text must be a string or None")
+				button_id = target.button_id
+				if isinstance(button_id, bool) or not isinstance(button_id, int) \
+						or not -2147483648 <= button_id <= 2147483647:
+					raise ValueError("URL-auth button id must be a signed 32-bit integer")
+				encoded = {"kind": "url_auth", "url": target.url,
+					"fwd_text": fwd_text, "button_id": button_id}
+			elif isinstance(target, _InlineButtonTypeWebView):
+				if not isinstance(target.url, str) or not target.url:
+					raise ValueError("webview button requires a non-empty URL")
+				encoded = {"kind": "webview", "url": target.url}
 			elif isinstance(target, _InlineButtonTypeCallback):
 				data = target.data
 				if isinstance(data, (bytearray, memoryview)):
 					data = bytes(data)
 				if not isinstance(data, bytes) or not 1 <= len(data) <= 64:
 					raise ValueError("callback button data must contain 1..64 bytes")
+				requires_password = target.requires_password
+				if type(requires_password) is not bool:
+					raise ValueError("callback requires_password must be a bool")
 				encoded = {"kind": "callback",
-					"data": b64encode(data).decode("ascii")}
+					"data": b64encode(data).decode("ascii"),
+					"requires_password": requires_password}
+			elif isinstance(target, (_InlineButtonTypeGame, _InlineButtonTypeBuy,
+					_InlineButtonTypeDisabled)):
+				encoded = {"kind": target.kind}
+			elif isinstance(target, _InlineButtonTypeCopy):
+				if not isinstance(target.copy_text, str) or not target.copy_text:
+					raise ValueError("copy button requires non-empty text")
+				encoded = {"kind": "copy", "copy_text": target.copy_text}
+			elif isinstance(target, _InlineButtonTypeUserProfile):
+				user_id = target.user_id
+				if isinstance(user_id, bool) or not isinstance(user_id, int) \
+						or user_id <= 0 or user_id > 9223372036854775807:
+					raise ValueError("user-profile button requires a positive 64-bit user id")
+				encoded = {"kind": "user_profile", "user_id": str(user_id)}
+			elif isinstance(target, _InlineButtonTypeSwitchInline):
+				if not isinstance(target.query, str) or type(target.same_peer) is not bool:
+					raise ValueError("switch-inline button query and same_peer are invalid")
+				peer_types = []
+				for peer_type in target.peer_types:
+					if not isinstance(peer_type, _InlineQueryPeerType) or peer_type.kind not in {
+							"same_bot_pm", "pm", "chat", "megagroup", "broadcast", "bot_pm"}:
+						raise ValueError("switch-inline button contains an unsupported peer type")
+					peer_types.append(peer_type.kind)
+				encoded = {"kind": "switch_inline", "query": target.query,
+					"same_peer": target.same_peer, "peer_types": peer_types}
 			else:
-				raise ValueError("replyMarkup button type must be URL or callback")
-			buttons.append({"text": button.text, **encoded})
+				raise ValueError("replyMarkup button type is not supported")
+			part = {"text": button.text, **encoded}
+			style = button.style
+			if style is not None:
+				if not isinstance(style, _KeyboardButtonStyle):
+					raise TypeError("button style must be KeyboardButtonStyle")
+				for name in ("bg_primary", "bg_danger", "bg_success"):
+					value = getattr(style, name)
+					if type(value) is not bool:
+						raise ValueError(f"button style {name} must be a bool")
+					part[name] = value
+				if style.icon is not None:
+					icon = style.icon
+					if isinstance(icon, bool) or not isinstance(icon, int) \
+							or not -9223372036854775808 <= icon <= 9223372036854775807:
+						raise ValueError("button style icon must be a signed 64-bit document id")
+					part["icon"] = str(icon)
+				part["styled"] = True
+			buttons.append(part)
 		if not buttons:
 			raise ValueError("replyMarkup rows cannot be empty")
 		rows.append(buttons)

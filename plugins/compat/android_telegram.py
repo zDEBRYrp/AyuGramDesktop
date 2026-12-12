@@ -2109,17 +2109,83 @@ class _InlineButtonTypeUrl:
 		self.url = url
 
 
+class _InlineButtonTypeUrlAuth:
+	kind = "url_auth"
+
+	def __init__(self, url="", fwd_text=None, button_id=0):
+		self.url = url
+		self.fwd_text = fwd_text
+		self.button_id = button_id
+
+
+class _InlineButtonTypeWebView:
+	kind = "webview"
+
+	def __init__(self, url=""):
+		self.url = url
+
+
 class _InlineButtonTypeCallback:
 	kind = "callback"
 
-	def __init__(self, data=b""):
+	def __init__(self, data=b"", requires_password=False):
 		self.data = data
+		self.requires_password = requires_password
+
+
+class _InlineButtonTypeGame:
+	kind = "game"
+
+
+class _InlineButtonTypeBuy:
+	kind = "buy"
+
+
+class _InlineButtonTypeSwitchInline:
+	kind = "switch_inline"
+
+	def __init__(self, query="", same_peer=False):
+		self.query = query
+		self.same_peer = same_peer
+		self.peer_types = _MutableVector()
+
+
+class _InlineQueryPeerType:
+	def __init__(self, kind):
+		self.kind = kind
+
+
+class _InlineButtonTypeUserProfile:
+	kind = "user_profile"
+
+	def __init__(self, user_id=0):
+		self.user_id = user_id
+
+
+class _InlineButtonTypeCopy:
+	kind = "copy"
+
+	def __init__(self, copy_text=""):
+		self.copy_text = copy_text
+
+
+class _InlineButtonTypeDisabled:
+	kind = "disabled"
+
+
+class _KeyboardButtonStyle:
+	def __init__(self):
+		self.bg_primary = False
+		self.bg_danger = False
+		self.bg_success = False
+		self.icon = None
 
 
 class _KeyboardInlineButton:
 	def __init__(self, text="", button_type=None):
 		self.text = text
 		self.type = button_type
+		self.style = None
 
 
 class _KeyboardInlineButtonRow:
@@ -5284,7 +5350,22 @@ def install_modules():
 		TL_keyboardInlineButtonRow=_KeyboardInlineButtonRow,
 		TL_keyboardInlineButton=_KeyboardInlineButton,
 		TL_inlineButtonTypeUrl=_InlineButtonTypeUrl,
+		TL_inlineButtonTypeUrlAuth=_InlineButtonTypeUrlAuth,
+		TL_inlineButtonTypeWebView=_InlineButtonTypeWebView,
 		TL_inlineButtonTypeCallback=_InlineButtonTypeCallback,
+		TL_inlineButtonTypeGame=_InlineButtonTypeGame,
+		TL_inlineButtonTypeBuy=_InlineButtonTypeBuy,
+		TL_inlineButtonTypeSwitchInline=_InlineButtonTypeSwitchInline,
+		TL_inlineButtonTypeUserProfile=_InlineButtonTypeUserProfile,
+		TL_inlineButtonTypeCopy=_InlineButtonTypeCopy,
+		TL_inlineButtonTypeDisabled=_InlineButtonTypeDisabled,
+		TL_inlineQueryPeerTypeSameBotPM=lambda: _InlineQueryPeerType("same_bot_pm"),
+		TL_inlineQueryPeerTypePM=lambda: _InlineQueryPeerType("pm"),
+		TL_inlineQueryPeerTypeChat=lambda: _InlineQueryPeerType("chat"),
+		TL_inlineQueryPeerTypeMegagroup=lambda: _InlineQueryPeerType("megagroup"),
+		TL_inlineQueryPeerTypeBroadcast=lambda: _InlineQueryPeerType("broadcast"),
+		TL_inlineQueryPeerTypeBotPM=lambda: _InlineQueryPeerType("bot_pm"),
+		TL_keyboardButtonStyle=_KeyboardButtonStyle,
 		TL_messages_sendMessage=_SendMessage,
 		TL_messages_sendMedia=_SendMedia,
 		TL_messages_sendMultiMedia=_SendMultiMedia,
