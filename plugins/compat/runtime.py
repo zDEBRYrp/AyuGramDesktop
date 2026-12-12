@@ -722,7 +722,8 @@ class PluginRuntime:
             from log_utils import Logger
             plugin.logger = Logger("plugin." + plugin_id)
             from extera_utils.lifecycle import begin
-            module.__dict__["__extera_plugin_scope__"] = begin(plugin_id, plugin)
+            plugin._lifecycle = begin(plugin_id, plugin)
+            module.__dict__["__extera_plugin_scope__"] = plugin._lifecycle
             if settings is not None:
                 plugin.import_settings(settings)
             with _plugin_scope(plugin):

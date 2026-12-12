@@ -64,6 +64,33 @@ class Queued(BasePlugin):
 				if name.startswith("queued"):
 					sys.modules.pop(name, None)
 
+	def test_base_plugin_cleanup_and_stop_event_match_sdk_lifecycle(self):
+		with tempfile.TemporaryDirectory() as directory:
+			path = Path(directory) / "cleanup_api.plugin"
+			path.write_text('''from base_plugin import BasePlugin
+__id__ = "cleanup_api"
+__name__ = "cleanup_api"
+cleanup_calls = []
+class CleanupApi(BasePlugin):
+    def on_plugin_load(self):
+        self.initial_stop_event = self.stop_event
+        self.register_cleanup(lambda: cleanup_calls.append(
+            self.stop_event.is_set()))
+''', encoding="utf-8")
+			runtime = PluginRuntime()
+			try:
+				runtime.load(path)
+				plugin, module_name = runtime._plugins["cleanup_api"]
+				module = sys.modules[module_name]
+				self.assertIsNotNone(plugin.stop_event)
+				self.assertFalse(plugin.stop_event.is_set())
+				self.assertIs(plugin.stop_event, plugin.initial_stop_event)
+				runtime.unload("cleanup_api")
+				self.assertTrue(plugin.stop_event.is_set())
+				self.assertEqual(module.cleanup_calls, [True])
+			finally:
+				runtime.close()
+
 
 if __name__ == "__main__":
 	unittest.main()

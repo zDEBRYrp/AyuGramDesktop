@@ -184,12 +184,24 @@ class BasePlugin:
         self._method_hook_handles = []
         self._partial_hook_handles = []
         self._intent_hook_handles = []
+        self._lifecycle = None
 
     def on_plugin_load(self):
         pass
 
     def on_plugin_unload(self):
         pass
+
+    @property
+    def stop_event(self):
+        """Event set when this plugin is unloaded, matching exteraGram 1.4.6+."""
+        return self._lifecycle.stop_event if self._lifecycle is not None else None
+
+    def register_cleanup(self, cleanup):
+        """Register a callback that runs once when the plugin is unloaded."""
+        if self._lifecycle is None:
+            raise RuntimeError("Plugin lifecycle is not initialized")
+        return self._lifecycle.register_cleanup(cleanup)
 
     def create_settings(self):
         return []
