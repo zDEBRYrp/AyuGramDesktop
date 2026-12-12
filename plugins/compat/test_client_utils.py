@@ -199,6 +199,26 @@ class Plugin(BasePlugin):
             "ttl": 10, "stars": 15, "quick_reply_shortcut_id": 4,
             "invert_media": True})
 
+    def test_send_media_supports_inline_reply_markup(self):
+        from android_telegram import install_modules
+        install_modules()
+        from org.telegram.tgnet import TLRPC
+        markup = TLRPC.TL_replyInlineMarkup()
+        row = TLRPC.TL_keyboardInlineButtonRow()
+        button = TLRPC.TL_keyboardInlineButton(
+            "Open", TLRPC.TL_inlineButtonTypeUrl("https://example.test"))
+        row.buttons.add(button)
+        markup.rows.add(row)
+
+        with collect_effects() as effects:
+            send_photo(42, "/tmp/photo.jpg", caption="photo",
+                replyMarkup=markup)
+
+        self.assertEqual(effects[0]["reply_markup"], {
+            "kind": "inline", "rows": [[{
+                "text": "Open", "kind": "url",
+                "url": "https://example.test"}]]})
+
     def test_send_option_values_are_validated(self):
         with collect_effects():
             with self.assertRaises(TypeError):

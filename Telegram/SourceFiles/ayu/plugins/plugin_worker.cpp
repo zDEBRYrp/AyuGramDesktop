@@ -966,6 +966,181 @@ void ApplyPostRequestHook(
 	}
 }
 
+std::optional<MTPReplyMarkup> ParsePluginReplyMarkup(const QJsonValue &value) {
+	if (value.isUndefined()) return MTPReplyMarkup();
+	if (!value.isObject()) return std::nullopt;
+	const auto markup = value.toObject();
+	const auto rowsValue = markup.value(QStringLiteral("rows")).toArray();
+	if (markup.value(QStringLiteral("kind")).toString()
+			!= QStringLiteral("inline")
+		|| rowsValue.isEmpty() || rowsValue.size() > 100) {
+		return std::nullopt;
+	}
+	auto rows = QVector<MTPKeyboardInlineButtonRow>();
+	int buttonCount = 0;
+	for (const auto &rowValue : rowsValue) {
+		const auto row = rowValue.toArray();
+		if (row.isEmpty() || row.size() > 100
+			|| buttonCount + row.size() > 100) {
+			return std::nullopt;
+		}
+		auto buttons = QVector<MTPKeyboardInlineButton>();
+		for (const auto &buttonValue : row) {
+			const auto button = buttonValue.toObject();
+			const auto text = button.value(QStringLiteral("text"));
+			const auto kind = button.value(QStringLiteral("kind")).toString();
+			if (!text.isString() || text.toString().trimmed().isEmpty()
+				|| text.toString().size() > 64) {
+				return std::nullopt;
+			}
+			auto type = MTPInlineButtonType();
+			if (kind == QStringLiteral("url")) {
+				const auto url = button.value(QStringLiteral("url"));
+				if (!url.isString() || url.toString().isEmpty()) {
+					return std::nullopt;
+				}
+				type = MTP_inlineButtonTypeUrl(MTP_string(url.toString()));
+			} else if (kind == QStringLiteral("url_auth")) {
+				const auto url = button.value(QStringLiteral("url"));
+				const auto fwdText = button.value(QStringLiteral("fwd_text"));
+				const auto buttonId = SafeJsonInteger(
+					button.value(QStringLiteral("button_id")));
+				if (!url.isString() || url.toString().isEmpty()
+					|| (!fwdText.isNull() && !fwdText.isString())
+					|| !buttonId || *buttonId < INT_MIN || *buttonId > INT_MAX) {
+					return std::nullopt;
+				}
+			auto flags = MTPDinlineButtonTypeUrlAuth::Flags();
+			auto forwardText = MTP_string(QString());
+			if (fwdText.isString()) {
+				flags |= MTPDinlineButtonTypeUrlAuth::Flag::f_fwd_text;
+				forwardText = MTP_string(fwdText.toString());
+			}
+			type = MTP_inlineButtonTypeUrlAuth(MTP_flags(flags),
+				forwardText, MTP_string(url.toString()), MTP_int(int(*buttonId)));
+			} else if (kind == QStringLiteral("webview")) {
+				const auto url = button.value(QStringLiteral("url"));
+				if (!url.isString() || url.toString().isEmpty()) {
+					return std::nullopt;
+				}
+				type = MTP_inlineButtonTypeWebView(MTP_string(url.toString()));
+			} else if (kind == QStringLiteral("callback")) {
+				const auto encoded = button.value(QStringLiteral("data"));
+				const auto requiresPassword = button.value(
+					QStringLiteral("requires_password"));
+				if (!encoded.isString()) return std::nullopt;
+				if (!requiresPassword.isBool()) return std::nullopt;
+				const auto base64 = encoded.toString().toLatin1();
+				const auto data = QByteArray::fromBase64(base64);
+				if (data.isEmpty() || data.size() > 64
+					|| data.toBase64() != base64) {
+					return std::nullopt;
+				}
+			auto flags = MTPDinlineButtonTypeCallback::Flags();
+			if (requiresPassword.toBool()) {
+				flags |= MTPDinlineButtonTypeCallback::Flag::f_requires_password;
+			}
+				type = MTP_inlineButtonTypeCallback(
+					MTP_flags(flags), MTP_bytes(data));
+			} else if (kind == QStringLiteral("game")) {
+				type = MTP_inlineButtonTypeGame();
+			} else if (kind == QStringLiteral("buy")) {
+				type = MTP_inlineButtonTypeBuy();
+			} else if (kind == QStringLiteral("switch_inline")) {
+				const auto query = button.value(QStringLiteral("query"));
+				const auto samePeer = button.value(QStringLiteral("same_peer"));
+				const auto peerTypesValue = button.value(
+					QStringLiteral("peer_types")).toArray();
+				if (!query.isString() || !samePeer.isBool()) {
+					return std::nullopt;
+				}
+			auto flags = MTPDinlineButtonTypeSwitchInline::Flags();
+			if (samePeer.toBool()) {
+				flags |= MTPDinlineButtonTypeSwitchInline::Flag::f_same_peer;
+			}
+			auto peerTypes = QVector<MTPInlineQueryPeerType>();
+			for (const auto &peerTypeValue : peerTypesValue) {
+				if (!peerTypeValue.isString()) return std::nullopt;
+				const auto peerType = peerTypeValue.toString();
+				if (peerType == QStringLiteral("same_bot_pm")) {
+					peerTypes.push_back(MTP_inlineQueryPeerTypeSameBotPM());
+				} else if (peerType == QStringLiteral("pm")) {
+					peerTypes.push_back(MTP_inlineQueryPeerTypePM());
+				} else if (peerType == QStringLiteral("chat")) {
+					peerTypes.push_back(MTP_inlineQueryPeerTypeChat());
+				} else if (peerType == QStringLiteral("megagroup")) {
+					peerTypes.push_back(MTP_inlineQueryPeerTypeMegagroup());
+				} else if (peerType == QStringLiteral("broadcast")) {
+					peerTypes.push_back(MTP_inlineQueryPeerTypeBroadcast());
+				} else if (peerType == QStringLiteral("bot_pm")) {
+					peerTypes.push_back(MTP_inlineQueryPeerTypeBotPM());
+				} else {
+					return std::nullopt;
+				}
+			}
+			if (!peerTypes.isEmpty()) {
+				flags |= MTPDinlineButtonTypeSwitchInline::Flag::f_peer_types;
+			}
+			type = MTP_inlineButtonTypeSwitchInline(MTP_flags(flags),
+				MTP_string(query.toString()),
+				MTP_vector<MTPInlineQueryPeerType>(std::move(peerTypes)));
+			} else if (kind == QStringLiteral("user_profile")) {
+				bool userIdValid = false;
+				const auto userId = button.value(QStringLiteral("user_id"))
+					.toString().toLongLong(&userIdValid);
+				if (!userIdValid || userId <= 0) return std::nullopt;
+				type = MTP_inlineButtonTypeUserProfile(MTP_long(userId));
+			} else if (kind == QStringLiteral("copy")) {
+				const auto copyText = button.value(QStringLiteral("copy_text"));
+				if (!copyText.isString() || copyText.toString().isEmpty()) {
+					return std::nullopt;
+				}
+				type = MTP_inlineButtonTypeCopy(
+					MTP_string(copyText.toString()));
+			} else if (kind == QStringLiteral("disabled")) {
+				type = MTP_inlineButtonTypeDisabled();
+			} else {
+				return std::nullopt;
+			}
+			auto buttonFlags = MTPDkeyboardInlineButton::Flags();
+			auto style = MTPKeyboardButtonStyle();
+			if (button.value(QStringLiteral("styled")).toBool()) {
+				auto styleFlags = MTPDkeyboardButtonStyle::Flags();
+				for (const auto &[name, flag] : {
+					std::pair{QStringLiteral("bg_primary"),
+						MTPDkeyboardButtonStyle::Flag::f_bg_primary},
+					std::pair{QStringLiteral("bg_danger"),
+						MTPDkeyboardButtonStyle::Flag::f_bg_danger},
+					std::pair{QStringLiteral("bg_success"),
+						MTPDkeyboardButtonStyle::Flag::f_bg_success}}) {
+					const auto enabled = button.value(name);
+					if (!enabled.isBool()) return std::nullopt;
+					if (enabled.toBool()) styleFlags |= flag;
+				}
+				qint64 iconId = 0;
+				const auto icon = button.value(QStringLiteral("icon"));
+				if (!icon.isUndefined()) {
+					bool iconValid = false;
+					iconId = icon.toString().toLongLong(&iconValid);
+					if (!iconValid) return std::nullopt;
+					styleFlags |= MTPDkeyboardButtonStyle::Flag::f_icon;
+				}
+				style = MTP_keyboardButtonStyle(MTP_flags(styleFlags),
+					MTP_long(iconId));
+				buttonFlags |= MTPDkeyboardInlineButton::Flag::f_style;
+			}
+			buttons.push_back(MTP_keyboardInlineButton(
+				MTP_flags(buttonFlags), style,
+				MTP_string(text.toString()), type));
+		}
+		buttonCount += row.size();
+		rows.push_back(MTP_keyboardInlineButtonRow(
+			MTP_vector<MTPKeyboardInlineButton>(std::move(buttons))));
+	}
+	return MTP_replyInlineMarkup(MTP_flags(0),
+		MTP_vector<MTPKeyboardInlineButtonRow>(std::move(rows)));
+}
+
 void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 	const auto requestId = SafeJsonInteger(
 		effect.value(QStringLiteral("request_id")));
@@ -1041,181 +1216,7 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		ApplyPostRequestHook(guard, id, account, hookName,
 			std::move(response), std::move(error));
 	};
-	const auto parseReplyMarkup = [](const QJsonValue &value)
-		-> std::optional<MTPReplyMarkup> {
-		if (value.isUndefined()) return MTPReplyMarkup();
-		if (!value.isObject()) return std::nullopt;
-		const auto markup = value.toObject();
-		const auto rowsValue = markup.value(QStringLiteral("rows")).toArray();
-		if (markup.value(QStringLiteral("kind")).toString()
-				!= QStringLiteral("inline")
-			|| rowsValue.isEmpty() || rowsValue.size() > 100) {
-			return std::nullopt;
-		}
-		auto rows = QVector<MTPKeyboardInlineButtonRow>();
-		int buttonCount = 0;
-		for (const auto &rowValue : rowsValue) {
-			const auto row = rowValue.toArray();
-			if (row.isEmpty() || row.size() > 100
-				|| buttonCount + row.size() > 100) {
-				return std::nullopt;
-			}
-			auto buttons = QVector<MTPKeyboardInlineButton>();
-			for (const auto &buttonValue : row) {
-				const auto button = buttonValue.toObject();
-				const auto text = button.value(QStringLiteral("text"));
-				const auto kind = button.value(QStringLiteral("kind")).toString();
-				if (!text.isString() || text.toString().trimmed().isEmpty()
-					|| text.toString().size() > 64) {
-					return std::nullopt;
-				}
-				auto type = MTPInlineButtonType();
-				if (kind == QStringLiteral("url")) {
-					const auto url = button.value(QStringLiteral("url"));
-					if (!url.isString() || url.toString().isEmpty()) {
-						return std::nullopt;
-					}
-					type = MTP_inlineButtonTypeUrl(MTP_string(url.toString()));
-				} else if (kind == QStringLiteral("url_auth")) {
-					const auto url = button.value(QStringLiteral("url"));
-					const auto fwdText = button.value(QStringLiteral("fwd_text"));
-					const auto buttonId = SafeJsonInteger(
-						button.value(QStringLiteral("button_id")));
-					if (!url.isString() || url.toString().isEmpty()
-						|| (!fwdText.isNull() && !fwdText.isString())
-						|| !buttonId || *buttonId < INT_MIN || *buttonId > INT_MAX) {
-						return std::nullopt;
-					}
-				auto flags = MTPDinlineButtonTypeUrlAuth::Flags();
-				auto forwardText = MTP_string(QString());
-				if (fwdText.isString()) {
-					flags |= MTPDinlineButtonTypeUrlAuth::Flag::f_fwd_text;
-					forwardText = MTP_string(fwdText.toString());
-				}
-				type = MTP_inlineButtonTypeUrlAuth(MTP_flags(flags),
-					forwardText, MTP_string(url.toString()), MTP_int(int(*buttonId)));
-				} else if (kind == QStringLiteral("webview")) {
-					const auto url = button.value(QStringLiteral("url"));
-					if (!url.isString() || url.toString().isEmpty()) {
-						return std::nullopt;
-					}
-					type = MTP_inlineButtonTypeWebView(MTP_string(url.toString()));
-				} else if (kind == QStringLiteral("callback")) {
-					const auto encoded = button.value(QStringLiteral("data"));
-					const auto requiresPassword = button.value(
-						QStringLiteral("requires_password"));
-					if (!encoded.isString()) return std::nullopt;
-					if (!requiresPassword.isBool()) return std::nullopt;
-					const auto base64 = encoded.toString().toLatin1();
-					const auto data = QByteArray::fromBase64(base64);
-					if (data.isEmpty() || data.size() > 64
-						|| data.toBase64() != base64) {
-						return std::nullopt;
-					}
-				auto flags = MTPDinlineButtonTypeCallback::Flags();
-				if (requiresPassword.toBool()) {
-					flags |= MTPDinlineButtonTypeCallback::Flag::f_requires_password;
-				}
-					type = MTP_inlineButtonTypeCallback(
-						MTP_flags(flags), MTP_bytes(data));
-				} else if (kind == QStringLiteral("game")) {
-					type = MTP_inlineButtonTypeGame();
-				} else if (kind == QStringLiteral("buy")) {
-					type = MTP_inlineButtonTypeBuy();
-				} else if (kind == QStringLiteral("switch_inline")) {
-					const auto query = button.value(QStringLiteral("query"));
-					const auto samePeer = button.value(QStringLiteral("same_peer"));
-					const auto peerTypesValue = button.value(
-						QStringLiteral("peer_types")).toArray();
-					if (!query.isString() || !samePeer.isBool()) {
-						return std::nullopt;
-					}
-				auto flags = MTPDinlineButtonTypeSwitchInline::Flags();
-				if (samePeer.toBool()) {
-					flags |= MTPDinlineButtonTypeSwitchInline::Flag::f_same_peer;
-				}
-				auto peerTypes = QVector<MTPInlineQueryPeerType>();
-				for (const auto &peerTypeValue : peerTypesValue) {
-					if (!peerTypeValue.isString()) return std::nullopt;
-					const auto peerType = peerTypeValue.toString();
-					if (peerType == QStringLiteral("same_bot_pm")) {
-						peerTypes.push_back(MTP_inlineQueryPeerTypeSameBotPM());
-					} else if (peerType == QStringLiteral("pm")) {
-						peerTypes.push_back(MTP_inlineQueryPeerTypePM());
-					} else if (peerType == QStringLiteral("chat")) {
-						peerTypes.push_back(MTP_inlineQueryPeerTypeChat());
-					} else if (peerType == QStringLiteral("megagroup")) {
-						peerTypes.push_back(MTP_inlineQueryPeerTypeMegagroup());
-					} else if (peerType == QStringLiteral("broadcast")) {
-						peerTypes.push_back(MTP_inlineQueryPeerTypeBroadcast());
-					} else if (peerType == QStringLiteral("bot_pm")) {
-						peerTypes.push_back(MTP_inlineQueryPeerTypeBotPM());
-					} else {
-						return std::nullopt;
-					}
-				}
-				if (!peerTypes.isEmpty()) {
-					flags |= MTPDinlineButtonTypeSwitchInline::Flag::f_peer_types;
-				}
-				type = MTP_inlineButtonTypeSwitchInline(MTP_flags(flags),
-					MTP_string(query.toString()),
-					MTP_vector<MTPInlineQueryPeerType>(std::move(peerTypes)));
-				} else if (kind == QStringLiteral("user_profile")) {
-					bool userIdValid = false;
-					const auto userId = button.value(QStringLiteral("user_id"))
-						.toString().toLongLong(&userIdValid);
-					if (!userIdValid || userId <= 0) return std::nullopt;
-					type = MTP_inlineButtonTypeUserProfile(MTP_long(userId));
-				} else if (kind == QStringLiteral("copy")) {
-					const auto copyText = button.value(QStringLiteral("copy_text"));
-					if (!copyText.isString() || copyText.toString().isEmpty()) {
-						return std::nullopt;
-					}
-					type = MTP_inlineButtonTypeCopy(
-						MTP_string(copyText.toString()));
-				} else if (kind == QStringLiteral("disabled")) {
-					type = MTP_inlineButtonTypeDisabled();
-				} else {
-					return std::nullopt;
-				}
-				auto buttonFlags = MTPDkeyboardInlineButton::Flags();
-				auto style = MTPKeyboardButtonStyle();
-				if (button.value(QStringLiteral("styled")).toBool()) {
-					auto styleFlags = MTPDkeyboardButtonStyle::Flags();
-					for (const auto &[name, flag] : {
-						std::pair{QStringLiteral("bg_primary"),
-							MTPDkeyboardButtonStyle::Flag::f_bg_primary},
-						std::pair{QStringLiteral("bg_danger"),
-							MTPDkeyboardButtonStyle::Flag::f_bg_danger},
-						std::pair{QStringLiteral("bg_success"),
-							MTPDkeyboardButtonStyle::Flag::f_bg_success}}) {
-						const auto enabled = button.value(name);
-						if (!enabled.isBool()) return std::nullopt;
-						if (enabled.toBool()) styleFlags |= flag;
-					}
-					qint64 iconId = 0;
-					const auto icon = button.value(QStringLiteral("icon"));
-					if (!icon.isUndefined()) {
-						bool iconValid = false;
-						iconId = icon.toString().toLongLong(&iconValid);
-						if (!iconValid) return std::nullopt;
-						styleFlags |= MTPDkeyboardButtonStyle::Flag::f_icon;
-					}
-					style = MTP_keyboardButtonStyle(MTP_flags(styleFlags),
-						MTP_long(iconId));
-					buttonFlags |= MTPDkeyboardInlineButton::Flag::f_style;
-				}
-				buttons.push_back(MTP_keyboardInlineButton(
-					MTP_flags(buttonFlags), style,
-					MTP_string(text.toString()), type));
-			}
-			buttonCount += row.size();
-			rows.push_back(MTP_keyboardInlineButtonRow(
-				MTP_vector<MTPKeyboardInlineButton>(std::move(buttons))));
-		}
-		return MTP_replyInlineMarkup(MTP_flags(0),
-			MTP_vector<MTPKeyboardInlineButtonRow>(std::move(rows)));
-	};
+	const auto parseReplyMarkup = ParsePluginReplyMarkup;
 	if (method == QStringLiteral("channels.getFullChannel")) {
 		const auto id = SafeJsonInteger(
 			params.value(QStringLiteral("channel_id")));
@@ -3268,6 +3269,13 @@ void ApplySendMessageEffect(const QJsonObject &effect) {
 		if (!id || *id < 0) return;
 		message.action.options.effectId = EffectId(*id);
 	}
+	const auto markupValue = effect.value(QStringLiteral("reply_markup"));
+	if (!markupValue.isUndefined()) {
+		auto markup = ParsePluginReplyMarkup(markupValue);
+		if (!markup) return;
+		message.action.options.replyMarkup = std::make_shared<MTPReplyMarkup>(
+			std::move(*markup));
+	}
 	session->api().sendMessage(std::move(message));
 }
 
@@ -3329,6 +3337,13 @@ void ApplySendMediaEffect(const QJsonObject &effect) {
 	const auto thread = not_null<Data::Thread*>(
 		static_cast<Data::Thread*>(history.operator->()));
 	auto action = Api::SendAction(thread);
+	const auto markupValue = effect.value(QStringLiteral("reply_markup"));
+	if (!markupValue.isUndefined()) {
+		auto markup = ParsePluginReplyMarkup(markupValue);
+		if (!markup) return;
+		action.options.replyMarkup = std::make_shared<MTPReplyMarkup>(
+			std::move(*markup));
+	}
 	const auto replyTo = effect.value(QStringLiteral("replyToMsg"));
 	if (!replyTo.isUndefined() && !replyTo.isNull()) {
 		const auto id = SafeJsonInteger(replyTo);

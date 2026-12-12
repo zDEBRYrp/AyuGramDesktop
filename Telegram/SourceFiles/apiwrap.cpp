@@ -5244,6 +5244,10 @@ void ApiWrap::sendMessage(
 			sendFlags |= MTPmessages_SendMessage::Flag::f_silent;
 			mediaFlags |= MTPmessages_SendMedia::Flag::f_silent;
 		}
+		if (isLast && action.options.replyMarkup) {
+			sendFlags |= MTPmessages_SendMessage::Flag::f_reply_markup;
+			mediaFlags |= MTPmessages_SendMedia::Flag::f_reply_markup;
+		}
 		const auto sendingNormalized = reverseLocalPremiumEmoji(sending, history);
 		const auto sentEntities = Api::EntitiesToMTP(
 			_session,
@@ -5402,7 +5406,9 @@ void ApiWrap::sendMessage(
 					Data::WebPageForMTP(message.webPage, true),
 					msgText,
 					MTP_long(randomId),
-					MTPReplyMarkup(),
+					(isLast && action.options.replyMarkup
+						? *action.options.replyMarkup
+						: MTPReplyMarkup()),
 					sentEntities,
 					MTP_int(action.options.scheduled),
 					MTP_int(action.options.scheduleRepeatPeriod),
@@ -5423,7 +5429,9 @@ void ApiWrap::sendMessage(
 					Data::Histories::ReplyToPlaceholder(),
 					msgText,
 					MTP_long(randomId),
-					MTPReplyMarkup(),
+					(isLast && action.options.replyMarkup
+						? *action.options.replyMarkup
+						: MTPReplyMarkup()),
 					sentEntities,
 					MTP_int(action.options.scheduled),
 					MTP_int(action.options.scheduleRepeatPeriod),
@@ -5796,6 +5804,7 @@ void ApiWrap::sendMediaWithRandomId(
 		| (options.shortcutId ? Flag::f_quick_reply_shortcut : Flag(0))
 		| (options.effectId ? Flag::f_effect : Flag(0))
 		| (options.suggest ? Flag::f_suggested_post : Flag(0))
+		| (options.replyMarkup ? Flag::f_reply_markup : Flag(0))
 		| (options.invertCaption ? Flag::f_invert_media : Flag(0))
 		| (starsPaid ? Flag::f_allow_paid_stars : Flag(0));
 
@@ -5818,7 +5827,7 @@ void ApiWrap::sendMediaWithRandomId(
 				: media),
 			MTP_string(caption.text),
 			MTP_long(randomId),
-			MTPReplyMarkup(),
+			(options.replyMarkup ? *options.replyMarkup : MTPReplyMarkup()),
 			sentEntities,
 			MTP_int(options.scheduled),
 			MTP_int(options.scheduleRepeatPeriod),

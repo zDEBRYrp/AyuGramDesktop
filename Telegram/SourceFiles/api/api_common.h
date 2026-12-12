@@ -41,6 +41,7 @@ struct SendOptions {
 	bool fromStickerSet = false;
 	crl::time ttlSeconds = 0;
 	SuggestOptions suggest;
+	std::shared_ptr<const MTPReplyMarkup> replyMarkup;
 
 	[[nodiscard]] bool sendSilent() const;
 

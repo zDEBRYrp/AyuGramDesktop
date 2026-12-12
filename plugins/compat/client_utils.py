@@ -1391,9 +1391,6 @@ def send_message(params, parse_mode=None, *, account=None):
 	if params.get("params") is not None:
 		raise NotImplementedError("send_message params are not supported yet")
 	if photo or document or path is not None:
-		if params.get("replyMarkup") is not None:
-			raise NotImplementedError(
-				"replyMarkup for local-file uploads is not supported by the Desktop sendFiles bridge")
 		if photo and document:
 			raise ValueError("send_message cannot send photo and document together")
 		caption = params.get("message") or params.get("caption", "")
@@ -1412,6 +1409,7 @@ def send_message(params, parse_mode=None, *, account=None):
 			entities = None
 		return _send_file(mediaType, peer, path, caption=caption,
 			account=account, parse_mode=parse_mode, entities=entities,
+			replyMarkup=params.get("replyMarkup"),
 			high_quality=params.get("sendingHighQuality", False),
 			stars=params.get("stars", 0),
 			quick_reply_shortcut_id=params.get("quick_reply_shortcut_id", 0),
@@ -1509,7 +1507,7 @@ def _send_file(media_type, peer, path, *, caption="", account=None,
 		parse_mode = kwargs.pop("parse_mode")
 	allowed = {"replyToMsg", "replyToTopMsg", "notify", "scheduleDate",
 		"scheduleRepeatPeriod", "effect_id", "hasMediaSpoilers", "ttl",
-		"stars", "quick_reply_shortcut_id", "invert_media"}
+		"stars", "quick_reply_shortcut_id", "invert_media", "replyMarkup"}
 	unsupported = set(kwargs) - allowed
 	if unsupported:
 		option = sorted(unsupported)[0]
@@ -1526,6 +1524,8 @@ def _send_file(media_type, peer, path, *, caption="", account=None,
 		effect["entities"] = entities
 	if media_type == "photo":
 		effect["high_quality"] = high_quality
+	if kwargs.get("replyMarkup") is not None:
+		effect["reply_markup"] = _rpc_reply_markup(kwargs["replyMarkup"])
 	if type(kwargs.get("hasMediaSpoilers", False)) is not bool:
 		raise TypeError("hasMediaSpoilers must be a boolean")
 	effect["hasMediaSpoilers"] = kwargs.get("hasMediaSpoilers", False)
