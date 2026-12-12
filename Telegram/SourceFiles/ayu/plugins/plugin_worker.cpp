@@ -1268,6 +1268,44 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();
+	} else if (method == QStringLiteral("channels.getMessages")) {
+		const auto channelId = SafeJsonInteger(
+			params.value(QStringLiteral("channel_id")));
+		bool hashValid = false;
+		const auto accessHash = params.value(QStringLiteral("access_hash"))
+			.toString().toLongLong(&hashValid);
+		const auto values = params.value(QStringLiteral("id")).toArray();
+		if (!channelId || *channelId <= 0 || !hashValid
+			|| values.isEmpty() || values.size() > 100) {
+			complete({}, QStringLiteral("CHANNEL_MESSAGES_PARAMS_INVALID"));
+			return;
+		}
+		auto ids = QVector<MTPInputMessage>();
+		ids.reserve(values.size());
+		for (const auto &value : values) {
+			const auto id = SafeJsonInteger(value);
+			if (!id || *id <= 0 || *id > INT_MAX) {
+				complete({}, QStringLiteral("CHANNEL_MESSAGES_PARAMS_INVALID"));
+				return;
+			}
+			ids.push_back(MTP_inputMessageID(MTP_int(int(*id))));
+		}
+		session->api().request(MTPchannels_GetMessages(
+			MTP_inputChannel(MTP_long(*channelId), MTP_long(accessHash)),
+			MTP_vector<MTPInputMessage>(std::move(ids))
+		)).done([complete](const MTPmessages_Messages &result) {
+			mtpBuffer serialized;
+			result.write(serialized);
+			if (serialized.isEmpty()) {
+				complete({}, QStringLiteral("EMPTY_RESPONSE"));
+				return;
+			}
+			const auto *from = serialized.constData();
+			complete(QJsonObject{{QStringLiteral("__tl_dump__"),
+				MTP::details::DumpToText(from, from + serialized.size())}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
 	} else if (method == QStringLiteral("messages.getMessages")) {
 		const auto values = params.value(QStringLiteral("id")).toArray();
 		if (values.isEmpty() || values.size() > 100) {

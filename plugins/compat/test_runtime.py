@@ -1748,6 +1748,49 @@ class Plugin(BasePlugin):
         self.assertEqual(self.runtime._plugins["get_messages"][0]
             .get_setting("result"), ("messages", 42, "hello", None))
 
+    def test_get_channel_messages_decodes_tl_response_for_request_callback(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("get_channel_messages", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from java.lang import Integer
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_channels_getMessages()
+        request.channel = TLRPC.TL_inputChannel(123, 456789)
+        request.id.add(Integer(42))
+        send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", (response.__tl_type__,
+            response.messages[0].id, response.messages[0].message,
+            getattr(error, "text", None)))
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "check", {})
+        self.assertEqual(effects[0]["method"], "channels.getMessages")
+        self.assertEqual(effects[0]["params"], {
+            "channel_id": 123, "access_hash": "456789", "id": [42]})
+        dump = '''{ channelMessages
+  messages: [ vector<0x00000000> (1)
+    { message
+      id: 42 [INT],
+      message: "hello from channel" [STRING]
+    },
+  ]
+}'''
+        with collect_effects():
+            dispatch(self.runtime, {"op": "request_result",
+                "request_id": effects[0]["request_id"],
+                "response": {"__tl_dump__": dump}})
+        self.assertEqual(self.runtime._plugins["get_channel_messages"][0]
+            .get_setting("result"), ("channelMessages", 42,
+                "hello from channel", None))
+
     def test_get_chats_decodes_tl_response_for_request_callback(self):
         from desktop_effects import collect_effects
         from worker import dispatch

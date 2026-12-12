@@ -449,6 +449,21 @@ def send_request(request, callback, *, account=None):
 				or item <= 0 or item > 2147483647 for item in ids):
 			raise ValueError("messages.getMessages requires positive message ids")
 		params = {"id": ids}
+	elif request.method == "channels.getMessages":
+		channel = getattr(request, "channel", None)
+		channel_id = getattr(channel, "channel_id", None)
+		access_hash = getattr(channel, "access_hash", None)
+		if (isinstance(channel_id, bool) or not isinstance(channel_id, int)
+				or channel_id <= 0 or isinstance(access_hash, bool)
+				or not isinstance(access_hash, int)):
+			raise ValueError("channels.getMessages requires a valid InputChannel")
+		ids = list(request.id)
+		if not ids or len(ids) > 100 or any(isinstance(item, bool)
+				or not isinstance(item, int) or item <= 0 or item > 2147483647
+				for item in ids):
+			raise ValueError("channels.getMessages requires 1 to 100 positive message ids")
+		params = {"channel_id": channel_id,
+			"access_hash": str(access_hash), "id": ids}
 	elif request.method == "messages.getChats":
 		ids = list(request.id)
 		if not ids or len(ids) > 100 or any(isinstance(item, bool)

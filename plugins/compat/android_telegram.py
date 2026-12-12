@@ -1885,6 +1885,15 @@ class _GetMessages(TLRequest):
 		self.id = _MutableVector()
 
 
+class _GetChannelMessages(TLRequest):
+	method = "channels.getMessages"
+
+	def __init__(self):
+		super().__init__()
+		self.channel = None
+		self.id = _MutableVector()
+
+
 class _GetChats(TLRequest):
 	method = "messages.getChats"
 
@@ -5175,6 +5184,7 @@ def install_modules():
 		TL_inputDialogPeerFolder=_InputDialogPeerFolder,
 		TL_inputDialogPeerCommunity=_InputDialogPeerCommunity,
 		TL_messages_getMessages=_GetMessages,
+		TL_channels_getMessages=_GetChannelMessages,
 		TL_messages_getChats=_GetChats,
 		TL_users_getUsers=_GetUsers,
 		TL_messages_readMessageContents=_ReadMessageContents,
