@@ -15,6 +15,7 @@
 #include <QtCore/QSet>
 #include <QtCore/QSignalBlocker>
 #include <QtCore/QUrl>
+#include <QtCore/QUrlQuery>
 #include <QtCore/QStringList>
 #include <QtCore/QUuid>
 #include <QtNetwork/QNetworkAccessManager>
@@ -53,6 +54,19 @@ QString NormalizeRepositoryUrl(const QString &input, QUrl *indexUrl) {
 	auto url = QUrl(input.trimmed());
 	if (!url.isValid() || url.scheme() != QStringLiteral("https")
 		|| url.host().isEmpty() || !url.userInfo().isEmpty()) return {};
+	if ((url.host().compare(QStringLiteral("t.me"), Qt::CaseInsensitive) == 0
+			|| url.host().compare(QStringLiteral("telegram.me"), Qt::CaseInsensitive) == 0)
+		&& url.path() == QStringLiteral("/exteraPluginRepo")) {
+		const auto sharedGitUrl = QUrlQuery(url).queryItemValue(
+			QStringLiteral("git"), QUrl::FullyDecoded);
+		const auto target = QUrl(sharedGitUrl);
+		if (sharedGitUrl.isEmpty()
+			|| target.host().compare(QStringLiteral("t.me"), Qt::CaseInsensitive) == 0
+			|| target.host().compare(QStringLiteral("telegram.me"), Qt::CaseInsensitive) == 0) {
+			return {};
+		}
+		return NormalizeRepositoryUrl(sharedGitUrl, indexUrl);
+	}
 	if (url.host().compare(QStringLiteral("github.com"), Qt::CaseInsensitive) == 0) {
 		const auto parts = url.path().split('/', Qt::SkipEmptyParts);
 		if (parts.size() < 2) return {};
@@ -97,7 +111,7 @@ public:
 		setWindowTitle(QStringLiteral("Каталог плагинов exteraGram"));
 		resize(680, 480);
 		auto layout = new QVBoxLayout(this);
-		layout->addWidget(new QLabel(QStringLiteral("Добавляйте Git-репозитории с extera-plugins.json и устанавливайте плагины из каталога."), this));
+		layout->addWidget(new QLabel(QStringLiteral("Добавляйте Git-репозитории с extera-plugins.json или ссылки exteraGram на Git-каталог и устанавливайте плагины из каталога."), this));
 		auto repositoryRow = new QHBoxLayout();
 		_repositories = new QComboBox(this);
 		auto add = new QPushButton(QStringLiteral("Добавить репозиторий"), this);
@@ -167,13 +181,13 @@ private:
 	void addRepository() {
 		bool accepted = false;
 		const auto text = QInputDialog::getText(this, QStringLiteral("Добавить репозиторий"),
-			QStringLiteral("GitHub URL или HTTPS URL файла extera-plugins.json:"),
+			QStringLiteral("GitHub URL, HTTPS URL файла extera-plugins.json или ссылка exteraGram на Git-каталог:"),
 			QLineEdit::Normal, {}, &accepted).trimmed();
 		if (!accepted || text.isEmpty()) return;
 		QUrl index;
 		const auto normalized = NormalizeRepositoryUrl(text, &index);
 		if (normalized.isEmpty()) {
-			showError(QStringLiteral("Нужен HTTPS URL GitHub-репозитория либо прямой HTTPS URL extera-plugins.json."));
+			showError(QStringLiteral("Нужен HTTPS URL GitHub-репозитория, прямой URL extera-plugins.json или ссылка exteraGram на Git-каталог."));
 			return;
 		}
 		for (const auto &existing : _repositoryUrls) {
