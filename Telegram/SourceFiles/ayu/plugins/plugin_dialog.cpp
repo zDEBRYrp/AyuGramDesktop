@@ -101,6 +101,29 @@ QString NormalizeRepositoryUrl(const QString &input, QUrl *indexUrl) {
 	return url.toString(QUrl::FullyEncoded);
 }
 
+QUrl GitHubMirrorIndexUrl(const QUrl &indexUrl) {
+	if (indexUrl.host().compare(QStringLiteral("raw.githubusercontent.com"),
+			Qt::CaseInsensitive) != 0) {
+		return {};
+	}
+	const auto parts = indexUrl.path(QUrl::FullyDecoded).split('/', Qt::SkipEmptyParts);
+	if (parts.size() < 4 || parts.back() != QStringLiteral("extera-plugins.json")) {
+		return {};
+	}
+	const auto safePart = [](const QString &part) {
+		return QRegularExpression(QStringLiteral("^[A-Za-z0-9_.-]+$")).match(part).hasMatch();
+	};
+	if (!safePart(parts.at(0)) || !safePart(parts.at(1)) || !safePart(parts.at(2))) {
+		return {};
+	}
+	for (auto i = 3; i != parts.size(); ++i) {
+		if (!safePart(parts.at(i))) return {};
+	}
+	const auto path = QStringLiteral("/gh/%1/%2@%3/%4")
+		.arg(parts.at(0), parts.at(1), parts.at(2), parts.mid(3).join('/'));
+	return QUrl(QStringLiteral("https://cdn.jsdelivr.net") + path);
+}
+
 class CatalogDialog final : public QDialog {
 public:
 	CatalogDialog(Manager *manager, QString workingDirectory, std::function<void()> installed)
@@ -221,6 +244,10 @@ private:
 		QUrl indexUrl;
 		if (value.isEmpty() || NormalizeRepositoryUrl(value, &indexUrl).isEmpty()) return;
 		_status->setText(QStringLiteral("Загружаю индекс…"));
+		fetchIndex(indexUrl, generation, true);
+	}
+
+	void fetchIndex(const QUrl &indexUrl, quint64 generation, bool allowMirror) {
 		QNetworkRequest request(indexUrl);
 		request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 		auto reply = _network.get(request);
@@ -230,7 +257,7 @@ private:
 			bytes->append(reply->readAll());
 			if (bytes->size() > 1024 * 1024) reply->abort();
 		});
-		connect(reply, &QNetworkReply::finished, this, [this, reply, indexUrl, generation, bytes] {
+		connect(reply, &QNetworkReply::finished, this, [this, reply, indexUrl, generation, bytes, allowMirror] {
 			bytes->append(reply->readAll());
 			const auto networkError = reply->error();
 			const auto errorText = reply->errorString();
@@ -241,6 +268,12 @@ private:
 				return;
 			}
 			if (networkError != QNetworkReply::NoError) {
+				const auto mirror = allowMirror ? GitHubMirrorIndexUrl(indexUrl) : QUrl();
+				if (mirror.isValid() && !mirror.isEmpty()) {
+					_status->setText(QStringLiteral("raw.githubusercontent.com недоступен, пробую jsDelivr…"));
+					fetchIndex(mirror, generation, false);
+					return;
+				}
 				_status->setText(QStringLiteral("Ошибка загрузки: ") + errorText);
 				return;
 			}
