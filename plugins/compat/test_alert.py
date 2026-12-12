@@ -76,8 +76,11 @@ class Dialog(BasePlugin):
         self.builder = AlertDialogBuilder(None, AlertDialogBuilder.ALERT_TYPE_LOADING)
         self.builder.set_title("Progress").set_message("Working")
         self.builder.set_progress(15)
+        self.builder.set_positive_button("Stop", self.progress_action)
+        self.builder.set_items(["Pause"], self.progress_action)
         self.builder.set_on_cancel_listener(lambda builder: self.set_setting("progress_cancel", True))
         self.builder.show()
+    def progress_action(self, builder, which): self.set_setting("progress_action", which)
     def update_progress(self, view): self.builder.set_progress(64)
     def update_button(self, view):
         button = self.builder.get_button(AlertDialogBuilder.BUTTON_POSITIVE)
@@ -189,6 +192,9 @@ class Dialog(BasePlugin):
 		effect = self._show(row=1)
 		self.assertEqual(effect["progress_style"], 1)
 		self.assertEqual(effect["progress"], 15)
+		self.assertEqual([(button["which"], button["text"], button["role"])
+			for button in effect["buttons"]], [(-1, "Stop", "action"),
+				(0, "Pause", "item")])
 		with collect_effects() as effects:
 			self.runtime.invoke_setting_action("dialog", 2)
 		self.assertEqual(effects, [{"type": "update_alert_progress",
@@ -197,6 +203,18 @@ class Dialog(BasePlugin):
 			"dialog_id": effect["dialog_id"], "cancelled": True})
 		self.assertTrue(self.runtime._plugins["dialog"][0]
 			.get_setting("progress_cancel"))
+
+	def test_progress_dialog_buttons_and_items_route_callbacks(self):
+		effect = self._show(row=1)
+		dispatch(self.runtime, {"op": "alert_dialog_action",
+			"dialog_id": effect["dialog_id"], "which": -1})
+		plugin = self.runtime._plugins["dialog"][0]
+		self.assertEqual(plugin.get_setting("progress_action"), -1)
+		dispatch(self.runtime, {"op": "alert_dialog_action",
+			"dialog_id": effect["dialog_id"], "which": 0})
+		self.assertEqual(plugin.get_setting("progress_action"), 0)
+		dispatch(self.runtime, {"op": "alert_dialog_closed",
+			"dialog_id": effect["dialog_id"], "cancelled": False})
 
 	def test_message_dialog_rejects_progress_updates(self):
 		from ui.alert import AlertDialogBuilder

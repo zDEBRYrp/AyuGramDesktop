@@ -259,8 +259,6 @@ class AlertDialogBuilder:
 			raise RuntimeError("AlertDialogBuilder must be shown from a plugin callback")
 		if self._dialog_id is not None:
 			raise RuntimeError("A dismissed dialog builder cannot be shown again")
-		if self.progress_style != ALERT_TYPE_MESSAGE and (self.buttons or self.items):
-			raise NotImplementedError("Progress dialog buttons and items are unavailable on Desktop")
 		self._dialog_id = next(_ids)
 		_dialogs[self._dialog_id] = (plugin, self)
 		view = self._view.serialize(self) if self._view is not None else None

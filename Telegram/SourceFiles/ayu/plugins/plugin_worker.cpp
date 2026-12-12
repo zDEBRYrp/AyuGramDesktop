@@ -48,6 +48,7 @@
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QProgressDialog>
+#include <QtWidgets/QProgressBar>
 #include <QtWidgets/QVBoxLayout>
 #include <QtWidgets/QHBoxLayout>
 #include <QtWidgets/QLabel>
@@ -619,22 +620,53 @@ void ApplyAlertDialogEffect(Worker *worker, const QJsonObject &effect) {
 		dialog = messageDialog;
 	} else {
 		const auto spinner = (*progressStyle == 2);
-		const auto cancelText = effect.value(QStringLiteral("cancelable")).toBool(true)
-			? QStringLiteral("Cancel")
-			: QString();
-		auto progressDialog = new QProgressDialog(message.toString(),
-			cancelText, 0, spinner ? 0 : 100, parentWidget);
+		auto progressDialog = new QDialog(parentWidget);
 		progressDialog->setWindowTitle(title.toString());
 		progressDialog->setWindowModality(Qt::WindowModal);
-		progressDialog->setMinimumDuration(0);
-		progressDialog->setAutoClose(false);
-		progressDialog->setAutoReset(false);
-		progressDialog->setValue(int(*progress));
-		QObject::connect(progressDialog, &QProgressDialog::canceled,
-			progressDialog, [progressDialog] {
-			progressDialog->setProperty("ayugramCancelled", true);
-			progressDialog->reject();
-		});
+		auto layout = new QVBoxLayout(progressDialog);
+		if (!message.toString().isEmpty()) {
+			auto label = new QLabel(message.toString(), progressDialog);
+			label->setWordWrap(true);
+			layout->addWidget(label);
+		}
+		auto bar = new QProgressBar(progressDialog);
+		bar->setRange(spinner ? 0 : 0, spinner ? 0 : 100);
+		if (!spinner) bar->setValue(int(*progress));
+		layout->addWidget(bar);
+		const auto workerGuard = QPointer<Worker>(worker);
+		for (const auto &value : buttons) {
+			if (!value.isObject()) continue;
+			const auto button = value.toObject();
+			const auto text = button.value(QStringLiteral("text"));
+			const auto which = SafeJsonInteger(button.value(QStringLiteral("which")));
+			if (!text.isString() || !which || *which < INT_MIN || *which > INT_MAX) {
+				continue;
+			}
+			auto nativeButton = new QPushButton(text.toString(), progressDialog);
+			const auto enabled = button.value(QStringLiteral("enabled"));
+			if (enabled.isBool()) nativeButton->setEnabled(enabled.toBool());
+			layout->addWidget(nativeButton);
+			const auto clickedWhich = int(*which);
+			QObject::connect(nativeButton, &QPushButton::clicked,
+				progressDialog, [workerGuard, dialogId, progressDialog, clickedWhich] {
+				progressDialog->setProperty("ayugramButtonClicked", true);
+				progressDialog->setProperty("ayugramCancelled", clickedWhich == -2);
+				RequestAlertDialogCallback(workerGuard, dialogId,
+					QStringLiteral("alert_dialog_action"), clickedWhich);
+				if (clickedWhich == -2) progressDialog->reject();
+				else progressDialog->accept();
+			});
+		}
+		if (buttons.isEmpty()
+			&& effect.value(QStringLiteral("cancelable")).toBool(true)) {
+			auto cancel = new QPushButton(QStringLiteral("Cancel"), progressDialog);
+			layout->addWidget(cancel);
+			QObject::connect(cancel, &QPushButton::clicked,
+				progressDialog, [progressDialog] {
+				progressDialog->setProperty("ayugramCancelled", true);
+				progressDialog->reject();
+			});
+		}
 		dialog = progressDialog;
 	}
 	dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -715,9 +747,14 @@ void UpdateAlertProgressEffect(const QJsonObject &effect) {
 	const auto progress = SafeJsonInteger(
 		effect.value(QStringLiteral("progress")));
 	if (!dialogId || !progress || *progress < 0 || *progress > 100) return;
-	const auto dialog = qobject_cast<QProgressDialog*>(
-		AlertDialogs().value(*dialogId).data());
-	if (dialog) dialog->setValue(int(*progress));
+	const auto dialog = AlertDialogs().value(*dialogId);
+	if (const auto progressDialog = qobject_cast<QProgressDialog*>(dialog.data())) {
+		progressDialog->setValue(int(*progress));
+	} else if (dialog) {
+		if (const auto bar = dialog->findChild<QProgressBar*>()) {
+			bar->setValue(int(*progress));
+		}
+	}
 }
 
 void UpdateAlertButtonEffect(const QJsonObject &effect) {
