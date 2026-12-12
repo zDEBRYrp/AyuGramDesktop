@@ -13,6 +13,11 @@ class RuntimeTests(unittest.TestCase):
 
     def tearDown(self):
         self.runtime.close()
+        from android_telegram import _DesktopFile, _DesktopPluginsController
+        from file_utils import get_plugins_dir
+        controller = _DesktopPluginsController.getInstance()
+        controller._registry = None
+        controller.pluginsDir = _DesktopFile(get_plugins_dir())
         self.directory.cleanup()
 
     def test_desktop_message_exposes_tl_peer_objects(self):
@@ -291,6 +296,127 @@ class ControllerModel(BasePlugin):
             "plugin_id": "controller_model"}])
         self.runtime.unload("controller_model")
         self.assertEqual(controller.plugins.values().toArray(), [])
+
+    def test_exteragram_python_engine_installs_and_updates_plugins(self):
+        from registry import PluginRegistry
+        from com.exteragram.messenger.plugins import PluginsController
+
+        plugins_dir = self.root / "managed-plugins"
+        registry = PluginRegistry(self.root / "registry.json")
+        controller = PluginsController.getInstance()
+        controller._registry = registry
+        original = plugins_dir / "engine_update.plugin"
+        plugins_dir.mkdir()
+        original.write_text(
+            '__id__ = "engine_update"\n__name__ = "Old name"\n'
+            '__version__ = "1"\n'
+            'from base_plugin import BasePlugin\n'
+            'class EngineUpdate(BasePlugin):\n'
+            '    def on_plugin_load(self): self.set_setting("loaded", "old")\n',
+            encoding="utf-8")
+        registry.register(original)
+        registry.enable("engine_update", self.runtime)
+
+        candidate = self.root / "engine-update.tmp"
+        candidate.write_text(
+            '__id__ = "engine_update"\n__name__ = "New name"\n'
+            '__version__ = "2"\n'
+            'from base_plugin import BasePlugin\n'
+            'class EngineUpdate(BasePlugin):\n'
+            '    def on_plugin_load(self): self.set_setting("loaded", "new")\n',
+            encoding="utf-8")
+        engine = controller.engines["python"]
+        self.assertIsNotNone(engine)
+        validation = engine.validatePluginFromFile(self.plugin(
+            "engine_validation", "class EngineValidation(BasePlugin):\n    pass\n"))
+        self.assertIsNone(validation.getError())
+        self.assertEqual(validation.getPlugin().getId(), "engine_validation")
+
+        class Callback:
+            result = "not called"
+            def run(self, value): self.result = value
+
+        callback = Callback()
+        engine.loadPluginFromFile(candidate, None, callback)
+        self.assertIsNone(callback.result)
+        self.assertEqual(registry.entries["engine_update"]["metadata"]["version"], "2")
+        self.assertTrue(registry.entries["engine_update"]["enabled"])
+        self.assertEqual(self.runtime._plugins["engine_update"][0].get_setting(
+            "loaded"), "new")
+        self.assertEqual(original.read_text(encoding="utf-8"), candidate.read_text(encoding="utf-8"))
+
+    def test_exteragram_python_engine_rolls_back_failed_plugin_update(self):
+        from registry import PluginRegistry
+        from com.exteragram.messenger.plugins import PluginsController
+
+        plugins_dir = self.root / "managed-plugins"
+        plugins_dir.mkdir()
+        registry = PluginRegistry(self.root / "registry.json")
+        controller = PluginsController.getInstance()
+        controller._registry = registry
+        installed = plugins_dir / "engine_rollback.plugin"
+        installed.write_text(
+            '__id__ = "engine_rollback"\n__name__ = "Working version"\n'
+            'from base_plugin import BasePlugin\n'
+            'class EngineRollback(BasePlugin):\n'
+            '    def on_plugin_load(self): self.set_setting("alive", True)\n',
+            encoding="utf-8")
+        registry.register(installed)
+        registry.enable("engine_rollback", self.runtime)
+        old_source = installed.read_bytes()
+        old_sha = registry.entries["engine_rollback"]["sha256"]
+
+        candidate = self.root / "broken-update.tmp"
+        candidate.write_text(
+            '__id__ = "engine_rollback"\n__name__ = "Broken version"\n'
+            'from base_plugin import BasePlugin\n'
+            'class EngineRollback(BasePlugin):\n'
+            '    def on_plugin_load(self): raise RuntimeError("rejected")\n',
+            encoding="utf-8")
+        engine = controller.engines["python"]
+
+        class Callback:
+            result = None
+            def run(self, value): self.result = value
+
+        callback = Callback()
+        error = engine.loadPluginFromFile(candidate, None, callback)
+        self.assertIn("rejected", error)
+        self.assertEqual(callback.result, error)
+        self.assertEqual(installed.read_bytes(), old_source)
+        self.assertEqual(registry.entries["engine_rollback"]["sha256"], old_sha)
+        self.assertTrue(self.runtime.is_loaded("engine_rollback"))
+        self.assertTrue(registry.entries["engine_rollback"]["enabled"])
+
+    def test_exteragram_install_dialog_registers_plugin_after_confirmation(self):
+        from registry import PluginRegistry
+        from com.exteragram.messenger.plugins import PluginsController
+        from runtime import _plugin_scope
+        from ui.alert import BUTTON_POSITIVE, dispatch_action
+        from desktop_effects import collect_effects
+
+        registry = PluginRegistry(self.root / "registry.json")
+        controller = PluginsController.getInstance()
+        controller._registry = registry
+        plugins_dir = self.root / "managed-plugins"
+        plugins_dir.mkdir()
+        from android_telegram import _DesktopFile
+        controller.pluginsDir = _DesktopFile(str(plugins_dir))
+        installer_path = self.plugin(
+            "installer_host", "class InstallerHost(BasePlugin):\n    pass\n")
+        self.runtime.load(installer_path)
+        candidate = self.plugin(
+            "install_candidate", "class InstallCandidate(BasePlugin):\n    pass\n")
+        with _plugin_scope(self.runtime._plugins["installer_host"][0]):
+            with collect_effects() as effects:
+                controller.showInstallDialog(None, str(candidate), True)
+        alert = next(effect for effect in effects
+                     if effect["type"] == "alert_dialog")
+        self.assertEqual(alert["message"], "install_candidate")
+        with collect_effects() as install_effects:
+            dispatch_action(alert["dialog_id"], BUTTON_POSITIVE)
+        self.assertTrue(self.runtime.is_loaded("install_candidate"), install_effects)
+        self.assertTrue(registry.entries["install_candidate"]["enabled"])
 
     def test_registered_hook_and_settings(self):
         path = self.plugin("hello", '''

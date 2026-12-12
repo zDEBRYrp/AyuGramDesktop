@@ -128,6 +128,8 @@ def main():
         configure(registry.path.parent / "data")
     runtime = PluginRuntime(
         registry.path.parent / "libs" if registry is not None else None)
+    from android_telegram import _DesktopPluginsController
+    _DesktopPluginsController.getInstance()._registry = registry
     output = sys.stdout
     try:
         for line in sys.stdin:

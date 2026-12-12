@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import base64
+import copy
 import io
 import json
+import os
 import re
 import shutil
 import stat
 import sys
 import tempfile
+import threading
 import types
 import uuid
 from dataclasses import dataclass
@@ -596,6 +599,7 @@ def _menu_condition_matches(expression, context):
 
 class PluginRuntime:
     def __init__(self, dependency_dir=None):
+        self._operation_lock = threading.RLock()
         self._plugins = {}
         self._selected_account = None
         self._managed_import_paths = set()
@@ -606,6 +610,8 @@ class PluginRuntime:
         self._dependency_dir = Path(dependency_dir) if dependency_dir is not None else None
         from android_telegram import install_modules
         self._android_telegram_modules = install_modules()
+        from android_telegram import _DesktopPluginsController
+        _DesktopPluginsController.getInstance()._runtime = self
 
     def set_selected_account(self, account):
         from client_utils import set_default_account
@@ -647,6 +653,12 @@ class PluginRuntime:
         install_requirements(requirements, self._dependency_dir)
 
     def load(self, path: Path, settings=None, expected_sha256=None, notify_start=True,
+             dependency_requirements=None):
+        with self._operation_lock:
+            return self._load(path, settings, expected_sha256, notify_start,
+                dependency_requirements)
+
+    def _load(self, path: Path, settings=None, expected_sha256=None, notify_start=True,
              dependency_requirements=None):
         inspection = inspect_source(path)
         if expected_sha256 is not None and inspection.sha256 != expected_sha256:
@@ -766,6 +778,10 @@ class PluginRuntime:
             raise
 
     def unload(self, plugin_id):
+        with self._operation_lock:
+            return self._unload(plugin_id)
+
+    def _unload(self, plugin_id):
         plugin, module_name = self._plugins.pop(plugin_id)
         from android_telegram import _DesktopPluginsController
         _DesktopPluginsController.getInstance().plugins.pop(plugin_id, None)
@@ -819,6 +835,146 @@ class PluginRuntime:
             extraction = self._extracts.pop(plugin_id, None)
             if extraction is not None:
                 shutil.rmtree(extraction, ignore_errors=True)
+
+    def load_plugin_from_file(self, path, registry, plugin_metadata=None):
+        with self._operation_lock:
+            return self._load_plugin_from_file(path, registry, plugin_metadata)
+
+    def _load_plugin_from_file(self, path, registry, plugin_metadata=None):
+        """Install or update a Python plugin using exteraGram's engine contract."""
+        source_path = Path(path).resolve(strict=True)
+        if source_path.suffix.lower() in {".elyx", ".eaf"}:
+            raise ValueError("Elyx archives must be handled by the Elyx engine")
+        if source_path.stat().st_size > 64 * 1024 * 1024:
+            raise ValueError("Plugin source exceeds 64 MiB")
+
+        inspection_path = source_path
+        temporary_inspection = None
+        if source_path.suffix.lower() not in {".plugin", ".py"}:
+            descriptor, name = tempfile.mkstemp(suffix=".plugin")
+            temporary_inspection = Path(name)
+            try:
+                with os.fdopen(descriptor, "wb") as destination, source_path.open("rb") as source:
+                    shutil.copyfileobj(source, destination, length=1024 * 1024)
+                inspection_path = temporary_inspection
+            except BaseException:
+                temporary_inspection.unlink(missing_ok=True)
+                raise
+        try:
+            inspection = inspect_source(inspection_path)
+        finally:
+            if temporary_inspection is not None:
+                temporary_inspection.unlink(missing_ok=True)
+
+        metadata = inspection.metadata
+        validate_sdk_version(metadata)
+        plugin_id = metadata.get("id")
+        if not isinstance(plugin_id, str) or not re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", plugin_id):
+            raise ValueError("Plugin ID is missing or cannot be used as a file name")
+        if not isinstance(metadata.get("name"), str) or not metadata["name"]:
+            raise ValueError("Plugin needs a literal __name__")
+        if plugin_metadata is not None:
+            expected_id = getattr(plugin_metadata, "getId", None)
+            expected_id = expected_id() if callable(expected_id) else getattr(
+                plugin_metadata, "id", None)
+            if expected_id is not None and expected_id != plugin_id:
+                raise ValueError("Plugin metadata ID does not match the source file")
+        if registry is None:
+            raise RuntimeError("Plugin installation requires the managed plugin registry")
+
+        from android_telegram import _DesktopPluginsController
+        controller = _DesktopPluginsController.getInstance()
+        previous_entry = copy.deepcopy(registry.entries.get(plugin_id))
+        was_loaded = self.is_loaded(plugin_id)
+        loaded_pair = self._plugins.get(plugin_id)
+        loaded_plugin = loaded_pair[0] if loaded_pair else None
+        loaded_module = (sys.modules.get(loaded_pair[1]) if loaded_pair else None)
+        loaded_path = (Path(loaded_module.__file__).resolve()
+            if loaded_module and getattr(loaded_module, "__file__", None)
+            else None)
+        settings = (copy.deepcopy(previous_entry.get("settings", {}))
+            if previous_entry is not None else
+            (loaded_plugin.export_settings() if loaded_plugin else {}))
+        if previous_entry is not None:
+            target = Path(previous_entry["path"]).resolve()
+            if target.suffix.lower() not in {".plugin", ".py"}:
+                raise ValueError("Only source Python plugins can be replaced by this engine")
+        else:
+            target_dir = Path(controller.pluginsDir.getAbsolutePath())
+            extension = source_path.suffix.lower()
+            target = (target_dir / (plugin_id + (extension
+                if extension in {".plugin", ".py"} else ".plugin"))).resolve()
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+        staged = None
+        original_bytes = target.read_bytes() if target.exists() else None
+        if previous_entry is not None and original_bytes is None:
+            raise FileNotFoundError("Installed plugin file is missing")
+        if previous_entry is not None and hashlib.sha256(
+                original_bytes).hexdigest() != previous_entry.get("sha256"):
+            raise ValueError("Installed plugin changed since it was registered")
+        try:
+            descriptor, staged_name = tempfile.mkstemp(
+                prefix=".plugin-update-", suffix=target.suffix, dir=target.parent)
+            staged = Path(staged_name)
+            with os.fdopen(descriptor, "wb") as destination, source_path.open("rb") as source:
+                shutil.copyfileobj(source, destination, length=1024 * 1024)
+            staged_inspection = inspect_source(staged)
+            if staged_inspection.sha256 != inspection.sha256:
+                raise ValueError("Plugin file changed while it was being installed")
+
+            if was_loaded:
+                self.unload(plugin_id)
+            os.replace(staged, target)
+            staged = None
+
+            registry.register(target)
+            entry = registry.entries[plugin_id]
+            entry["enabled"] = True
+            entry["settings"] = settings
+            registry.save()
+            registry.enable(plugin_id, self)
+            registry.sync_runtime_settings(self)
+            return staged_inspection
+        except BaseException as error:
+            if self.is_loaded(plugin_id):
+                try:
+                    self.unload(plugin_id)
+                except Exception:
+                    pass
+            try:
+                if original_bytes is None:
+                    target.unlink(missing_ok=True)
+                else:
+                    descriptor, restore_name = tempfile.mkstemp(
+                        prefix=".plugin-restore-", suffix=target.suffix,
+                        dir=target.parent)
+                    with os.fdopen(descriptor, "wb") as destination:
+                        destination.write(original_bytes)
+                        destination.flush()
+                        os.fsync(destination.fileno())
+                    os.replace(restore_name, target)
+                if previous_entry is None:
+                    registry.entries.pop(plugin_id, None)
+                else:
+                    registry.entries[plugin_id] = previous_entry
+                registry.save()
+                if was_loaded:
+                    if previous_entry is not None:
+                        old_sha = hashlib.sha256(original_bytes).hexdigest()
+                        if old_sha != previous_entry.get("sha256"):
+                            raise ValueError("Original plugin changed before rollback")
+                        registry._load_entry(plugin_id, previous_entry, self)
+                    elif loaded_path is not None:
+                        self.load(loaded_path, settings)
+            except Exception as rollback_error:
+                raise RuntimeError(
+                    f"Plugin update failed ({error}); rollback failed ({rollback_error})") from error
+            raise
+        finally:
+            if staged is not None:
+                staged.unlink(missing_ok=True)
 
     @staticmethod
     def _local_modules_since(previous, directory):
@@ -1262,6 +1418,10 @@ class PluginRuntime:
         return {result_field: current, "cancelled": cancelled, "plugins": delivered}
 
     def close(self):
+        with self._operation_lock:
+            return self._close()
+
+    def _close(self):
         errors = []
         if self._app_started:
             errors.extend(self.app_event(AppEvent.STOP).items())
@@ -1275,4 +1435,9 @@ class PluginRuntime:
         from client_utils import _account_contexts, set_default_account
         _account_contexts.clear()
         set_default_account(None)
+        from android_telegram import _DesktopPluginsController
+        controller = _DesktopPluginsController.getInstance()
+        if controller._runtime is self:
+            controller._runtime = None
+            controller._registry = None
         return errors

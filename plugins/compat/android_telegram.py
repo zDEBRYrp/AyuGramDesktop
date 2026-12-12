@@ -18,6 +18,7 @@ import urllib.request
 import urllib.parse
 import urllib.error
 import weakref
+from pathlib import Path
 from types import SimpleNamespace
 
 from client_utils import (get_account_context, get_hook_account,
@@ -3777,19 +3778,128 @@ class _DesktopPluginMap(dict):
 		return _DesktopJavaCollection(super().values())
 
 
+class _DesktopPluginQueue:
+	def postRunnable(self, runnable):
+		callback = getattr(runnable, "run", None)
+		if not callable(callback):
+			raise TypeError("pluginsQueue expects a Runnable")
+		return callback()
+
+
+class _DesktopPluginValidationResult:
+	def __init__(self, plugin=None, error=None):
+		self.plugin = plugin
+		self.error = error
+
+	def getPlugin(self):
+		return self.plugin
+
+	def getError(self):
+		return self.error
+
+
+class _DesktopPluginMetadata:
+	def __init__(self, metadata):
+		for key in ("id", "name", "description", "author", "version", "icon"):
+			setattr(self, key, metadata.get(key, "") or "")
+
+	def getId(self): return self.id
+	def getName(self): return self.name
+	def getDescription(self): return self.description
+	def getAuthor(self): return self.author
+	def getVersion(self): return self.version
+
+
+class _DesktopPythonPluginsEngine:
+	def __init__(self, controller):
+		self._controller = controller
+
+	def validatePluginFromFile(self, file_path):
+		try:
+			from metadata import inspect_source
+			path = str(file_path)
+			if not path.lower().endswith((".plugin", ".py")):
+				return _DesktopPluginValidationResult(error="Unsupported Python plugin file")
+			inspection = inspect_source(Path(path))
+			if inspection.warnings:
+				return _DesktopPluginValidationResult(
+					error="; ".join(inspection.warnings))
+			return _DesktopPluginValidationResult(
+				_DesktopPluginMetadata(inspection.metadata))
+		except Exception as error:
+			return _DesktopPluginValidationResult(
+				error=f"{type(error).__name__}: {error}")
+
+	def loadPluginFromFile(self, file_path, plugin_metadata=None,
+			callback=None, delegate=None):
+		try:
+			runtime = self._controller._runtime
+			if runtime is None:
+				raise RuntimeError("Python plugin engine is not active")
+			if delegate is not None:
+				raise NotImplementedError("Dependency installer delegates are unavailable")
+			runtime.load_plugin_from_file(
+				file_path, self._controller._registry, plugin_metadata)
+			result = None
+		except Exception as error:
+			result = f"{type(error).__name__}: {error}"
+		if callback is not None:
+			run = getattr(callback, "run", None)
+			if not callable(run):
+				raise TypeError("plugin callback must implement run(error)")
+			run(result)
+		return result
+
+
 class _DesktopPluginsController:
 	_instance = None
+	pluginsQueue = _DesktopPluginQueue()
 
 	def __init__(self):
 		self.plugins = _DesktopPluginMap()
 		from file_utils import get_plugins_dir
 		self.pluginsDir = _DesktopFile(get_plugins_dir())
+		self._runtime = None
+		self._registry = None
+		self.engines = {"python": _DesktopPythonPluginsEngine(self)}
 
 	@classmethod
 	def getInstance(cls):
 		if cls._instance is None:
 			cls._instance = cls()
 		return cls._instance
+
+	@classmethod
+	def getPluginEngine(cls, file_path):
+		if str(file_path).lower().endswith((".plugin", ".py")):
+			return cls.getInstance().engines["python"]
+		return None
+
+	@classmethod
+	def runOnPluginsQueue(cls, runnable):
+		return cls.pluginsQueue.postRunnable(runnable)
+
+	def showInstallDialog(self, _fragment, file_path, _from_plugin=False):
+		engine = self.getPluginEngine(file_path)
+		if engine is None:
+			raise ValueError("No plugin engine supports this file")
+		validation = engine.validatePluginFromFile(file_path)
+		plugin = validation.getPlugin()
+		if plugin is None:
+			raise ValueError(validation.getError() or "Invalid plugin file")
+		from ui.alert import AlertDialogBuilder
+		dialog = AlertDialogBuilder()
+		dialog.set_title("Install plugin")
+		dialog.set_message(plugin.getName())
+		def install(*_args):
+			error = engine.loadPluginFromFile(file_path, plugin)
+			if error:
+				from desktop_effects import emit_effect
+				emit_effect({"type": "bulletin", "text": error,
+					"duration": 5000})
+		dialog.set_positive_button("Install", install)
+		dialog.set_negative_button("Cancel")
+		return dialog.show()
 
 
 class _DesktopPlugin:
@@ -5634,7 +5744,9 @@ def install_modules():
 	)
 	messenger.MessageObject = DesktopMessage
 	messenger.R = SimpleNamespace()
-	messenger.Utilities = SimpleNamespace(Callback=_UtilitiesCallback)
+	messenger.Utilities = SimpleNamespace(
+		Callback=_UtilitiesCallback,
+		pluginsQueue=_DesktopPluginsController.pluginsQueue)
 	ui.LaunchActivity = LaunchActivity
 	tgnet.ConnectionsManager = ConnectionsManager
 	tgnet.TLRPC = SimpleNamespace(
