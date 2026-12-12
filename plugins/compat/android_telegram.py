@@ -3243,8 +3243,21 @@ class NsdManager:
 			try:
 				if self._backend is None:
 					self._backend = self._backend_factory()
-				registration = {"info": service_info, "listener": listener}
+				from extera_utils.lifecycle import capture_scope
+				scope = capture_scope()
+				registration = {
+					"info": service_info,
+					"listener": listener,
+					"callback_listener": _ScopedNsdListener(listener),
+				}
 				self._registrations[id(listener)] = registration
+				if scope is not None:
+					def unregister_on_unload():
+						with self._lock:
+							if self._registrations.get(id(listener)) is registration:
+								self.unregisterService(listener)
+					registration["cleanup"] = scope.register_cleanup(
+						unregister_on_unload)
 				registration["native"] = self._backend.register(service_info,
 					lambda status: self._registration_complete(registration, status))
 			except Exception:
@@ -3294,7 +3307,7 @@ class NsdManager:
 				return
 			if status:
 				self._registrations.pop(id(listener), None)
-			self._notify(listener, "onServiceRegistered" if not status
+			self._notify(registration["callback_listener"], "onServiceRegistered" if not status
 				else "onRegistrationFailed", registration["info"], status)
 
 	def _unregistration_complete(self, registration, status):
@@ -3302,7 +3315,7 @@ class NsdManager:
 			listener = registration["listener"]
 			if not status:
 				self._registrations.pop(id(listener), None)
-			self._notify(listener, "onServiceUnregistered" if not status
+			self._notify(registration["callback_listener"], "onServiceUnregistered" if not status
 				else "onUnregistrationFailed", registration["info"], status)
 			if status:
 				registration.pop("unregistering", None)
@@ -3321,6 +3334,25 @@ class NsdManager:
 
 	class ResolveListener:
 		pass
+
+
+class _ScopedNsdListener:
+	"""Keep asynchronous native callbacks inside their plugin lifecycle."""
+
+	def __init__(self, listener):
+		from extera_utils.lifecycle import bind
+		self._listener = listener
+		self._callbacks = {}
+		for method in ("onServiceRegistered", "onRegistrationFailed",
+				"onServiceUnregistered", "onUnregistrationFailed"):
+			callback = getattr(listener, method, None)
+			if callable(callback):
+				self._callbacks[method] = bind(callback)
+
+	def __getattr__(self, name):
+		if name in self._callbacks:
+			return self._callbacks[name]
+		return getattr(self._listener, name)
 
 
 class _AndroidColor:

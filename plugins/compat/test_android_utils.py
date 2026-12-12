@@ -179,6 +179,45 @@ class AndroidUtilsTests(unittest.TestCase):
         manager.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
         self.assertEqual(listener.failure, (info, NsdManager._FAILURE_BAD_PARAMETERS))
 
+    def test_android_nsd_registration_is_removed_when_plugin_unloads(self):
+        from android_telegram import NsdManager, NsdServiceInfo
+        from extera_utils.lifecycle import begin, plugin_context, stop
+
+        class Backend:
+            def register(self, info, callback):
+                self.register_callback = callback
+                return {"service": info}
+
+            def unregister(self, registration, callback):
+                self.unregister_callback = callback
+
+        class Listener:
+            def __init__(self):
+                self.events = []
+
+            def onServiceRegistered(self, info):
+                self.events.append("registered")
+
+            def onServiceUnregistered(self, info):
+                self.events.append("unregistered")
+
+        backend = Backend()
+        manager = NsdManager(lambda: backend)
+        info = NsdServiceInfo()
+        info.setServiceName("ADB-Lite")
+        info.setServiceType("_adblite._tcp")
+        info.setPort(5037)
+        listener = Listener()
+        begin("nsd_lifecycle_test")
+        with plugin_context("nsd_lifecycle_test"):
+            manager.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+        backend.register_callback(0)
+        self.assertEqual(listener.events, ["registered"])
+
+        stop("nsd_lifecycle_test")
+        backend.unregister_callback(0)
+        self.assertEqual(listener.events, ["registered"])
+
     def test_android_matrix_applies_fractional_scale_and_mirroring(self):
         from android_telegram import _DesktopMatrix
         from PIL import Image
