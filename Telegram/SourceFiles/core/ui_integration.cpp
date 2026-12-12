@@ -513,7 +513,7 @@ bool UiIntegration::handleUrlClickInternal(
 		&& Ayu::Plugins::HasEnabledPlugins(cWorkingDir())) {
 		const auto manager = Ayu::Plugins::Instance();
 		if (manager->active() && manager->openBrowserUrl(url,
-				crl::guard(this, [=](QJsonObject response) {
+				[this, url, context](QJsonObject response) {
 			if (!response.value(QStringLiteral("ok")).toBool()) {
 				handleUrlClickInternal(url, context, true, true);
 				return;
@@ -528,7 +528,7 @@ bool UiIntegration::handleUrlClickInternal(
 			} else if (!opened.toString().isEmpty()) {
 				handleUrlClickInternal(opened.toString(), context, true, true);
 			}
-		}))) {
+			})) {
 			return true;
 		}
 	}
