@@ -1409,6 +1409,107 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();
+	} else if (method == QStringLiteral("messages.getAvailableReactions")) {
+		const auto hash = SafeJsonInteger(params.value(QStringLiteral("hash")));
+		if (!hash || *hash < INT_MIN || *hash > INT_MAX) {
+			complete({}, QStringLiteral("AVAILABLE_REACTIONS_HASH_INVALID"));
+			return;
+		}
+		session->api().request(MTPmessages_GetAvailableReactions(
+			MTP_int(int(*hash))
+		)).done([complete](const MTPmessages_AvailableReactions &result) {
+			mtpBuffer serialized;
+			result.write(serialized);
+			if (serialized.isEmpty()) {
+				complete({}, QStringLiteral("EMPTY_RESPONSE"));
+				return;
+			}
+			const auto *from = serialized.constData();
+			complete(QJsonObject{{QStringLiteral("__tl_dump__"),
+				MTP::details::DumpToText(from, from + serialized.size())}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
+	} else if (method == QStringLiteral("messages.sendReaction")) {
+		const auto peer = params.value(QStringLiteral("peer")).toObject();
+		const auto peerId = SafeJsonInteger(peer.value(QStringLiteral("id")));
+		const auto kind = peer.value(QStringLiteral("kind")).toString();
+		bool peerHashValid = false;
+		const auto peerHash = peer.value(QStringLiteral("access_hash"))
+			.toString().toLongLong(&peerHashValid);
+		const auto messageId = SafeJsonInteger(params.value(QStringLiteral("msg_id")));
+		const auto reactionValues = params.value(QStringLiteral("reaction")).toArray();
+		const auto bigValue = params.value(QStringLiteral("big"));
+		const auto addToRecentValue = params.value(QStringLiteral("add_to_recent"));
+		if (!peerId || *peerId <= 0 || !peerHashValid || !messageId
+			|| *messageId <= 0 || *messageId > INT_MAX || !bigValue.isBool()
+			|| !addToRecentValue.isBool() || reactionValues.size() > 3
+			|| (kind != QStringLiteral("user")
+				&& kind != QStringLiteral("chat")
+				&& kind != QStringLiteral("channel"))) {
+			complete({}, QStringLiteral("SEND_REACTION_PARAMS_INVALID"));
+			return;
+		}
+		const auto inputPeer = (kind == QStringLiteral("user"))
+			? MTPInputPeer(MTP_inputPeerUser(MTP_long(*peerId), MTP_long(peerHash)))
+			: (kind == QStringLiteral("chat"))
+			? MTPInputPeer(MTP_inputPeerChat(MTP_long(*peerId)))
+			: MTPInputPeer(MTP_inputPeerChannel(MTP_long(*peerId), MTP_long(peerHash)));
+		auto reactions = QVector<MTPReaction>();
+		reactions.reserve(reactionValues.size());
+		for (const auto &value : reactionValues) {
+			if (!value.isObject()) {
+				complete({}, QStringLiteral("SEND_REACTION_VALUE_INVALID"));
+				return;
+			}
+			const auto object = value.toObject();
+			const auto reactionKind = object.value(QStringLiteral("kind")).toString();
+			if (reactionKind == QStringLiteral("emoji")) {
+				const auto emoticonValue = object.value(QStringLiteral("emoticon"));
+				const auto emoticon = emoticonValue.toString();
+				if (!emoticonValue.isString() || emoticon.isEmpty()) {
+					complete({}, QStringLiteral("SEND_REACTION_VALUE_INVALID"));
+					return;
+				}
+				reactions.push_back(MTP_reactionEmoji(MTP_string(emoticon)));
+			} else if (reactionKind == QStringLiteral("custom_emoji")) {
+				bool documentIdValid = false;
+				const auto documentId = object.value(QStringLiteral("document_id"))
+					.toString().toLongLong(&documentIdValid);
+				if (!documentIdValid || documentId <= 0) {
+					complete({}, QStringLiteral("SEND_REACTION_VALUE_INVALID"));
+					return;
+				}
+				reactions.push_back(MTP_reactionCustomEmoji(MTP_long(documentId)));
+			} else if (reactionKind == QStringLiteral("paid")) {
+				reactions.push_back(MTP_reactionPaid());
+			} else {
+				complete({}, QStringLiteral("SEND_REACTION_VALUE_INVALID"));
+				return;
+			}
+		}
+		using Flag = MTPmessages_SendReaction::Flag;
+		const auto flags = (reactions.isEmpty() ? Flag(0) : Flag::f_reaction)
+			| (bigValue.toBool() ? Flag::f_big : Flag(0))
+			| (addToRecentValue.toBool() ? Flag::f_add_to_recent : Flag(0));
+		session->api().request(MTPmessages_SendReaction(
+			MTP_flags(flags),
+			inputPeer,
+			MTP_int(int(*messageId)),
+			MTP_vector<MTPReaction>(std::move(reactions))
+		)).done([complete](const MTPUpdates &result) {
+			mtpBuffer serialized;
+			result.write(serialized);
+			if (serialized.isEmpty()) {
+				complete({}, QStringLiteral("EMPTY_RESPONSE"));
+				return;
+			}
+			const auto *from = serialized.constData();
+			complete(QJsonObject{{QStringLiteral("__tl_dump__"),
+				MTP::details::DumpToText(from, from + serialized.size())}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
 	} else if (method == QStringLiteral("messages.getPollResults")) {
 		const auto peer = params.value(QStringLiteral("peer")).toObject();
 		const auto peerId = SafeJsonInteger(peer.value(QStringLiteral("id")));

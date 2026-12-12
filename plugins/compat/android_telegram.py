@@ -2039,6 +2039,26 @@ class _GetMessageReactionsList(TLRequest):
 		self.limit = 100
 
 
+class _GetAvailableReactions(TLRequest):
+	method = "messages.getAvailableReactions"
+
+	def __init__(self):
+		super().__init__()
+		self.hash = 0
+
+
+class _SendReaction(TLRequest):
+	method = "messages.sendReaction"
+
+	def __init__(self):
+		super().__init__()
+		self.peer = None
+		self.msg_id = 0
+		self.reaction = _MutableVector()
+		self.big = False
+		self.add_to_recent = False
+
+
 class _ReactionEmoji:
 	kind = "emoji"
 
@@ -5202,6 +5222,8 @@ def install_modules():
 		TL_messages_getPeerDialogs=_GetPeerDialogs,
 		TL_messages_getPinnedDialogs=_GetPinnedDialogs,
 		TL_messages_getMessageReactionsList=_GetMessageReactionsList,
+		TL_messages_getAvailableReactions=_GetAvailableReactions,
+		TL_messages_sendReaction=_SendReaction,
 		TL_reactionEmoji=_ReactionEmoji,
 		TL_reactionCustomEmoji=_ReactionCustomEmoji,
 		TL_reactionPaid=_ReactionPaid,

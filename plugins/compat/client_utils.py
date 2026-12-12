@@ -735,6 +735,43 @@ def send_request(request, callback, *, account=None):
 				raise ValueError("messages.getMessageReactionsList reaction is unsupported")
 		params = {"peer": peer, "id": message_id, "reaction": reaction,
 			"offset": offset, "limit": limit}
+	elif request.method == "messages.getAvailableReactions":
+		hash_value = getattr(request, "hash", None)
+		if (isinstance(hash_value, bool) or not isinstance(hash_value, int)
+				or not -2147483648 <= hash_value <= 2147483647):
+			raise ValueError("messages.getAvailableReactions hash must be a signed 32-bit integer")
+		params = {"hash": hash_value}
+	elif request.method == "messages.sendReaction":
+		peer = _rpc_input_peer(getattr(request, "peer", None),
+			"messages.sendReaction")
+		message_id = getattr(request, "msg_id", None)
+		if (isinstance(message_id, bool) or not isinstance(message_id, int)
+				or not 0 < message_id <= 2147483647):
+			raise ValueError("messages.sendReaction msg_id must be positive")
+		big = getattr(request, "big", False)
+		add_to_recent = getattr(request, "add_to_recent", False)
+		if type(big) is not bool or type(add_to_recent) is not bool:
+			raise ValueError("messages.sendReaction flags must be booleans")
+		reactions = []
+		for value in list(getattr(request, "reaction", ()) or ()):
+			kind = getattr(value, "kind", None)
+			if kind == "emoji":
+				emoticon = getattr(value, "emoticon", None)
+				if not isinstance(emoticon, str) or not emoticon:
+					raise ValueError("messages.sendReaction emoji is invalid")
+				reactions.append({"kind": kind, "emoticon": emoticon})
+			elif kind == "custom_emoji":
+				document_id = getattr(value, "document_id", None)
+				if (isinstance(document_id, bool) or not isinstance(document_id, int)
+						or not 0 < document_id <= 9223372036854775807):
+					raise ValueError("messages.sendReaction custom emoji id is invalid")
+				reactions.append({"kind": kind, "document_id": str(document_id)})
+			elif kind == "paid":
+				reactions.append({"kind": kind})
+			else:
+				raise ValueError("messages.sendReaction contains an unsupported reaction")
+		params = {"peer": peer, "msg_id": message_id, "reaction": reactions,
+			"big": big, "add_to_recent": add_to_recent}
 	elif request.method == "messages.sendMessage":
 		peer = request.peer
 		peer_kind = getattr(peer, "kind", None)
