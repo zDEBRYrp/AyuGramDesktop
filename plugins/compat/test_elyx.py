@@ -127,7 +127,7 @@ class Probe(BasePlugin):
                 raise_errors=False)
             ElyxEngine.instance.load_from_archive(
                 plugin, True, lambda: completed.append(True), errors.append)
-            plugin.plzip.close()
+            self.assertIsNone(plugin.plzip.fp)
             self.assertEqual(completed, [True], errors)
             self.assertEqual(errors, [])
             self.assertTrue(runtime.is_loaded("elyx_probe"))
@@ -145,7 +145,7 @@ class Probe(BasePlugin):
                 raise_errors=False)
             ElyxEngine.instance.load_from_archive(
                 plugin, True, lambda: completed.append(True), errors.append)
-            plugin.plzip.close()
+            self.assertIsNone(plugin.plzip.fp)
             self.assertEqual(errors, [])
             self.assertEqual(runtime.send_message(0, "hello")["message"],
                 "hello version two")
@@ -179,7 +179,7 @@ class Probe(BasePlugin):
             plugin = ElyxPlugin(plzip=zipfile.ZipFile(self.archive, "r"),
                 raise_errors=False)
             ElyxEngine.instance.load_from_archive(plugin, True)
-            plugin.plzip.close()
+            self.assertIsNone(plugin.plzip.fp)
             installed = Path(registry.entries["elyx_probe"]["path"])
             old_archive = installed.read_bytes()
             old_sha = registry.entries["elyx_probe"]["sha256"]
@@ -199,7 +199,7 @@ class Probe(BasePlugin):
             plugin = ElyxPlugin(plzip=zipfile.ZipFile(self.archive, "r"),
                 raise_errors=False)
             ElyxEngine.instance.load_from_archive(plugin, True, None, failures.append)
-            plugin.plzip.close()
+            self.assertIsNone(plugin.plzip.fp)
             self.assertTrue(failures)
             self.assertIn("rejected archive", failures[0])
             self.assertEqual(installed.read_bytes(), old_archive)

@@ -3910,6 +3910,11 @@ class _DesktopElyxEngine:
 			if plugin.raise_errors:
 				raise
 			return error
+		finally:
+			archive = getattr(plugin, "plzip", None)
+			close = getattr(archive, "close", None)
+			if callable(close):
+				close()
 
 	def showInstallDialog(self, fragment, params):
 		path = getattr(params, "file_path", None) or getattr(params, "path", None)
