@@ -1,4 +1,5 @@
 #include "ayu/plugins/plugin_worker.h"
+#include "ayu/plugins/plugin_dialog.h"
 
 #include "api/api_common.h"
 #include "api/api_editing.h"
@@ -206,6 +207,11 @@ void ApplyEffects(Worker *worker, const QJsonObject &response) {
 			ApplyEditMessageEffect(effect);
 		} else if (type == QStringLiteral("open_username")) {
 			ApplyOpenUsernameEffect(effect);
+		} else if (type == QStringLiteral("open_plugin_settings")) {
+			const auto pluginId = effect.value(QStringLiteral("plugin_id")).toString();
+			if (!ShowPluginSettings(pluginId)) {
+				qWarning() << "Could not open plugin settings for" << pluginId;
+			}
 		} else if (type == QStringLiteral("proxy_settings")) {
 			ApplyProxySettingsEffect(effect);
 		}

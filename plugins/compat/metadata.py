@@ -35,7 +35,7 @@ UNSUPPORTED_IMPORTS = {
 	"android.view": "Android View support is partial; some widgets and listeners are bridged to Qt.",
 	"android.widget": "Android widget support is partial; some widgets and listeners are bridged to Qt.",
 	"androidx": "AndroidX APIs are unavailable in the Desktop runtime.",
-	"com.exteragram.messenger.plugins.ui": "PluginSettingsActivity is an import-only Desktop placeholder; Android activity navigation is unavailable.",
+	"com.exteragram.messenger.plugins.ui": "PluginSettingsActivity opens the native Desktop plugin settings panel; Android activity lifecycle and navigation APIs are unavailable.",
 	"com.exteragram": "ExteraGram APIs outside the bridged plugins package are unavailable.",
 	"dalvik.system": "The Android Dalvik runtime is unavailable on Desktop.",
 	"de.robv.android.xposed": "Native Android Xposed hooks are unavailable on Desktop.",

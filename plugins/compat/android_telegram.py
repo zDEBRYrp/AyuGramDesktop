@@ -1678,6 +1678,21 @@ class MessagesController:
 		return True
 
 
+class _DesktopPluginSettingsActivity:
+	"""Marker carrying a plugin ID to the native Desktop settings screen."""
+
+	def __init__(self, plugin):
+		plugin_id = getattr(plugin, "getId", None)
+		if callable(plugin_id):
+			plugin_id = plugin_id()
+		if not isinstance(plugin_id, str) or not plugin_id:
+			plugin_id = getattr(plugin, "id", None)
+		if not isinstance(plugin_id, str) or not plugin_id:
+			raise ValueError("PluginSettingsActivity requires a plugin model with an ID")
+		self.plugin = plugin
+		self.plugin_id = plugin_id
+
+
 class DesktopFragment:
 	"""Read-only fragment context for the open desktop peer."""
 	_instances = {}
@@ -1729,6 +1744,15 @@ class DesktopFragment:
 		# Portable dialog helpers need a non-null context; Android widgets still
 		# fail explicitly and let plugins use their Qt-backed fallback.
 		return _DesktopActivityContext.instance()
+
+	def presentFragment(self, fragment, *args, **kwargs):
+		if not isinstance(fragment, _DesktopPluginSettingsActivity):
+			raise NotImplementedError(
+				"Desktop navigation only supports the exteraGram plugin settings screen")
+		from desktop_effects import emit_effect
+		emit_effect({"type": "open_plugin_settings",
+			"plugin_id": fragment.plugin_id})
+		return True
 
 
 class LaunchActivity:
@@ -5326,7 +5350,7 @@ def install_modules():
 	exteragram_plugins.PluginsController = _DesktopPluginsController
 	exteragram_models.CustomSetting = SimpleNamespace(
 	Factory=_DesktopCustomSettingFactory)
-	exteragram_plugins_ui.PluginSettingsActivity = SimpleNamespace()
+	exteragram_plugins_ui.PluginSettingsActivity = _DesktopPluginSettingsActivity
 	return ("org", "org.telegram", "org.telegram.messenger", "org.telegram.tgnet",
 		"org.telegram.ui", "org.telegram.ui.ActionBar", "java", "java.lang",
 		"java.util", "java.io", "java.net",

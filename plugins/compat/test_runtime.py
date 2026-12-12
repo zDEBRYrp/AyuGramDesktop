@@ -269,6 +269,14 @@ class ControllerModel(BasePlugin):
         self.assertEqual(info.getVersion(), "2.3.1")
         self.assertEqual(info.getPack(), "exteraPlugins")
         self.assertEqual(info.getIndex(), 7)
+        from android_telegram import DesktopFragment
+        from com.exteragram.messenger.plugins.ui import PluginSettingsActivity
+        from desktop_effects import collect_effects
+        with collect_effects() as effects:
+            self.assertTrue(DesktopFragment.getInstance(0).presentFragment(
+                PluginSettingsActivity(info)))
+        self.assertEqual(effects, [{"type": "open_plugin_settings",
+            "plugin_id": "controller_model"}])
         self.runtime.unload("controller_model")
         self.assertEqual(controller.plugins.values().toArray(), [])
 

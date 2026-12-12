@@ -1028,6 +1028,10 @@ public:
 		}
 	}
 
+	void showPluginSettings(const QString &id) {
+		showSettingsForId(id);
+	}
+
 private:
 	bool check(const QJsonObject &response) {
 		if (response.value(QStringLiteral("ok")).toBool()) return true;
@@ -1076,7 +1080,10 @@ private:
 	void showSettings() {
 		const auto item = _list->currentItem();
 		if (!item) return;
-		const auto id = item->data(Qt::UserRole).toString();
+		showSettingsForId(item->data(Qt::UserRole).toString());
+	}
+
+	void showSettingsForId(const QString &id) {
 		auto guard = QPointer<Dialog>(this);
 		if (!_manager->settings(id, [guard, id](QJsonObject response) {
 			if (!guard || !guard->check(response)) return;
@@ -1555,6 +1562,18 @@ void ShowManager(const QString &workingDirectory) {
 			QMessageBox::warning(dialog, QStringLiteral("Плагины"), QStringLiteral("Не удалось запустить процесс плагинов."));
 		}
 	}
+}
+
+
+bool ShowPluginSettings(const QString &pluginId) {
+	if (pluginId.isEmpty() || pluginId.size() > 64) return false;
+	auto manager = Instance();
+	if (!manager || !manager->active()) return false;
+	auto dialog = new Dialog(manager, QString());
+	dialog->show();
+	dialog->refresh();
+	dialog->showPluginSettings(pluginId);
+	return true;
 }
 
 } // namespace Ayu::Plugins
