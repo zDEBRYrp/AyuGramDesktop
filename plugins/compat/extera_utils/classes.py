@@ -7,7 +7,10 @@ They retain the SDK's peer/decorator API but do not manufacture JVM classes.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import ast
 import inspect
+import operator
+import re
 from threading import RLock
 from weakref import WeakValueDictionary
 
@@ -188,7 +191,7 @@ class _Field:
 
 
 class _MVELDeclaration:
-	"""Preserve MVEL declarations for inspection; the desktop has no MVEL VM."""
+	"""Desktop declaration for an MVEL-backed method on a Python proxy."""
 	def __init__(self, spec):
 		self.__extera_class_methods__ = (spec,)
 		self.name = None
@@ -199,7 +202,204 @@ class _MVELDeclaration:
 	def __get__(self, instance, owner=None):
 		if instance is None:
 			return self
-		raise NotImplementedError("MVEL-backed Java methods require the Android DexMaker runtime")
+		def invoke(*args):
+			return _execute_mvel(instance, self.__extera_class_methods__[0], args)
+		return invoke
+
+
+class _MVELExpression(ast.NodeVisitor):
+	"""Evaluate the expression subset used by simple SDK MVEL proxy methods."""
+
+	_BINOPS = {
+		ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+		ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv,
+		ast.Mod: operator.mod, ast.BitAnd: operator.and_, ast.BitOr: operator.or_,
+	}
+	_CMPOPS = {
+		ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt,
+		ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge,
+		ast.Is: operator.is_, ast.IsNot: operator.is_not,
+	}
+
+	def __init__(self, context):
+		self.context = context
+
+	def visit_Expression(self, node):
+		return self.visit(node.body)
+
+	def visit_Constant(self, node):
+		return node.value
+
+	def visit_Name(self, node):
+		if node.id in self.context:
+			return self.context[node.id]
+		root = self.context.get("__root__")
+		if root is not None and hasattr(root, node.id):
+			return getattr(root, node.id)
+		raise NameError(f"Unknown MVEL name {node.id!r}")
+
+	def visit_Attribute(self, node):
+		if node.attr.startswith("_"):
+			raise AttributeError("Private attributes are unavailable in desktop MVEL")
+		return getattr(self.visit(node.value), node.attr)
+
+	def visit_Call(self, node):
+		function = self.visit(node.func)
+		if not callable(function):
+			raise TypeError("MVEL expression target is not callable")
+		return function(*(self.visit(item) for item in node.args),
+			**{item.arg: self.visit(item.value) for item in node.keywords})
+
+	def visit_BinOp(self, node):
+		left, right = self.visit(node.left), self.visit(node.right)
+		if isinstance(node.op, ast.Add) and (isinstance(left, str) or isinstance(right, str)):
+			return str(left) + str(right)
+		operation = self._BINOPS.get(type(node.op))
+		if operation is None:
+			raise ValueError(f"Unsupported MVEL binary operator {type(node.op).__name__}")
+		return operation(left, right)
+
+	def visit_UnaryOp(self, node):
+		value = self.visit(node.operand)
+		if isinstance(node.op, ast.Not): return not value
+		if isinstance(node.op, ast.USub): return -value
+		if isinstance(node.op, ast.UAdd): return +value
+		raise ValueError(f"Unsupported MVEL unary operator {type(node.op).__name__}")
+
+	def visit_BoolOp(self, node):
+		if isinstance(node.op, ast.And):
+			value = self.visit(node.values[0])
+			for item in node.values[1:]:
+				if not value: return value
+				value = self.visit(item)
+			return value
+		if isinstance(node.op, ast.Or):
+			value = self.visit(node.values[0])
+			for item in node.values[1:]:
+				if value: return value
+				value = self.visit(item)
+			return value
+		raise ValueError("Unsupported MVEL boolean operator")
+
+	def visit_Compare(self, node):
+		left = self.visit(node.left)
+		for operation_node, comparator in zip(node.ops, node.comparators):
+			right = self.visit(comparator)
+			operation = self._CMPOPS.get(type(operation_node))
+			if operation is None:
+				if isinstance(operation_node, ast.In): operation = lambda a, b: a in b
+				elif isinstance(operation_node, ast.NotIn): operation = lambda a, b: a not in b
+				else: raise ValueError("Unsupported MVEL comparison")
+			if not operation(left, right): return False
+			left = right
+		return True
+
+	def visit_IfExp(self, node):
+		return self.visit(node.body if self.visit(node.test) else node.orelse)
+
+	def visit_List(self, node):
+		return [self.visit(item) for item in node.elts]
+
+	def visit_Tuple(self, node):
+		return tuple(self.visit(item) for item in node.elts)
+
+	def visit_Dict(self, node):
+		return {self.visit(key): self.visit(value)
+			for key, value in zip(node.keys, node.values)}
+
+	def visit_Subscript(self, node):
+		return self.visit(node.value)[self.visit(node.slice)]
+
+	def generic_visit(self, node):
+		raise ValueError(f"Unsupported MVEL expression {type(node).__name__}")
+
+
+def _mvel_expression(source, context):
+	source = re.sub(r"\btrue\b", "True", source, flags=re.IGNORECASE)
+	source = re.sub(r"\bfalse\b", "False", source, flags=re.IGNORECASE)
+	source = re.sub(r"\bnull\b", "None", source, flags=re.IGNORECASE)
+	source = source.replace("&&", " and ").replace("||", " or ")
+	source = re.sub(r"!(?!=)", " not ", source).strip()
+	return _MVELExpression(context).visit(ast.parse(source, mode="eval"))
+
+
+def _mvel_statements(source):
+	statements, current = [], []
+	depth = 0
+	quote = None
+	escaped = False
+	for char in source:
+		if quote:
+			current.append(char)
+			if escaped:
+				escaped = False
+			elif char == "\\":
+				escaped = True
+			elif char == quote:
+				quote = None
+			continue
+		if char in ("'", '"'):
+			quote = char
+			current.append(char)
+		elif char in "([":
+			depth += 1
+			current.append(char)
+		elif char in ")]":
+			depth -= 1
+			current.append(char)
+		elif char == ";" and depth == 0:
+			if "".join(current).strip():
+				statements.append("".join(current).strip())
+			current = []
+		elif char in "\r\n" and depth == 0:
+			if "".join(current).strip():
+				statements.append("".join(current).strip())
+			current = []
+		else:
+			current.append(char)
+	if "".join(current).strip():
+		statements.append("".join(current).strip())
+	return statements
+
+
+def _execute_mvel(peer, spec, args):
+	java_instance = peer.java
+	context = {"self": peer, "python": peer, "py": peer,
+		"java": java_instance, "args": list(args), "argc": len(args),
+		"__root__": java_instance}
+	context.update({f"arg{index}": value for index, value in enumerate(args)})
+	for index, (name, _type) in enumerate(spec.arguments):
+		if index < len(args):
+			context[name] = args[index]
+	if spec.kind == "mvel_override":
+		proxy_class = type(peer).__dict__.get("__extera_proxy_class__")
+		parent = (super(proxy_class, java_instance)
+			if proxy_class is not None and isinstance(java_instance, proxy_class)
+			else None)
+		if parent is not None:
+			for name, parent_spec in _collect_specs(type(peer),
+					{"override", "mvel_override"}):
+				java_name = parent_spec.java_name or name
+				if hasattr(parent, java_name):
+					context["SUPER_" + java_name] = getattr(parent, java_name)
+		for name, _ in spec.arguments:
+			context.setdefault(name, None)
+	for statement in _mvel_statements(spec.code or ""):
+		if statement.startswith("return "):
+			return _mvel_expression(statement[7:], context)
+		assignment = re.match(r"^([A-Za-z_$][\w$]*)\s*=(?!=)\s*(.+)$", statement, re.S)
+		if assignment:
+			name = assignment.group(1)
+			value = _mvel_expression(assignment.group(2), context)
+			if name in context:
+				context[name] = value
+			elif hasattr(java_instance, name):
+				setattr(java_instance, name, value)
+			else:
+				context[name] = value
+		else:
+			_mvel_expression(statement, context)
+	return None
 
 
 def _copy_value(value):
@@ -482,7 +682,8 @@ def _matching_constructor(cls, kind, args):
 
 
 def _build_desktop_proxy_class(peer_class, java_class, custom_name):
-	methods = _collect_specs(peer_class, {"override", "method"})
+	methods = _collect_specs(peer_class,
+		{"override", "method", "mvel_method", "mvel_override"})
 	groups = {}
 	for python_name, spec in methods:
 		groups.setdefault(spec.java_name or python_name, []).append((python_name, spec))

@@ -119,15 +119,26 @@ class ExteraClassesTests(unittest.TestCase):
 		self.assertEqual(peer.count, 12)
 
 
-	def test_mvel_declaration_fails_explicitly_when_invoked(self):
-		from extera_utils.classes import jMVELmethod
+	def test_mvel_methods_run_on_desktop_proxies(self):
+		from extera_utils.classes import jMVELmethod, jMVELoverride
 
 		@java_subclass(ArrayList)
 		class Example(Base):
-			count = jMVELmethod(return_type="int", code="return 1;")
+			calls = jfield("int", default=0)
+			label = jMVELmethod(return_type="java.lang.String",
+				arguments=[("prefix", "java.lang.String"), ("value", "int")],
+				code='return prefix + ": value=" + value;')
+			add = jMVELoverride(
+				arguments=[("value", "java.lang.Object")],
+				code="calls = calls + 1; return SUPER_add(value);")
 
-		with self.assertRaisesRegex(NotImplementedError, "DexMaker"):
-			Example.new_instance().count()
+		peer = Example.new_instance()
+		self.assertEqual(peer.label("item", 7), "item: value=7")
+		self.assertEqual(peer.java.label("item", 8), "item: value=8")
+		self.assertTrue(peer.add("one"))
+		self.assertTrue(peer.java.add("two"))
+		self.assertEqual(peer.calls, 2)
+		self.assertEqual(list(peer.java), ["one", "two"])
 
 
 if __name__ == "__main__":
