@@ -371,6 +371,9 @@ def send_request(request, callback, *, account=None):
 		params = {"peer": _rpc_input_peer(request.peer, "messages.sendMedia"),
 			"media": _rpc_media(request.media), "message": message,
 			"random_id": str(random_id)}
+		reply_markup = getattr(request, "reply_markup", None)
+		if reply_markup is not None:
+			params["reply_markup"] = _rpc_reply_markup(reply_markup)
 		entities = _rpc_entities(getattr(request, "entities", ()))
 		if entities:
 			params["entities"] = entities
@@ -1322,6 +1325,9 @@ def send_message(params, parse_mode=None, *, account=None):
 	if params.get("params") is not None:
 		raise NotImplementedError("send_message params are not supported yet")
 	if photo or document or path is not None:
+		if params.get("replyMarkup") is not None:
+			raise NotImplementedError(
+				"replyMarkup for local-file uploads is not supported by the Desktop sendFiles bridge")
 		if photo and document:
 			raise ValueError("send_message cannot send photo and document together")
 		caption = params.get("message") or params.get("caption", "")

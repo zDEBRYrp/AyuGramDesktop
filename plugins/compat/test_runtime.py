@@ -207,6 +207,14 @@ class Plugin(BasePlugin):
         request.reply_to = TLRPC.TL_inputReplyToMessage()
         request.reply_to.reply_to_msg_id = 5
         request.reply_to.top_msg_id = 4
+        markup = TLRPC.TL_replyInlineMarkup()
+        row = TLRPC.TL_keyboardInlineButtonRow()
+        button = TLRPC.TL_keyboardInlineButton()
+        button.text = "Open"
+        button.type = TLRPC.TL_inlineButtonTypeUrl("https://example.test")
+        row.buttons.add(button)
+        markup.rows.add(row)
+        request.reply_markup = markup
         send_request(request, lambda response, error: None, account=3)
 
         document = TLRPC.TL_inputMediaDocument()
@@ -232,6 +240,10 @@ class Plugin(BasePlugin):
             "file_reference": "cmVm", "spoiler": False})
         self.assertEqual(effects[0]["params"]["reply_to"], {
             "message_id": 5, "top_id": 4})
+        self.assertEqual(effects[0]["params"]["reply_markup"], {
+            "kind": "inline", "rows": [[
+                {"text": "Open", "kind": "url",
+                    "url": "https://example.test"}]]})
         self.assertEqual(effects[1]["params"]["multi_media"][0]["media"], {
             "kind": "document", "id": 321, "access_hash": "654",
             "file_reference": "ZG9j", "spoiler": False})

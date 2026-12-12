@@ -1041,6 +1041,66 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		ApplyPostRequestHook(guard, id, account, hookName,
 			std::move(response), std::move(error));
 	};
+	const auto parseReplyMarkup = [](const QJsonValue &value)
+		-> std::optional<MTPReplyMarkup> {
+		if (value.isUndefined()) return MTPReplyMarkup();
+		if (!value.isObject()) return std::nullopt;
+		const auto markup = value.toObject();
+		const auto rowsValue = markup.value(QStringLiteral("rows")).toArray();
+		if (markup.value(QStringLiteral("kind")).toString()
+				!= QStringLiteral("inline")
+			|| rowsValue.isEmpty() || rowsValue.size() > 100) {
+			return std::nullopt;
+		}
+		auto rows = QVector<MTPKeyboardInlineButtonRow>();
+		int buttonCount = 0;
+		for (const auto &rowValue : rowsValue) {
+			const auto row = rowValue.toArray();
+			if (row.isEmpty() || row.size() > 100
+				|| buttonCount + row.size() > 100) {
+				return std::nullopt;
+			}
+			auto buttons = QVector<MTPKeyboardInlineButton>();
+			for (const auto &buttonValue : row) {
+				const auto button = buttonValue.toObject();
+				const auto text = button.value(QStringLiteral("text"));
+				const auto kind = button.value(QStringLiteral("kind")).toString();
+				if (!text.isString() || text.toString().trimmed().isEmpty()
+					|| text.toString().size() > 64) {
+					return std::nullopt;
+				}
+				auto type = MTPInlineButtonType();
+				if (kind == QStringLiteral("url")) {
+					const auto url = button.value(QStringLiteral("url"));
+					if (!url.isString() || url.toString().isEmpty()) {
+						return std::nullopt;
+					}
+					type = MTP_inlineButtonTypeUrl(MTP_string(url.toString()));
+				} else if (kind == QStringLiteral("callback")) {
+					const auto encoded = button.value(QStringLiteral("data"));
+					if (!encoded.isString()) return std::nullopt;
+					const auto base64 = encoded.toString().toLatin1();
+					const auto data = QByteArray::fromBase64(base64);
+					if (data.isEmpty() || data.size() > 64
+						|| data.toBase64() != base64) {
+						return std::nullopt;
+					}
+					type = MTP_inlineButtonTypeCallback(
+						MTP_flags(0), MTP_bytes(data));
+				} else {
+					return std::nullopt;
+				}
+				buttons.push_back(MTP_keyboardInlineButton(
+					MTP_flags(0), MTPKeyboardButtonStyle(),
+					MTP_string(text.toString()), type));
+			}
+			buttonCount += row.size();
+			rows.push_back(MTP_keyboardInlineButtonRow(
+				MTP_vector<MTPKeyboardInlineButton>(std::move(buttons))));
+		}
+		return MTP_replyInlineMarkup(MTP_flags(0),
+			MTP_vector<MTPKeyboardInlineButtonRow>(std::move(rows)));
+	};
 	if (method == QStringLiteral("channels.getFullChannel")) {
 		const auto id = SafeJsonInteger(
 			params.value(QStringLiteral("channel_id")));
@@ -2283,73 +2343,14 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		if (!entities.v.isEmpty()) {
 			sendFlags |= MTPmessages_sendMessage::Flag::f_entities;
 		}
-		auto replyMarkup = MTPReplyMarkup();
 		const auto markupValue = params.value(QStringLiteral("reply_markup"));
+		auto replyMarkup = parseReplyMarkup(markupValue);
+		if (!replyMarkup) {
+			complete({}, QStringLiteral("REPLY_MARKUP_INVALID"));
+			return;
+		}
 		if (!markupValue.isUndefined()) {
-			const auto markup = markupValue.toObject();
-			const auto rowsValue = markup.value(QStringLiteral("rows")).toArray();
-			if (markup.value(QStringLiteral("kind")).toString()
-					!= QStringLiteral("inline")
-				|| rowsValue.isEmpty() || rowsValue.size() > 100) {
-				complete({}, QStringLiteral("REPLY_MARKUP_INVALID"));
-				return;
-			}
-		auto rows = QVector<MTPKeyboardInlineButtonRow>();
-		int buttonCount = 0;
-		for (const auto &rowValue : rowsValue) {
-			const auto row = rowValue.toArray();
-			if (row.isEmpty() || row.size() > 100
-				|| buttonCount + row.size() > 100) {
-				complete({}, QStringLiteral("REPLY_MARKUP_INVALID"));
-				return;
-			}
-		auto buttons = QVector<MTPKeyboardInlineButton>();
-		for (const auto &buttonValue : row) {
-			const auto button = buttonValue.toObject();
-			const auto text = button.value(QStringLiteral("text"));
-			const auto kind = button.value(QStringLiteral("kind")).toString();
-			if (!text.isString() || text.toString().trimmed().isEmpty()
-				|| text.toString().size() > 64) {
-				complete({}, QStringLiteral("REPLY_MARKUP_INVALID"));
-				return;
-			}
-			auto type = MTPInlineButtonType();
-			if (kind == QStringLiteral("url")) {
-				const auto url = button.value(QStringLiteral("url"));
-				if (!url.isString() || url.toString().isEmpty()) {
-					complete({}, QStringLiteral("REPLY_MARKUP_INVALID"));
-					return;
-				}
-				type = MTP_inlineButtonTypeUrl(MTP_string(url.toString()));
-			} else if (kind == QStringLiteral("callback")) {
-				const auto encoded = button.value(QStringLiteral("data"));
-				if (!encoded.isString()) {
-					complete({}, QStringLiteral("REPLY_MARKUP_INVALID"));
-					return;
-				}
-				const auto text = encoded.toString().toLatin1();
-				const auto data = QByteArray::fromBase64(text);
-				if (data.isEmpty() || data.size() > 64
-					|| data.toBase64() != text) {
-					complete({}, QStringLiteral("REPLY_MARKUP_INVALID"));
-					return;
-				}
-				type = MTP_inlineButtonTypeCallback(MTP_flags(0), MTP_bytes(data));
-			} else {
-				complete({}, QStringLiteral("REPLY_MARKUP_INVALID"));
-				return;
-			}
-			buttons.push_back(MTP_keyboardInlineButton(
-				MTP_flags(0), MTPKeyboardButtonStyle(),
-				MTP_string(text.toString()), type));
-		}
-		buttonCount += row.size();
-		rows.push_back(MTP_keyboardInlineButtonRow(
-			MTP_vector<MTPKeyboardInlineButton>(std::move(buttons))));
-		}
-		replyMarkup = MTP_replyInlineMarkup(MTP_flags(0),
-			MTP_vector<MTPKeyboardInlineButtonRow>(std::move(rows)));
-		sendFlags |= MTPmessages_sendMessage::Flag::f_reply_markup;
+			sendFlags |= MTPmessages_sendMessage::Flag::f_reply_markup;
 		}
 		const auto replyValue = params.value(QStringLiteral("reply_to_msg_id"));
 		if (!replyValue.isUndefined()) {
@@ -2373,7 +2374,7 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 			replyTo,
 			MTP_string(message.toString()),
 			MTP_long(randomId),
-			replyMarkup,
+			*replyMarkup,
 			entities,
 			MTP_int(0), MTP_int(0), MTP_inputPeerEmpty(),
 			MTPInputQuickReplyShortcut(), MTP_long(0), MTP_long(0),
@@ -2515,15 +2516,28 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 			if (!entities->v.isEmpty()) {
 				sendFlags |= MTPmessages_sendMedia::Flag::f_entities;
 			}
+			const auto markupValue = params.value(QStringLiteral("reply_markup"));
+			const auto replyMarkup = parseReplyMarkup(markupValue);
+			if (!replyMarkup) {
+				complete({}, QStringLiteral("REPLY_MARKUP_INVALID"));
+				return;
+			}
+			if (!markupValue.isUndefined()) {
+				sendFlags |= MTPmessages_sendMedia::Flag::f_reply_markup;
+			}
 			session->api().request(MTPmessages_SendMedia(
 				MTP_flags(sendFlags), *peer, replyTo, *media,
-				MTP_string(message.toString()), MTP_long(randomId), MTPReplyMarkup(),
+				MTP_string(message.toString()), MTP_long(randomId), *replyMarkup,
 				*entities, MTPint(), MTPint(), MTP_inputPeerEmpty(),
 				MTPInputQuickReplyShortcut(), MTPlong(), MTPlong(), MTPSuggestedPost()
 			)).done(encodeResult).fail([complete](const MTP::Error &error) {
 				complete({}, error.type());
 			}).send();
 		} else {
+			if (!params.value(QStringLiteral("reply_markup")).isUndefined()) {
+				complete({}, QStringLiteral("MULTI_MEDIA_REPLY_MARKUP_UNSUPPORTED"));
+				return;
+			}
 			const auto values = params.value(QStringLiteral("multi_media")).toArray();
 			if (values.isEmpty() || values.size() > 10) {
 				complete({}, QStringLiteral("MULTI_MEDIA_PARAMS_INVALID"));

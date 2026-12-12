@@ -2141,6 +2141,7 @@ class _SendMessage(TLRequest):
 		self.message = ""
 		self.random_id = 0
 		self.reply_to = None
+		self.reply_markup = None
 		self.entities = _MutableVector()
 		self.flags = 0
 
@@ -2191,6 +2192,7 @@ class _SendMedia(TLRequest):
 		self.message = ""
 		self.random_id = 0
 		self.reply_to = None
+		self.reply_markup = None
 		self.entities = _MutableVector()
 		self.flags = 0
 
