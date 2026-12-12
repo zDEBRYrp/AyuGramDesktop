@@ -455,7 +455,7 @@ int InsertSuggestions::Inner::indexAt(QPoint position) const {
 }
 
 void InsertSuggestions::Inner::paintEvent(QPaintEvent *e) {
-	auto p = QPainter(this);
+	auto p = Painter(this);
 
 	const auto clip = e->rect();
 	const auto from = std::max(clip.top() / _rowHeight, 0);
@@ -487,15 +487,13 @@ void InsertSuggestions::Inner::paintEvent(QPaintEvent *e) {
 			0);
 		p.setFont(font);
 		p.setPen(selected ? _st.itemFgOver : _st.itemFg);
-		Ui::DrawTextLeft(
-			p,
+		p.drawTextLeft(
 			_st.itemPadding.left(),
 			top + _st.itemPadding.top(),
 			width(),
 			font->elided(entry->title(tr::now), available));
 		p.setPen(selected ? _st.itemFgShortcutOver : _st.itemFgShortcut);
-		Ui::DrawTextRight(
-			p,
+		p.drawTextRight(
 			right,
 			top + _st.itemPadding.top(),
 			width(),
