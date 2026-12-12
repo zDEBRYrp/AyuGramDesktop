@@ -3254,7 +3254,40 @@ class _DesktopPluginsController:
 
 
 class _DesktopPlugin:
-	pass
+	"""Metadata model exposed by exteraGram's PluginsController API."""
+
+	def __init__(self, plugin):
+		self._plugin = plugin
+
+	def getId(self):
+		return self._plugin.id
+
+	def getName(self):
+		return self._plugin.name
+
+	def getDescription(self):
+		return self._plugin.description
+
+	def getAuthor(self):
+		return self._plugin.author
+
+	def getVersion(self):
+		return self._plugin.version
+
+	def getPack(self):
+		icon = self._plugin.icon
+		if not isinstance(icon, str) or "/" not in icon:
+			return None
+		return icon.rsplit("/", 1)[0]
+
+	def getIndex(self):
+		icon = self._plugin.icon
+		if not isinstance(icon, str) or "/" not in icon:
+			return -1
+		try:
+			return int(icon.rsplit("/", 1)[1])
+		except ValueError:
+			return -1
 
 
 class AndroidUtilities:

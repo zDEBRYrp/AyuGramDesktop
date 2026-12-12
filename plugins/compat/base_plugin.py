@@ -172,6 +172,9 @@ class BasePlugin:
         self.id = ""
         self.name = ""
         self.version = ""
+        self.description = ""
+        self.author = ""
+        self.icon = None
         self.logger = logging.getLogger("ayugram.plugin")
         self._settings = {}
         self._send_hook_priority = None

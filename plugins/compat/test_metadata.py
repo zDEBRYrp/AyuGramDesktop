@@ -58,6 +58,26 @@ class MetadataTests(unittest.TestCase):
             self.assertEqual(len(result.compatibility_warnings), 1)
             self.assertIn("MentionsAdapter", result.compatibility_warnings[0])
 
+    def test_bridged_exteragram_plugin_package_is_not_reported_unsupported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plugin_controller.plugin"
+            path.write_text(
+                'from com.exteragram.messenger.plugins import PluginsController, Plugin\n'
+                '__id__ = "plugin_controller"\n__name__ = "Plugin Controller"\n',
+                encoding="utf-8")
+            self.assertEqual(inspect_source(path).compatibility_warnings, [])
+
+    def test_plugin_settings_activity_import_reports_desktop_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plugin_activity.plugin"
+            path.write_text(
+                'from com.exteragram.messenger.plugins.ui import PluginSettingsActivity\n'
+                '__id__ = "plugin_activity"\n__name__ = "Plugin Activity"\n',
+                encoding="utf-8")
+            warnings = inspect_source(path).compatibility_warnings
+            self.assertEqual(len(warnings), 1)
+            self.assertIn("PluginSettingsActivity", warnings[0])
+
     def test_sdk_requirement_is_reported_when_host_sdk_is_too_old(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "new_sdk.plugin"

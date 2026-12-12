@@ -26,14 +26,17 @@ FIELDS = frozenset({
 # exteraGram's public plugin format uses dunder metadata names. Keep aliases for
 # early desktop plugins that used undelimited names.
 ALIASES = {f"__{name}__": name for name in FIELDS}
+SUPPORTED_IMPORTS = ("com.exteragram.messenger.plugins",)
+
 UNSUPPORTED_IMPORTS = {
 	"android.app": "Android Activity and Fragment APIs have no Desktop host.",
-	"android.content": "Android Context and Intent APIs have no Desktop host.",
-	"android.os": "Android OS services are unavailable in the Desktop runtime.",
+	"android.content": "Context, Intent, preferences, and clipboard have partial Desktop shims; other content services are unavailable.",
+	"android.os": "Handler and Looper have Desktop shims; other Android OS services are unavailable.",
 	"android.view": "Android View support is partial; some widgets and listeners are bridged to Qt.",
 	"android.widget": "Android widget support is partial; some widgets and listeners are bridged to Qt.",
 	"androidx": "AndroidX APIs are unavailable in the Desktop runtime.",
-	"com.exteragram": "ExteraGram app-specific Java APIs are not bridged.",
+	"com.exteragram.messenger.plugins.ui": "PluginSettingsActivity is an import-only Desktop placeholder; Android activity navigation is unavailable.",
+	"com.exteragram": "ExteraGram APIs outside the bridged plugins package are unavailable.",
 	"dalvik.system": "The Android Dalvik runtime is unavailable on Desktop.",
 	"de.robv.android.xposed": "Native Android Xposed hooks are unavailable on Desktop.",
 	"org.telegram.ui.Adapters": "Android Telegram UI adapters are not bridged.",
@@ -121,11 +124,15 @@ def _compatibility_warnings(references: set[str]) -> list[str]:
 	warnings = set()
 	for reference in references:
 		for prefix, reason in UNSUPPORTED_IMPORTS.items():
-			if reference == prefix or reference.startswith(prefix + "."):
-				warnings.add(f"{reference}: {reason}")
+			if reference != prefix and not reference.startswith(prefix + "."):
+				continue
+			if prefix == "com.exteragram" and any(
+					reference == supported or reference.startswith(supported + ".")
+					for supported in SUPPORTED_IMPORTS):
 				break
+			warnings.add(f"{reference}: {reason}")
+			break
 	return sorted(warnings)
-
 
 def _plugin_compatibility_warnings(references: set[str], metadata: dict[str, Any]) -> list[str]:
 	warnings = _compatibility_warnings(references)

@@ -245,6 +245,33 @@ class Plugin(BasePlugin):
         )
         return path
 
+    def test_plugins_controller_exposes_exteragram_plugin_metadata_models(self):
+        path = self.plugin("controller_model", '''
+__author__ = "Plugin Author"
+__description__ = "A plugin used to check the controller model"
+__icon__ = "exteraPlugins/7"
+__version__ = "2.3.1"
+class ControllerModel(BasePlugin):
+    pass
+''')
+        self.runtime.load(path)
+        from com.exteragram.messenger.plugins import Plugin, PluginsController
+        controller = PluginsController.getInstance()
+        entries = controller.plugins.values().toArray()
+        self.assertEqual(len(entries), 1)
+        info = entries[0]
+        self.assertIsInstance(info, Plugin)
+        self.assertEqual(info.getId(), "controller_model")
+        self.assertEqual(info.getName(), "controller_model")
+        self.assertEqual(info.getDescription(),
+            "A plugin used to check the controller model")
+        self.assertEqual(info.getAuthor(), "Plugin Author")
+        self.assertEqual(info.getVersion(), "2.3.1")
+        self.assertEqual(info.getPack(), "exteraPlugins")
+        self.assertEqual(info.getIndex(), 7)
+        self.runtime.unload("controller_model")
+        self.assertEqual(controller.plugins.values().toArray(), [])
+
     def test_registered_hook_and_settings(self):
         path = self.plugin("hello", '''
 class Hello(BasePlugin):

@@ -716,6 +716,9 @@ class PluginRuntime:
             plugin.id = plugin_id
             plugin.name = name
             plugin.version = str(inspection.metadata.get("version", ""))
+            plugin.description = str(inspection.metadata.get("description", ""))
+            plugin.author = str(inspection.metadata.get("author", ""))
+            plugin.icon = inspection.metadata.get("icon")
             from log_utils import Logger
             plugin.logger = Logger("plugin." + plugin_id)
             from extera_utils.lifecycle import begin
@@ -725,8 +728,8 @@ class PluginRuntime:
             with _plugin_scope(plugin):
                 plugin.on_plugin_load()
             self._plugins[plugin_id] = (plugin, module_name)
-            from android_telegram import _DesktopPluginsController
-            _DesktopPluginsController.getInstance().plugins[plugin_id] = plugin
+            from android_telegram import _DesktopPlugin, _DesktopPluginsController
+            _DesktopPluginsController.getInstance().plugins[plugin_id] = _DesktopPlugin(plugin)
             self._plugin_packages[plugin_id] = package_name
             self._plugin_local_modules[plugin_id] = self._local_modules_since(
                 modules_before_load, plugin_directory)
