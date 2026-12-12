@@ -172,7 +172,7 @@ QJsonArray PluginTextEntities(HistoryItem *item) {
 				return PluginTextEntity(QStringLiteral("code"), data);
 			}, [](const MTPDmessageEntityPre &data) {
 				auto result = PluginTextEntity(QStringLiteral("pre"), data);
-				result.insert(QStringLiteral("language"), data.vlanguage().v);
+				result.insert(QStringLiteral("language"), QString::fromUtf8(data.vlanguage().v));
 				return result;
 			}, [](const MTPDmessageEntitySpoiler &data) {
 				return PluginTextEntity(QStringLiteral("spoiler"), data);
@@ -182,7 +182,7 @@ QJsonArray PluginTextEntities(HistoryItem *item) {
 				return result;
 			}, [](const MTPDmessageEntityTextUrl &data) {
 				auto result = PluginTextEntity(QStringLiteral("text_link"), data);
-				result.insert(QStringLiteral("url"), data.vurl().v);
+				result.insert(QStringLiteral("url"), QString::fromUtf8(data.vurl().v));
 				return result;
 			}, [text = original.text](const MTPDmessageEntityUrl &data) {
 				auto result = PluginTextEntity(QStringLiteral("text_link"), data);
@@ -229,7 +229,7 @@ QJsonObject MessageEventData(not_null<HistoryItem*> item, bool includeReply = tr
 
 QJsonObject MessageEventData(not_null<HistoryItem*> item, bool includeReply) {
 	const auto id = item->fullId();
-	const auto peer = item->history()->peer()->id;
+	const auto peer = item->history()->peer->id;
 	const auto sender = item->from()->id;
 	const auto dialogId = PluginDialogId(peer);
 	const auto media = item->media();
@@ -249,9 +249,9 @@ QJsonObject MessageEventData(not_null<HistoryItem*> item, bool includeReply) {
 		{QStringLiteral("has_media"), media != nullptr},
 		{QStringLiteral("media"), mediaData},
 		{QStringLiteral("grouped_id"), qint64(item->groupId().value)},
-		{QStringLiteral("reply_to_msg_id"), qint64(item->replyToId())},
-		{QStringLiteral("reply_to_top_id"), qint64(item->replyToTop())},
-		{QStringLiteral("topic_id"), qint64(item->topicRootId())},
+		{QStringLiteral("reply_to_msg_id"), qint64(item->replyToId().bare)},
+		{QStringLiteral("reply_to_top_id"), qint64(item->replyToTop().bare)},
+		{QStringLiteral("topic_id"), qint64(item->topicRootId().bare)},
 		{QStringLiteral("fwd_from"), PluginForwardedData(item)},
 	};
 	if (includeReply) {
@@ -370,7 +370,7 @@ Manager *Instance() {
 	return manager;
 }
 
-void AddUserProfileContext(QJsonObject &result, const Data::UserData *user) {
+void AddUserProfileContext(QJsonObject &result, const UserData *user) {
 	const auto status = user->emojiStatusId();
 	result.insert(QStringLiteral("color_id"), int(user->colorIndex()));
 	result.insert(QStringLiteral("background_emoji_id"),
@@ -617,8 +617,8 @@ QJsonObject BuildActivePeerContext() {
 		}
 	}
 	if (const auto topic = active.topic()) {
-		result.insert(QStringLiteral("topic_id"), topic->rootId());
-		result.insert(QStringLiteral("thread_id"), topic->rootId());
+		result.insert(QStringLiteral("topic_id"), qint64(topic->rootId().bare));
+		result.insert(QStringLiteral("thread_id"), qint64(topic->rootId().bare));
 	}
 	return result;
 }

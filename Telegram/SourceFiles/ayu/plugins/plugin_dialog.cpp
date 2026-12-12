@@ -990,9 +990,9 @@ private:
 					QMessageBox::warning(window, QStringLiteral("Действие плагина"),
 						QStringLiteral("Процесс плагинов не запущен."));
 				}
-			}, menuContext)) {
+			});
 			window->show();
-		})) {
+		}, menuContext)) {
 			showError(QStringLiteral("Процесс плагинов не запущен."));
 		}
 	}

@@ -498,7 +498,14 @@ QWidget *BuildAlertView(
 		if (auto label = qobject_cast<QLabel*>(widget)) {
 			label->setAlignment(alignment);
 		} else if (auto button = qobject_cast<QPushButton*>(widget)) {
-			button->setAlignment(alignment);
+			const auto horizontal = (alignment & Qt::AlignHorizontal_Mask);
+			const auto textAlign = (horizontal & Qt::AlignLeft)
+				? QStringLiteral("left")
+				: (horizontal & Qt::AlignRight)
+				? QStringLiteral("right")
+				: QStringLiteral("center");
+			button->setStyleSheet(button->styleSheet()
+				+ QStringLiteral("\nQPushButton { text-align: %1; }").arg(textAlign));
 		} else if (auto edit = qobject_cast<QLineEdit*>(widget)) {
 			edit->setAlignment(alignment);
 		}
@@ -804,7 +811,14 @@ void UpdateAlertViewEffect(const QJsonObject &effect) {
 		if (auto label = qobject_cast<QLabel*>(view.data())) {
 			label->setAlignment(alignment);
 		} else if (auto button = qobject_cast<QPushButton*>(view.data())) {
-			button->setAlignment(alignment);
+			const auto horizontal = (alignment & Qt::AlignHorizontal_Mask);
+			const auto textAlign = (horizontal & Qt::AlignLeft)
+				? QStringLiteral("left")
+				: (horizontal & Qt::AlignRight)
+				? QStringLiteral("right")
+				: QStringLiteral("center");
+			button->setStyleSheet(button->styleSheet()
+				+ QStringLiteral("\nQPushButton { text-align: %1; }").arg(textAlign));
 		} else if (auto edit = qobject_cast<QLineEdit*>(view.data())) {
 			edit->setAlignment(alignment);
 		}
@@ -2243,14 +2257,14 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 			}
 			send(MTP_channelParticipantsContacts(MTP_string(query.toString())));
 		} else if (filterKind == QStringLiteral("mentions")) {
-			auto flags = 0;
+			auto flags = MTPDchannelParticipantsMentions::Flags();
 			auto queryText = QString();
 			if (!query.isUndefined()) {
 				if (!query.isString()) {
 					complete({}, QStringLiteral("PARTICIPANTS_FILTER_INVALID"));
 					return;
 				}
-				flags |= (1 << 0);
+				flags |= MTPDchannelParticipantsMentions::Flag::f_q;
 				queryText = query.toString();
 			}
 			auto topMessageId = 0;
@@ -2261,7 +2275,7 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 					complete({}, QStringLiteral("PARTICIPANTS_FILTER_INVALID"));
 					return;
 				}
-				flags |= (1 << 1);
+				flags |= MTPDchannelParticipantsMentions::Flag::f_top_msg_id;
 				topMessageId = int(*parsed);
 			}
 			send(MTP_channelParticipantsMentions(
