@@ -1967,6 +1967,51 @@ class Plugin(BasePlugin):
             "get_message_read_participants"][0].get_setting("result"),
             [(123, 456)])
 
+    def test_get_messages_views_sends_peer_ids_and_increment(self):
+        from desktop_effects import collect_effects
+        from worker import dispatch
+        path = self.plugin("get_messages_views", '''
+from base_plugin import BasePlugin, HookResult
+from client_utils import send_request
+from org.telegram.tgnet import TLRPC
+class Plugin(BasePlugin):
+    def on_plugin_load(self): self.add_on_send_message_hook()
+    def on_send_message_hook(self, account, params):
+        request = TLRPC.TL_messages_getMessagesViews()
+        request.peer = TLRPC.TL_inputPeerChannel(321, 987654)
+        request.id.add(72)
+        request.id.add(73)
+        request.increment = False
+        send_request(request, self.on_result)
+        return HookResult()
+    def on_result(self, response, error):
+        self.set_setting("result", [item.views for item in response.views])
+''')
+        self.runtime.load(path)
+        with collect_effects() as effects:
+            self.runtime.send_message(5, "check", {})
+        self.assertEqual(effects[0]["method"], "messages.getMessagesViews")
+        self.assertEqual(effects[0]["params"], {
+            "peer": {"kind": "channel", "id": 321,
+                "access_hash": "987654"}, "id": [72, 73],
+            "increment": False})
+        dump = '''{ messages_messageViews
+  views: [ vector<0x00000000> (2)
+    { messageViews views: 100 [INT] }
+    { messageViews views: 200 [INT] }
+  ]
+  chats: [ vector<0x00000000> (0)
+  ]
+  users: [ vector<0x00000000> (0)
+  ]
+}'''
+        with collect_effects():
+            dispatch(self.runtime, {"op": "request_result",
+                "request_id": effects[0]["request_id"],
+                "response": {"__tl_dump__": dump}})
+        self.assertEqual(self.runtime._plugins["get_messages_views"][0]
+            .get_setting("result"), [100, 200])
+
     def test_get_available_reactions_sends_hash_and_decodes_response(self):
         from desktop_effects import collect_effects
         from worker import dispatch

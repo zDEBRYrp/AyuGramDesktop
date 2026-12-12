@@ -743,6 +743,18 @@ def send_request(request, callback, *, account=None):
 				or not 0 < message_id <= 2147483647):
 			raise ValueError("messages.getMessageReadParticipants msg_id must be positive")
 		params = {"peer": peer, "msg_id": message_id}
+	elif request.method == "messages.getMessagesViews":
+		peer = _rpc_input_peer(getattr(request, "peer", None),
+			"messages.getMessagesViews")
+		ids = list(getattr(request, "id", ()))
+		if (not ids or len(ids) > 100 or any(isinstance(item, bool)
+				or not isinstance(item, int) or not 0 < item <= 2147483647
+				for item in ids)):
+			raise ValueError("messages.getMessagesViews requires 1..100 positive message ids")
+		increment = getattr(request, "increment", False)
+		if not isinstance(increment, bool):
+			raise ValueError("messages.getMessagesViews increment must be a bool")
+		params = {"peer": peer, "id": ids, "increment": increment}
 	elif request.method == "messages.getAvailableReactions":
 		hash_value = getattr(request, "hash", None)
 		if (isinstance(hash_value, bool) or not isinstance(hash_value, int)

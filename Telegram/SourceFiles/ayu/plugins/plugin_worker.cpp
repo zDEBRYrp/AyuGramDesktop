@@ -1446,6 +1446,56 @@ void ApplyRpcRequestEffect(Worker *worker, const QJsonObject &effect) {
 		}).fail([complete](const MTP::Error &error) {
 			complete({}, error.type());
 		}).send();
+	} else if (method == QStringLiteral("messages.getMessagesViews")) {
+		const auto peer = params.value(QStringLiteral("peer")).toObject();
+		const auto peerId = SafeJsonInteger(peer.value(QStringLiteral("id")));
+		const auto kind = peer.value(QStringLiteral("kind")).toString();
+		bool peerHashValid = false;
+		const auto peerHash = peer.value(QStringLiteral("access_hash"))
+			.toString().toLongLong(&peerHashValid);
+		const auto values = params.value(QStringLiteral("id")).toArray();
+		const auto increment = params.value(QStringLiteral("increment"));
+		if (!peerId || *peerId <= 0 || !peerHashValid
+			|| values.isEmpty() || values.size() > 100
+			|| !increment.isBool()
+			|| (kind != QStringLiteral("user")
+				&& kind != QStringLiteral("chat")
+				&& kind != QStringLiteral("channel"))) {
+			complete({}, QStringLiteral("MESSAGE_VIEWS_PARAMS_INVALID"));
+			return;
+		}
+		auto ids = QVector<MTPint>();
+		ids.reserve(values.size());
+		for (const auto &value : values) {
+			const auto id = SafeJsonInteger(value);
+			if (!id || *id <= 0 || *id > INT_MAX) {
+				complete({}, QStringLiteral("MESSAGE_VIEWS_PARAMS_INVALID"));
+				return;
+			}
+			ids.push_back(MTP_int(int(*id)));
+		}
+		const auto inputPeer = (kind == QStringLiteral("user"))
+			? MTPInputPeer(MTP_inputPeerUser(MTP_long(*peerId), MTP_long(peerHash)))
+			: (kind == QStringLiteral("chat"))
+			? MTPInputPeer(MTP_inputPeerChat(MTP_long(*peerId)))
+			: MTPInputPeer(MTP_inputPeerChannel(MTP_long(*peerId), MTP_long(peerHash)));
+		session->api().request(MTPmessages_GetMessagesViews(
+			inputPeer,
+			MTP_vector<MTPint>(std::move(ids)),
+			MTP_bool(increment.toBool())
+		)).done([complete](const MTPmessages_MessageViews &result) {
+			mtpBuffer serialized;
+			result.write(serialized);
+			if (serialized.isEmpty()) {
+				complete({}, QStringLiteral("EMPTY_RESPONSE"));
+				return;
+			}
+			const auto *from = serialized.constData();
+			complete(QJsonObject{{QStringLiteral("__tl_dump__"),
+				MTP::details::DumpToText(from, from + serialized.size())}});
+		}).fail([complete](const MTP::Error &error) {
+			complete({}, error.type());
+		}).send();
 	} else if (method == QStringLiteral("messages.getAvailableReactions")) {
 		const auto hash = SafeJsonInteger(params.value(QStringLiteral("hash")));
 		if (!hash || *hash < INT_MIN || *hash > INT_MAX) {
