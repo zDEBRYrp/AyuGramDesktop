@@ -3104,6 +3104,7 @@ class _DesktopFile:
 
 class _AndroidContext:
 	CLIPBOARD_SERVICE = "clipboard"
+	NSD_SERVICE = "servicediscovery"
 	MODE_PRIVATE = 0
 	MODE_WORLD_READABLE = 1
 	MODE_WORLD_WRITEABLE = 2
@@ -3142,6 +3143,70 @@ class _DesktopApplicationContext(_AndroidContext):
 		path = os.path.join(get_cache_dir(), name)
 		os.makedirs(path, exist_ok=True)
 		return _DesktopFile(path)
+
+
+class NsdServiceInfo:
+	"""Android DNS-SD service metadata shape used by plugin APIs."""
+	def __init__(self):
+		self._service_name = ""
+		self._service_type = ""
+		self._port = 0
+		self._attributes = {}
+
+	def setServiceName(self, value):
+		if not isinstance(value, str):
+			raise TypeError("service name must be a string")
+		self._service_name = value
+
+	def getServiceName(self):
+		return self._service_name
+
+	def setServiceType(self, value):
+		if not isinstance(value, str):
+			raise TypeError("service type must be a string")
+		self._service_type = value
+
+	def getServiceType(self):
+		return self._service_type
+
+	def setPort(self, value):
+		if isinstance(value, bool) or not isinstance(value, int) \
+				or not 1 <= value <= 65535:
+			raise ValueError("service port must be in range 1..65535")
+		self._port = value
+
+	def getPort(self):
+		return self._port
+
+	def setAttribute(self, key, value):
+		if not isinstance(key, str) or not key or "=" in key:
+			raise ValueError("service attribute key must be non-empty and contain no '='")
+		if not isinstance(value, str):
+			raise TypeError("service attribute value must be a string")
+		encoded_key = key.encode("utf-8")
+		encoded_value = value.encode("utf-8")
+		if len(encoded_key) + len(encoded_value) + 1 > 255:
+			raise ValueError("service attribute exceeds the DNS-SD TXT limit")
+		self._attributes[key] = encoded_value
+
+	def getAttributes(self):
+		return dict(self._attributes)
+
+
+class NsdManager:
+	PROTOCOL_DNS_SD = 1
+	FAILURE_INTERNAL_ERROR = 0
+	FAILURE_ALREADY_ACTIVE = 3
+	FAILURE_MAX_LIMIT = 4
+
+	class RegistrationListener:
+		pass
+
+	class DiscoveryListener:
+		pass
+
+	class ResolveListener:
+		pass
 
 
 class ApplicationLoader:
@@ -5522,6 +5587,7 @@ def install_modules():
 	android_text = package("android.text")
 	android_text_method = package("android.text.method")
 	android_net = package("android.net")
+	android_net_nsd = package("android.net.nsd")
 	android.graphics = android_graphics
 	android.media = android_media
 	android.widget = android_widget
@@ -5532,6 +5598,7 @@ def install_modules():
 	android.text = android_text
 	android.text.method = android_text_method
 	android.net = android_net
+	android_net.nsd = android_net_nsd
 	android_widget.Button = Button
 	android_widget.CheckBox = CheckBox
 	android_widget.CompoundButton = CompoundButton
@@ -5565,6 +5632,8 @@ def install_modules():
 	android_graphics.Typeface = _DesktopTypeface
 	android_media.ExifInterface = _DesktopExifInterface
 	android_net.Uri = _DesktopUri
+	android_net_nsd.NsdManager = NsdManager
+	android_net_nsd.NsdServiceInfo = NsdServiceInfo
 	android_content.ClipData = _DesktopClipboard
 	android_content.ClipboardManager = _DesktopClipboard.Manager
 	android_content.Context = _AndroidContext
@@ -5593,7 +5662,7 @@ def install_modules():
 		"android", "android.graphics", "android.media", "android.os",
 		"android.widget", "android.view", "android.util", "android.content",
 		"android.content.res", "android.text", "android.text.method",
-		"android.net", "com", "com.exteragram", "com.exteragram.messenger",
+		"android.net", "android.net.nsd", "com", "com.exteragram", "com.exteragram.messenger",
 		"com.exteragram.messenger.plugins",
 		"com.exteragram.messenger.plugins.ui",
 		"com.exteragram.messenger.plugins.models")

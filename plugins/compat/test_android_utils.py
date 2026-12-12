@@ -16,6 +16,26 @@ from extera_utils import lifecycle
 
 
 class AndroidUtilsTests(unittest.TestCase):
+    def test_android_network_service_discovery_metadata_shims(self):
+        from android_telegram import install_modules
+        install_modules()
+        from android.content import Context
+        from android.net.nsd import NsdManager, NsdServiceInfo
+
+        info = NsdServiceInfo()
+        info.setServiceName("ADB-Lite-test")
+        info.setServiceType("_adblite._tcp")
+        info.setPort(5037)
+        info.setAttribute("device", "desktop")
+
+        self.assertEqual(NsdManager.PROTOCOL_DNS_SD, 1)
+        self.assertIsNotNone(NsdManager.RegistrationListener)
+        self.assertEqual(info.getServiceName(), "ADB-Lite-test")
+        self.assertEqual(info.getServiceType(), "_adblite._tcp")
+        self.assertEqual(info.getPort(), 5037)
+        self.assertEqual(info.getAttributes(), {"device": b"desktop"})
+        self.assertIsNone(Context().getSystemService(Context.NSD_SERVICE))
+
     def test_android_matrix_applies_fractional_scale_and_mirroring(self):
         from android_telegram import _DesktopMatrix
         from PIL import Image
