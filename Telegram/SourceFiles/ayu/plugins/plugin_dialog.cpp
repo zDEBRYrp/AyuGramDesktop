@@ -2,6 +2,12 @@
 
 #include "ayu/plugins/plugin_manager.h"
 #include "ayu/plugins/plugin_service.h"
+#include "api/api_common.h"
+#include "apiwrap.h"
+#include "core/application.h"
+#include "main/main_account.h"
+#include "main/main_domain.h"
+#include "main/main_session.h"
 
 #include <QtCore/QJsonObject>
 #include <QtCore/QJsonArray>
@@ -17,6 +23,7 @@
 #include <QtCore/QUrl>
 #include <QtCore/QUrlQuery>
 #include <QtCore/QStringList>
+#include <QtCore/QVector>
 #include <QtCore/QUuid>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkReply>
@@ -59,6 +66,14 @@ QString NormalizeRepositoryUrl(const QString &input, QUrl *indexUrl) {
 		&& url.path() == QStringLiteral("/exteraPluginRepo")) {
 		const auto sharedGitUrl = QUrlQuery(url).queryItemValue(
 			QStringLiteral("git"), QUrl::FullyDecoded);
+		const auto channel = QUrlQuery(url).queryItemValue(
+			QStringLiteral("c"), QUrl::FullyDecoded).trimmed();
+		if (sharedGitUrl.isEmpty() && !channel.isEmpty()
+			&& QRegularExpression(QStringLiteral("^[A-Za-z0-9_]{5,32}$"))
+				.match(channel).hasMatch()) {
+			*indexUrl = QUrl(QStringLiteral("https://t.me/") + channel);
+			return indexUrl->toString();
+		}
 		const auto target = QUrl(sharedGitUrl);
 		if (sharedGitUrl.isEmpty()
 			|| target.host().compare(QStringLiteral("t.me"), Qt::CaseInsensitive) == 0
@@ -66,6 +81,16 @@ QString NormalizeRepositoryUrl(const QString &input, QUrl *indexUrl) {
 			return {};
 		}
 		return NormalizeRepositoryUrl(sharedGitUrl, indexUrl);
+	}
+	if (url.host().compare(QStringLiteral("t.me"), Qt::CaseInsensitive) == 0
+		|| url.host().compare(QStringLiteral("telegram.me"), Qt::CaseInsensitive) == 0) {
+		const auto parts = url.path().split('/', Qt::SkipEmptyParts);
+		if (parts.size() != 1 || !QRegularExpression(
+				QStringLiteral("^[A-Za-z0-9_]{5,32}$")).match(parts.front()).hasMatch()) {
+			return {};
+		}
+		*indexUrl = QUrl(QStringLiteral("https://t.me/") + parts.front());
+		return indexUrl->toString();
 	}
 	if (url.host().compare(QStringLiteral("github.com"), Qt::CaseInsensitive) == 0) {
 		const auto parts = url.path().split('/', Qt::SkipEmptyParts);
@@ -124,6 +149,19 @@ QUrl GitHubMirrorIndexUrl(const QUrl &indexUrl) {
 	return QUrl(QStringLiteral("https://cdn.jsdelivr.net") + path);
 }
 
+struct TelegramPluginFile {
+	QString name;
+	qint64 size = 0;
+	MTPInputFileLocation location;
+};
+
+QString TelegramPluginSuffix(const QString &name) {
+	const auto suffix = QFileInfo(name).suffix().toLower();
+	return (suffix == QStringLiteral("plugin") || suffix == QStringLiteral("py")
+		|| suffix == QStringLiteral("elyx") || suffix == QStringLiteral("eaf"))
+		? suffix : QString();
+}
+
 class CatalogDialog final : public QDialog {
 public:
 	CatalogDialog(Manager *manager, QString workingDirectory, std::function<void()> installed)
@@ -134,7 +172,7 @@ public:
 		setWindowTitle(QStringLiteral("Каталог плагинов exteraGram"));
 		resize(680, 480);
 		auto layout = new QVBoxLayout(this);
-		layout->addWidget(new QLabel(QStringLiteral("Добавляйте Git-репозитории с extera-plugins.json или ссылки exteraGram на Git-каталог и устанавливайте плагины из каталога."), this));
+		layout->addWidget(new QLabel(QStringLiteral("Добавляйте Git-репозитории с extera-plugins.json или публичные Telegram-каналы со ссылками exteraGram и устанавливайте плагины из каталога."), this));
 		auto repositoryRow = new QHBoxLayout();
 		_repositories = new QComboBox(this);
 		auto add = new QPushButton(QStringLiteral("Добавить репозиторий"), this);
@@ -204,13 +242,13 @@ private:
 	void addRepository() {
 		bool accepted = false;
 		const auto text = QInputDialog::getText(this, QStringLiteral("Добавить репозиторий"),
-			QStringLiteral("GitHub URL, HTTPS URL файла extera-plugins.json или ссылка exteraGram на Git-каталог:"),
+			QStringLiteral("GitHub URL, HTTPS URL extera-plugins.json, публичный Telegram-канал или ссылка exteraGram на Git/канал:"),
 			QLineEdit::Normal, {}, &accepted).trimmed();
 		if (!accepted || text.isEmpty()) return;
 		QUrl index;
 		const auto normalized = NormalizeRepositoryUrl(text, &index);
 		if (normalized.isEmpty()) {
-			showError(QStringLiteral("Нужен HTTPS URL GitHub-репозитория, прямой URL extera-plugins.json или ссылка exteraGram на Git-каталог."));
+			showError(QStringLiteral("Нужен HTTPS URL Git-репозитория, публичного Telegram-канала или ссылка exteraGram на каталог."));
 			return;
 		}
 		for (const auto &existing : _repositoryUrls) {
@@ -240,11 +278,275 @@ private:
 	void loadRepository() {
 		const auto generation = ++_requestGeneration;
 		_plugins->clear();
+		_channelFiles.clear();
+		_channelPluginIds.clear();
 		const auto value = _repositories->currentData().toString();
 		QUrl indexUrl;
 		if (value.isEmpty() || NormalizeRepositoryUrl(value, &indexUrl).isEmpty()) return;
+		if (indexUrl.host().compare(QStringLiteral("t.me"), Qt::CaseInsensitive) == 0) {
+			const auto channel = indexUrl.path().mid(1);
+			_selectedTelegramUsername = channel;
+			loadChannelRepository(channel, generation);
+			return;
+		}
+		_selectedTelegramUsername.clear();
 		_status->setText(QStringLiteral("Загружаю индекс…"));
 		fetchIndex(indexUrl, generation, true);
+	}
+
+	void loadChannelRepository(const QString &username, quint64 generation) {
+		if (!Core::App().domain().started()) {
+			_status->setText(QStringLiteral("Для Telegram-каталога сначала войдите в аккаунт."));
+			return;
+		}
+		const auto session = Core::App().activeAccount().maybeSession();
+		if (!session) {
+			_status->setText(QStringLiteral("Активная Telegram-сессия недоступна."));
+			return;
+		}
+		_status->setText(QStringLiteral("Ищу публичный канал @%1…").arg(username));
+		const auto guard = QPointer<CatalogDialog>(this);
+		session->api().request(MTPcontacts_ResolveUsername(
+			MTP_flags(MTPcontacts_ResolveUsername::Flag()),
+			MTP_string(username),
+			MTP_string())
+		).done([guard, session, username, generation](
+				const MTPcontacts_ResolvedPeer &result) {
+			if (!guard || generation != guard->_requestGeneration) return;
+			const auto &resolved = result.c_contacts_resolvedPeer();
+			for (const auto &chat : resolved.vchats().v) {
+				if (chat.type() != mtpc_channel) continue;
+				const auto &channel = chat.c_channel();
+				const auto id = channel.vid().v;
+				const auto accessHash = channel.vaccess_hash().value_or_empty();
+				const auto peer = MTP_inputPeerChannel(MTP_long(id),
+					MTP_long(accessHash));
+				guard->_status->setText(QStringLiteral("Читаю последние файлы канала @%1…")
+					.arg(username));
+				guard->fetchChannelHistory(session, username, peer, generation,
+					0, 0);
+				return;
+			}
+			guard->_status->setText(QStringLiteral("Ссылка не ведёт на публичный канал Telegram."));
+		}).fail([guard, generation](const MTP::Error &error) {
+			if (!guard || generation != guard->_requestGeneration) return;
+			guard->_status->setText(QStringLiteral("Не удалось открыть Telegram-канал: ")
+				+ error.type());
+		}).send();
+	}
+
+	void fetchChannelHistory(Main::Session *session, const QString &username,
+		MTPInputPeer peer, quint64 generation, int offsetId, int pages) {
+		constexpr auto kPageSize = 100;
+		constexpr auto kMaxPages = 2000;
+		constexpr auto kMaxPluginFiles = 2000;
+		if (generation != _requestGeneration) return;
+		const auto guard = QPointer<CatalogDialog>(this);
+		session->api().request(MTPmessages_GetHistory(peer,
+			MTP_int(offsetId), MTP_int(0), MTP_int(0), MTP_int(kPageSize),
+			MTP_int(0), MTP_int(0), MTP_long(0))
+		).done([guard, session, username, peer, generation, offsetId, pages](
+				const MTPmessages_Messages &result) {
+			if (!guard || generation != guard->_requestGeneration) return;
+			const QVector<MTPMessage> *messages = nullptr;
+			switch (result.type()) {
+			case mtpc_messages_messages:
+				messages = &result.c_messages_messages().vmessages().v;
+				break;
+			case mtpc_messages_messagesSlice:
+				messages = &result.c_messages_messagesSlice().vmessages().v;
+				break;
+			case mtpc_messages_channelMessages:
+				messages = &result.c_messages_channelMessages().vmessages().v;
+				break;
+			case mtpc_messages_messagesNotModified:
+				break;
+			default:
+				Unexpected("messages.Messages in plugin channel catalog");
+			}
+			if (!messages || messages->isEmpty()) {
+				guard->inspectChannelFiles(session, username, generation, 0);
+				return;
+			}
+			auto oldestId = offsetId;
+			for (const auto &message : *messages) {
+				if (message.type() == mtpc_messageService) {
+					oldestId = message.c_messageService().vid().v;
+					continue;
+				}
+				if (message.type() != mtpc_message) continue;
+				const auto &messageData = message.c_message();
+				oldestId = messageData.vid().v;
+				const auto media = messageData.vmedia();
+				if (!media || media->type() != mtpc_messageMediaDocument) continue;
+				const auto document = media->c_messageMediaDocument().vdocument();
+				if (!document || document->type() != mtpc_document) continue;
+				const auto &fields = document->c_document();
+				const auto name = [&] {
+					for (const auto &attribute : fields.vattributes().v) {
+						if (attribute.type() == mtpc_documentAttributeFilename) {
+							return qs(attribute.c_documentAttributeFilename().vfile_name());
+						}
+					}
+					return QString();
+				}();
+				const auto suffix = TelegramPluginSuffix(name);
+				const auto size = qint64(fields.vsize().v);
+				const auto maxSize = (suffix == QStringLiteral("plugin")
+					|| suffix == QStringLiteral("py"))
+					? 2 * 1024 * 1024 : 10 * 1024 * 1024;
+				if (suffix.isEmpty() || size < 1 || size > maxSize) continue;
+				guard->_channelFiles.push_back({name, size,
+					MTP_inputDocumentFileLocation(fields.vid(), fields.vaccess_hash(),
+						fields.vfile_reference(), MTP_string())});
+				if (guard->_channelFiles.size() >= kMaxPluginFiles) break;
+			}
+			const auto reachedLimit = guard->_channelFiles.size() >= kMaxPluginFiles
+				|| pages + 1 >= kMaxPages;
+			if (reachedLimit || messages->size() < kPageSize
+				|| oldestId <= 0 || oldestId == offsetId) {
+				guard->inspectChannelFiles(session, username, generation, 0);
+				return;
+			}
+			guard->_status->setText(QStringLiteral("Найдено файлов: %1. Просматриваю историю…")
+				.arg(guard->_channelFiles.size()));
+			QTimer::singleShot(100, guard, [guard, session, username, peer,
+					generation, oldestId, pages] {
+				if (guard) guard->fetchChannelHistory(session, username, peer,
+					generation, oldestId, pages + 1);
+			});
+		}).fail([guard, generation](const MTP::Error &error) {
+			if (!guard || generation != guard->_requestGeneration) return;
+			guard->_status->setText(QStringLiteral("Ошибка чтения истории канала: ")
+				+ error.type());
+		}).send();
+	}
+
+	using TelegramDownloadCallback = std::function<void(QByteArray, QString)>;
+
+	void downloadTelegramFile(Main::Session *session, int index,
+		TelegramDownloadCallback callback) {
+		if (index < 0 || index >= _channelFiles.size()) {
+			callback({}, QStringLiteral("PLUGIN_FILE_NOT_FOUND"));
+			return;
+		}
+		auto bytes = std::make_shared<QByteArray>();
+		bytes->reserve(int(_channelFiles[index].size));
+		requestTelegramFilePart(session, index, 0, bytes,
+			std::make_shared<TelegramDownloadCallback>(std::move(callback)));
+	}
+
+	void requestTelegramFilePart(Main::Session *session, int index, qint64 offset,
+		std::shared_ptr<QByteArray> bytes,
+		std::shared_ptr<TelegramDownloadCallback> callback) {
+		constexpr auto kChunkSize = 128 * 1024;
+		if (!session || index < 0 || index >= _channelFiles.size()) {
+		finishTelegramDownload(callback, {}, QStringLiteral("ACCOUNT_NOT_AVAILABLE"));
+			return;
+		}
+		const auto guard = QPointer<CatalogDialog>(this);
+		const auto &file = _channelFiles[index];
+		session->api().request(MTPupload_GetFile(MTP_flags(0), file.location,
+			MTP_long(offset), MTP_int(kChunkSize))
+		).done([guard, session, index, offset, bytes, callback](
+				const MTPupload_File &result) {
+			if (!guard) return;
+			if (index < 0 || index >= guard->_channelFiles.size()) {
+				finishTelegramDownload(callback, {}, QStringLiteral("PLUGIN_FILE_NOT_FOUND"));
+				return;
+			}
+			result.match([&](const MTPDupload_file &data) {
+				const auto part = data.vbytes().v;
+				const auto expected = guard->_channelFiles[index].size;
+				if (part.isEmpty() || part.size() > kChunkSize
+					|| bytes->size() + part.size() > expected) {
+					finishTelegramDownload(callback, {}, QStringLiteral("PLUGIN_FILE_PART_INVALID"));
+					return;
+				}
+				bytes->append(part);
+				if (bytes->size() == expected) {
+					finishTelegramDownload(callback, std::move(*bytes), {});
+					return;
+				}
+				guard->requestTelegramFilePart(session, index, bytes->size(),
+					bytes, callback);
+			}, [&](const MTPDupload_fileCdnRedirect &) {
+				finishTelegramDownload(callback, {},
+					QStringLiteral("FILE_CDN_REDIRECT_UNSUPPORTED"));
+			});
+		}).fail([callback](const MTP::Error &error) {
+			finishTelegramDownload(callback, {}, error.type());
+		}).send();
+	}
+
+	static void finishTelegramDownload(
+			const std::shared_ptr<TelegramDownloadCallback> &callback,
+			QByteArray bytes,
+			QString error) {
+		if (!callback || !*callback) return;
+		auto deliver = std::move(*callback);
+		deliver(std::move(bytes), std::move(error));
+	}
+
+	void inspectChannelFiles(Main::Session *session, const QString &username,
+		quint64 generation, int index) {
+		if (generation != _requestGeneration) return;
+		if (index >= _channelFiles.size()) {
+			_status->setText(QStringLiteral("@%1: найдено плагинов — %2")
+				.arg(username).arg(_plugins->count()));
+			return;
+		}
+		_status->setText(QStringLiteral("Проверяю файл %1 из %2…")
+			.arg(index + 1).arg(_channelFiles.size()));
+		const auto guard = QPointer<CatalogDialog>(this);
+		downloadTelegramFile(session, index,
+			[guard, session, username, generation, index](QByteArray bytes,
+					QString error) mutable {
+			if (!guard || generation != guard->_requestGeneration) return;
+			if (!error.isEmpty()) {
+				guard->inspectChannelFiles(session, username, generation, index + 1);
+				return;
+			}
+			const auto suffix = TelegramPluginSuffix(guard->_channelFiles[index].name);
+			const auto directory = QDir(guard->_workingDirectory).filePath(
+				QStringLiteral("tdata/ayu/plugins/.review"));
+			QDir().mkpath(directory);
+			const auto path = QDir(directory).filePath(QStringLiteral("channel-scan-%1.%2")
+				.arg(QUuid::createUuid().toString(QUuid::WithoutBraces), suffix));
+			QSaveFile file(path);
+			if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()
+				|| !file.commit()) {
+				guard->inspectChannelFiles(session, username, generation, index + 1);
+				return;
+			}
+			if (!guard->_manager->inspect(path,
+					[guard, session, username, generation, index, path](QJsonObject response) {
+					QFile::remove(path);
+					if (!guard || generation != guard->_requestGeneration) return;
+					if (response.value(QStringLiteral("ok")).toBool()) {
+						const auto inspection = response.value(QStringLiteral("result")).toObject();
+						const auto metadata = inspection.value(QStringLiteral("metadata")).toObject();
+						const auto id = metadata.value(QStringLiteral("id")).toString();
+						const auto version = metadata.value(QStringLiteral("version")).toString();
+						if (!id.isEmpty() && !version.isEmpty()
+							&& !guard->_channelPluginIds.contains(id)) {
+							guard->_channelPluginIds.insert(id);
+							auto item = new QListWidgetItem(QStringLiteral("%1  ·  %2  ·  %3")
+								.arg(metadata.value(QStringLiteral("name")).toString(id), version,
+									metadata.value(QStringLiteral("author")).toString(
+										QStringLiteral("автор не указан"))), guard->_plugins);
+							item->setToolTip(metadata.value(QStringLiteral("description")).toString());
+							item->setData(Qt::UserRole, metadata);
+							item->setData(Qt::UserRole + 1, index);
+							item->setData(Qt::UserRole + 2, true);
+						}
+					}
+					guard->inspectChannelFiles(session, username, generation, index + 1);
+				})) {
+				QFile::remove(path);
+				guard->inspectChannelFiles(session, username, generation, index + 1);
+			}
+		});
 	}
 
 	void fetchIndex(const QUrl &indexUrl, quint64 generation, bool allowMirror) {
@@ -340,9 +642,121 @@ private:
 		});
 	}
 
+	void installTelegramSelected(QListWidgetItem *item) {
+		bool indexValid = false;
+		const auto index = item->data(Qt::UserRole + 1).toInt(&indexValid);
+		const auto expectedMetadata = item->data(Qt::UserRole).toJsonObject();
+		if (!indexValid || index < 0 || index >= _channelFiles.size()) {
+			showError(QStringLiteral("Файл плагина больше не доступен в каталоге."));
+			return;
+		}
+		if (!Core::App().domain().started()) {
+			showError(QStringLiteral("Telegram-сессия недоступна."));
+			return;
+		}
+		const auto session = Core::App().activeAccount().maybeSession();
+		if (!session) {
+			showError(QStringLiteral("Активная Telegram-сессия недоступна."));
+			return;
+		}
+		_status->setText(QStringLiteral("Загружаю %1…")
+			.arg(_channelFiles[index].name));
+		const auto guard = QPointer<CatalogDialog>(this);
+		downloadTelegramFile(session, index,
+			[guard, expectedMetadata, index](QByteArray bytes, QString error) {
+			if (!guard) return;
+			if (!error.isEmpty()) {
+				guard->showError(QStringLiteral("Не удалось загрузить файл из Telegram: ") + error);
+				return;
+			}
+			const auto suffix = TelegramPluginSuffix(guard->_channelFiles[index].name);
+			const auto id = expectedMetadata.value(QStringLiteral("id")).toString();
+			const auto version = expectedMetadata.value(QStringLiteral("version")).toString();
+			const auto hash = QString::fromLatin1(
+				QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+			const auto directory = QDir(guard->_workingDirectory).filePath(
+				QStringLiteral("tdata/ayu/plugins/.review"));
+			QDir().mkpath(directory);
+			const auto reviewPath = QDir(directory).filePath(QStringLiteral("%1-%2.%3")
+				.arg(id, QUuid::createUuid().toString(QUuid::WithoutBraces), suffix));
+			QSaveFile file(reviewPath);
+			if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()
+				|| !file.commit()) {
+				guard->showError(QStringLiteral("Не удалось подготовить файл плагина: ")
+					+ file.errorString());
+				return;
+			}
+			if (!guard->_manager->inspect(reviewPath,
+					[guard, expectedMetadata, reviewPath, bytes, suffix, hash](QJsonObject response) {
+					QFile::remove(reviewPath);
+					if (!guard) return;
+					if (!response.value(QStringLiteral("ok")).toBool()) {
+						guard->showError(response.value(QStringLiteral("error")).toString(
+							QStringLiteral("Не удалось проверить плагин.")));
+						return;
+					}
+					const auto inspection = response.value(QStringLiteral("result")).toObject();
+					const auto metadata = inspection.value(QStringLiteral("metadata")).toObject();
+					if (metadata.value(QStringLiteral("id")).toString()
+							!= expectedMetadata.value(QStringLiteral("id")).toString()
+						|| metadata.value(QStringLiteral("version")).toString()
+							!= expectedMetadata.value(QStringLiteral("version")).toString()) {
+						guard->showError(QStringLiteral("Файл канала изменился после загрузки в каталог."));
+						return;
+					}
+					auto prompt = QStringLiteral("Установить «%1» версии %2 из Telegram-канала @%3?\n\nПлагин — исполняемый код. Устанавливайте только плагины, которым доверяете.\nSHA-256: %4")
+						.arg(metadata.value(QStringLiteral("name")).toString(
+							metadata.value(QStringLiteral("id")).toString()),
+							metadata.value(QStringLiteral("version")).toString(),
+							guard->_selectedTelegramUsername, hash);
+					QStringList warnings;
+					for (const auto &warning : inspection.value(QStringLiteral("warnings")).toArray()) {
+						warnings.push_back(warning.toString());
+					}
+					for (const auto &warning : inspection.value(
+							QStringLiteral("compatibility_warnings")).toArray()) {
+						warnings.push_back(warning.toString());
+					}
+					if (warnings.isEmpty()) {
+						prompt += QStringLiteral("\n\nПроверка метаданных не нашла предупреждений. Это не является аудитом безопасности кода.");
+					} else {
+						prompt += QStringLiteral("\n\nЗамечания анализа:\n• ")
+							+ warnings.join(QStringLiteral("\n• "));
+					}
+					if (QMessageBox::warning(guard, QStringLiteral("Проверка плагина"), prompt,
+						QMessageBox::Yes | QMessageBox::Cancel,
+						QMessageBox::Cancel) != QMessageBox::Yes) return;
+					const auto path = QDir(guard->_workingDirectory).filePath(
+						QStringLiteral("tdata/ayu/plugins/downloaded/%1.%2").arg(
+							metadata.value(QStringLiteral("id")).toString(), suffix));
+					QDir().mkpath(QFileInfo(path).absolutePath());
+					QSaveFile installed(path);
+					if (!installed.open(QIODevice::WriteOnly)
+						|| installed.write(bytes) != bytes.size() || !installed.commit()) {
+						guard->showError(QStringLiteral("Не удалось сохранить плагин: ")
+							+ installed.errorString());
+						return;
+					}
+					if (!guard->_manager->registerPlugin(path, [guard](QJsonObject registered) {
+						if (!guard || !guard->check(registered)) return;
+						QMessageBox::information(guard, QStringLiteral("Плагины"),
+							QStringLiteral("Плагин установлен. Включите его в списке плагинов; при необходимости runtime загрузит заявленные pure-Python зависимости."));
+						if (guard->_installed) guard->_installed();
+					})) guard->showError(QStringLiteral("Процесс плагинов не запущен."));
+				})) {
+				QFile::remove(reviewPath);
+				guard->showError(QStringLiteral("Процесс плагинов не запущен."));
+			}
+		});
+	}
+
 	void installSelected() {
 		const auto item = _plugins->currentItem();
 		if (!item) return;
+		if (item->data(Qt::UserRole + 2).toBool()) {
+			installTelegramSelected(item);
+			return;
+		}
 		const auto entry = item->data(Qt::UserRole).toJsonObject();
 		const auto name = entry.value(QStringLiteral("name")).toString();
 		auto prompt = QStringLiteral("Установить «%1» от %2?\n\nПлагин — исполняемый код. Устанавливайте только плагины, которым доверяете.\nSHA-256: %3")
@@ -487,6 +901,9 @@ private:
 	QListWidget *_plugins = nullptr;
 	QLabel *_status = nullptr;
 	QStringList _repositoryUrls;
+	QString _selectedTelegramUsername;
+	QVector<TelegramPluginFile> _channelFiles;
+	QSet<QString> _channelPluginIds;
 	int _requestGeneration = 0;
 };
 
