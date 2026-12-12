@@ -8,6 +8,7 @@ import logging
 import ast
 import textwrap
 import uuid
+import dis
 from dataclasses import dataclass
 from functools import wraps
 
@@ -149,15 +150,24 @@ class MethodHookParam:
 class PartialChain:
     """The chain object exposed by exteraGram partial-hook callbacks."""
 
-    def __init__(self, this_object, args, proceed, *, replace_value=False):
+    def __init__(self, this_object, args, proceed, *, replace_value=False,
+            caller=None, java=None):
         self.this_object = this_object
         self.args = list(args)
         self._proceed = proceed
         self._proceeded = False
         self._replace_value = replace_value
+        self.caller = caller
+        # Desktop plugins run against Python shims, not an Android VM.
+        self.java = java
 
     def arg(self, index):
         return self.args[index]
+
+    def throw_to_caller(self, error):
+        if not isinstance(error, BaseException):
+            raise TypeError("throw_to_caller expects an exception")
+        raise error
 
     def proceed(self, *args):
         if self._proceeded:
@@ -346,7 +356,7 @@ def _dispatch_return_partials(key, this_object, args, invoke_original):
         key=lambda record: (-record.priority, record.handle.token))
     for record in records:
         chain = PartialChain(this_object, [result], lambda _args, value=result: value,
-            replace_value=True)
+            replace_value=True, caller=this_object)
         try:
             result = record.callback(chain)
         except Exception:
@@ -365,13 +375,57 @@ def _method_code(method):
     return getattr(function, "__code__", None)
 
 
+def _member_operation_offsets(code, name, kind):
+    """Return Python bytecode offsets corresponding to a member operation."""
+    instructions = list(dis.get_instructions(code))
+    if kind == "call":
+        offsets = []
+        for index, instruction in enumerate(instructions):
+            if instruction.opname not in ("LOAD_ATTR", "LOAD_METHOD") \
+                    or instruction.argval != name:
+                continue
+            for following in instructions[index + 1:]:
+                if following.opname in ("CALL", "CALL_FUNCTION", "CALL_METHOD"):
+                    offsets.append(following.offset)
+                    break
+        return tuple(offsets)
+    operations = {
+        "read": {"LOAD_ATTR", "LOAD_METHOD"},
+        "write": {"STORE_ATTR"},
+    }[kind]
+    return tuple(instruction.offset for instruction in instructions
+        if instruction.opname in operations and instruction.argval == name)
+
+
+def _instruction_active(code, offsets, frame_offset):
+    instructions = list(dis.get_instructions(code))
+    positions = {instruction.offset: index
+        for index, instruction in enumerate(instructions)}
+    for offset in offsets:
+        index = positions.get(offset)
+        if index is None:
+            continue
+        end = instructions[index + 1].offset if index + 1 < len(instructions) \
+            else offset + 2
+        if offset <= frame_offset < end:
+            return True
+    return False
+
+
+def _receiver_from_frame(frame, argument_name):
+    return frame.f_locals.get(argument_name) if frame is not None \
+        and argument_name else None
+
+
 def _dispatch_call_sites(key, this_object, args, invoke_original):
     target = _targets.get(key)
     if target is None or not target["call_site_records"]:
         return invoke_original(args)
     caller = inspect.currentframe().f_back.f_back
     records = [record for record in target["call_site_records"]
-        if caller is not None and caller.f_code is record.caller_code]
+        if caller is not None and caller.f_code is record.caller_code
+        and (record.occurrence == -1 or _instruction_active(
+            record.caller_code, record.call_offsets, caller.f_lasti))]
     if not records:
         return invoke_original(args)
     records.sort(key=lambda record: (-record.priority, record.handle.token))
@@ -381,7 +435,8 @@ def _dispatch_call_sites(key, this_object, args, invoke_original):
             return invoke_original(call_args)
         record = records[index]
         chain = PartialChain(this_object, call_args,
-            lambda replacement: proceed(index + 1, replacement))
+            lambda replacement: proceed(index + 1, replacement),
+            caller=_receiver_from_frame(caller, record.caller_arg_name))
         return record.callback(chain)
 
     return proceed(0, tuple(args))
@@ -401,7 +456,8 @@ def _dispatch_string_constant(key, value, occurrence, this_object):
             return args[0]
         record = records[index]
         chain = PartialChain(this_object, args,
-            lambda replacement: proceed(index + 1, replacement))
+            lambda replacement: proceed(index + 1, replacement),
+            caller=this_object)
         value = record.callback(chain)
         if not isinstance(value, str):
             raise TypeError("String constant hook callbacks must return a string")
@@ -560,7 +616,10 @@ def _dispatch_field_access(instance, name, kind, invoke_original):
         state = _field_targets.get((candidate, name))
         if state:
             records = [record for record in state[kind]
-                if caller is not None and caller.f_code is record.caller_code]
+                if caller is not None and caller.f_code is record.caller_code
+                and (record.occurrence == -1
+                    or _instruction_active(record.caller_code,
+                        record.operation_offsets, caller.f_lasti))]
             if records:
                 break
             state = None
@@ -580,7 +639,8 @@ def _dispatch_field_access(instance, name, kind, invoke_original):
             return original(args)
         record = records[index]
         chain = PartialChain(instance, args,
-            lambda replacement: proceed(index + 1, replacement))
+            lambda replacement: proceed(index + 1, replacement),
+            caller=_receiver_from_frame(caller, record.caller_arg_name))
         return record.callback(chain)
 
     return proceed(0, base_args)
@@ -639,14 +699,22 @@ def _hook_field(plugin, in_method, field, callback, kind, occurrence, priority):
         raise TypeError("partial hook callback must be callable")
     if isinstance(occurrence, bool) or not isinstance(occurrence, int):
         raise TypeError("occurrence must be an integer")
-    if occurrence != -1:
-        raise NotImplementedError(
-            "Python-backed methods do not expose distinct bytecode field occurrences")
+    if occurrence < -1:
+        raise ValueError("occurrence must be -1 or a non-negative integer")
     if isinstance(priority, bool) or not isinstance(priority, int):
         raise TypeError("Hook priority must be an integer")
     caller_code = _method_code(in_method)
     if caller_code is None:
         raise TypeError("in_method is not a Python-backed method")
+    operation_offsets = _member_operation_offsets(caller_code, field.name, kind)
+    if occurrence >= len(operation_offsets):
+        raise LookupError(f"Field {field.name!r} {kind} occurrence {occurrence} not found")
+    if occurrence >= 0:
+        operation_offsets = (operation_offsets[occurrence],)
+    descriptor = inspect.getattr_static(in_method.owner, in_method.name, None)
+    is_static = isinstance(descriptor, staticmethod)
+    caller_arg_name = None if is_static or caller_code.co_argcount == 0 \
+        else caller_code.co_varnames[0]
     key = (field.owner, field.name)
     state = _field_targets.setdefault(key, {"read": [], "write": []})
     _install_field_class(field.owner)
@@ -654,6 +722,9 @@ def _hook_field(plugin, in_method, field, callback, kind, occurrence, priority):
     handle = HookHandle(field.owner, field.name, token)
     record = _PartialRecord(handle, plugin, callback, priority)
     record.caller_code = caller_code
+    record.occurrence = occurrence
+    record.operation_offsets = operation_offsets
+    record.caller_arg_name = caller_arg_name
     state[kind].append(record)
     plugin._partial_hook_handles.append(handle)
     return handle
@@ -835,6 +906,9 @@ class _PartialRecord:
     callback: object
     priority: int
     caller_code: object = None
+    occurrence: int = -1
+    operation_offsets: tuple = ()
+    caller_arg_name: str = None
 
 
 @dataclass
@@ -844,6 +918,9 @@ class _CallSiteRecord:
     callback: object
     priority: int
     caller_code: object
+    occurrence: int = -1
+    call_offsets: tuple = ()
+    caller_arg_name: str = None
 
 
 @dataclass
@@ -863,18 +940,27 @@ def hook_call_site(plugin, in_method, callee, callback, occurrence=-1, priority=
         raise TypeError("partial hook callback must be callable")
     if isinstance(occurrence, bool) or not isinstance(occurrence, int):
         raise TypeError("occurrence must be an integer")
-    if occurrence != -1:
-        raise NotImplementedError(
-            "Python-backed methods do not expose distinct bytecode call-site occurrences")
+    if occurrence < -1:
+        raise ValueError("occurrence must be -1 or a non-negative integer")
     if isinstance(priority, bool) or not isinstance(priority, int):
         raise TypeError("Hook priority must be an integer")
     caller_code = _method_code(in_method)
     if caller_code is None:
         raise TypeError("in_method is not a Python-backed method")
+    call_offsets = _member_operation_offsets(caller_code, callee.name, "call")
+    if occurrence >= len(call_offsets):
+        raise LookupError(f"Call to {callee.name!r} occurrence {occurrence} not found")
+    if occurrence >= 0:
+        call_offsets = (call_offsets[occurrence],)
+    descriptor = inspect.getattr_static(in_method.owner, in_method.name, None)
+    is_static = isinstance(descriptor, staticmethod)
+    caller_arg_name = None if is_static or caller_code.co_argcount == 0 \
+        else caller_code.co_varnames[0]
     key = _install_target(callee.owner, callee.name)
     token = next(_tokens)
     handle = HookHandle(callee.owner, callee.name, token)
-    record = _CallSiteRecord(handle, plugin, callback, priority, caller_code)
+    record = _CallSiteRecord(handle, plugin, callback, priority, caller_code,
+        occurrence, call_offsets, caller_arg_name)
     _targets[key]["call_site_records"].append(record)
     plugin._partial_hook_handles.append(handle)
     return handle

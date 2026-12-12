@@ -263,6 +263,52 @@ class Plugin(BasePlugin):
         self.assertTrue(plugin.unhook_partial(plugin.partial))
         self.assertFalse(plugin.invoke_channel_check(chat))
 
+    def test_call_site_occurrence_and_partial_chain_context(self):
+        from org.telegram.messenger import ChatObject
+
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from hook_utils import get_method
+from org.telegram.messenger import ChatObject
+class Plugin(BasePlugin):
+    def invoke_twice(self, chat):
+        return ChatObject.isChannel(chat), ChatObject.isChannel(chat)
+    def on_plugin_load(self):
+        self.partial = self.hook_call_site(
+            get_method(Plugin, "invoke_twice"),
+            get_method(ChatObject, "isChannel"),
+            self.flip_second, occurrence=1)
+    def flip_second(self, chain):
+        self.set_setting("partial_context", [chain.caller is self,
+            chain.this_object is None, chain.java is None,
+            chain.arg(0).is_channel])
+        return not chain.proceed()
+''')
+        chat = SimpleNamespace(is_channel=False)
+        self.assertEqual(plugin.invoke_twice(chat), (False, True))
+        self.assertEqual(plugin.get_setting("partial_context"),
+            [True, True, True, False])
+        self.assertTrue(plugin.unhook_partial(plugin.partial))
+        self.assertEqual(plugin.invoke_twice(chat), (False, False))
+
+    def test_partial_chain_can_throw_to_desktop_caller(self):
+        from org.telegram.messenger import ChatObject
+
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from hook_utils import get_method
+from org.telegram.messenger import ChatObject
+class Plugin(BasePlugin):
+    def invoke(self, chat):
+        return ChatObject.isChannel(chat)
+    def on_plugin_load(self):
+        self.hook_call_site(get_method(Plugin, "invoke"),
+            get_method(ChatObject, "isChannel"),
+            lambda chain: chain.throw_to_caller(ValueError("partial failure")))
+''')
+        with self.assertRaisesRegex(ValueError, "partial failure"):
+            plugin.invoke(SimpleNamespace(is_channel=False))
+
     def test_field_read_and_write_partial_hooks_are_scoped_to_method(self):
         plugin = self._plugin('''
 from base_plugin import BasePlugin
@@ -294,6 +340,30 @@ class Plugin(BasePlugin):
         self.assertTrue(plugin.unhook_partial(plugin.read_hook))
         self.assertTrue(plugin.unhook_partial(plugin.write_hook))
         self.assertEqual(plugin.target.read_value(), 100)
+
+    def test_field_read_occurrence_is_scoped_and_exposes_caller(self):
+        plugin = self._plugin('''
+from base_plugin import BasePlugin
+from hook_utils import get_field, get_method
+class Target:
+    value: int
+    def __init__(self): self.value = 5
+    def read_twice(self): return self.value + self.value
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.target = Target()
+        self.partial = self.hook_field_read(
+            get_method(Target, "read_twice"), get_field(Target, "value"),
+            self.adjust, occurrence=1)
+    def adjust(self, chain):
+        self.set_setting("partial_caller", chain.caller is self.target)
+        return chain.proceed() + 10
+''')
+        self.assertEqual(plugin.target.read_twice(), 20)
+        self.assertTrue(plugin.get_setting("partial_caller"))
+        self.assertEqual(plugin.target.value, 5)
+        self.assertTrue(plugin.unhook_partial(plugin.partial))
+        self.assertEqual(plugin.target.read_twice(), 10)
 
     def test_string_constant_partial_hook_and_unload_restore_source(self):
         plugin = self._plugin('''
